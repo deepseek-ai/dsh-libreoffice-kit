@@ -13,6 +13,7 @@ const signatures = ['static void ImplInitPrnQueueList()', 'OUString Printer::Get
 
 /** Extract whole, unmodified top-level definitions from the pinned Core excerpts. */
 function definitions(source) {
+  source = source.replaceAll('\r\n', '\n');
   return signatures.map(signature => {
     const start = source.indexOf(`${signature}\n{\n`);
     assert.notEqual(start, -1, `Missing Core definition: ${signature}`);
