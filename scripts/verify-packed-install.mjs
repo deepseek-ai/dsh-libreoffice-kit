@@ -76,6 +76,8 @@ export function verifyPackedInstall(directory, options = {}) {
     mkdirSync(join(consumer, 'test'));
     mkdirSync(join(consumer, 'scripts'));
     cpSync(join(root, 'test/runtime-worksheet.mjs'), join(consumer, 'test/runtime-worksheet.mjs'));
+    for (const file of ['runtime-cli-fuzz.mjs', 'runtime-fixture.mjs'])
+      cpSync(join(root, 'test', file), join(consumer, 'test', file));
     cpSync(join(root, 'test/runtime-render-content.mjs'), join(consumer, 'test/runtime-render-content.mjs'));
     cpSync(join(root, 'scripts/rendering-evidence.mjs'), join(consumer, 'scripts/rendering-evidence.mjs'));
     // The zero-dependency PNG decoder is qualification tooling, outside the released package.
@@ -84,7 +86,7 @@ export function verifyPackedInstall(directory, options = {}) {
     // Four cache states add 36 operations to the 14 conversion/raster checks.
     run(process.execPath, ['smoke.mjs', expectedBackend], { cwd: consumer,
       env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
-        ...(process.env.LIBREOFFICE_RENDER_ARTIFACTS ? { LIBREOFFICE_RENDER_ARTIFACTS: resolve(process.env.LIBREOFFICE_RENDER_ARTIFACTS) } : {}) }, timeout: 720_000 });
+        ...(process.env.LIBREOFFICE_RENDER_ARTIFACTS ? { LIBREOFFICE_RENDER_ARTIFACTS: resolve(process.env.LIBREOFFICE_RENDER_ARTIFACTS) } : {}) }, timeout: 1_200_000 });
     const result = readJson(join(consumer, 'smoke-result.json'));
     let windowsLongCli;
     if (process.platform === 'win32') {
@@ -105,6 +107,8 @@ export function verifyPackedInstall(directory, options = {}) {
       'Installed conversion must include DOC, DOCX, XLS, XLSX, PPT, and PPTX PDFs');
     assert(result.embeddedGraphics?.pdfInEmf === true, 'Installed conversion must preserve embedded PDF graphics');
     assert(result.missingWorksheet?.backend === expectedBackend && result.missingWorksheet.cliRejected.length === 3 && result.missingWorksheet.recovered.length === 4, 'Installed worksheet rejection and recovery checks must pass');
+    assert(result.cliFuzz?.backend === expectedBackend && result.cliFuzz.seeds >= 2 && result.cliFuzz.failures.length === 0,
+      'Installed CLI fuzzing must pass, including an RTL workbook');
     assertRenderingEvidence(result.rendering, expectedBackend);
     assertRenderingEvidence(result.cliRendering, expectedBackend);
     if (keep) {
@@ -116,6 +120,7 @@ export function verifyPackedInstall(directory, options = {}) {
       rmSync(join(consumer, 'rendering'), { recursive: true });
       rmSync(join(consumer, 'cli-rendering'), { recursive: true });
       rmSync(join(consumer, 'missing-worksheet'), { recursive: true });
+      rmSync(join(consumer, 'cli-fuzz'), { recursive: true });
       rmSync(join(consumer, 'font-cache-rendering'), { recursive: true });
       rmSync(join(consumer, 'node_modules/pngjs'), { recursive: true });
       try { renameSync(consumer, keep); }

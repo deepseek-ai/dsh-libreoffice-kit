@@ -6,6 +6,7 @@ import { spawn, type SpawnOptions } from 'node:child_process'
 import { renderImagesWithNative } from '../src/native-image-renderer.ts'
 import { resolveImageRender } from '../src/image-operations.ts'
 import { resolveOptions } from '../src/options.ts'
+import { encodePng } from '../src/png.ts'
 
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -16,10 +17,10 @@ vi.mock('node:child_process', async importOriginal => {
 const roots: string[] = []
 afterEach(async () => { vi.clearAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 
-it.each(['text', 'pdf'] as const)('renders a native %s tile through the private helper protocol', async documentType => {
+it.each(['text', 'pdf', 'spreadsheet'] as const)('renders a native %s tile through the private helper protocol', async documentType => {
   const root = await mkdtemp(join(tmpdir(), 'libreoffice-native-images-'))
   roots.push(root)
-  const inputPath = join(root, documentType === 'pdf' ? 'input.pdf' : 'input.docx')
+  const inputPath = join(root, documentType === 'pdf' ? 'input.pdf' : documentType === 'spreadsheet' ? 'input.xlsx' : 'input.docx')
   const outputDir = join(root, 'images')
   const scratch = join(root, 'scratch')
   const profile = join(root, 'profile')
@@ -35,12 +36,15 @@ const value = name => args[args.indexOf(name) + 1]
 const pdf = value('--input-path').endsWith('.pdf')
 console.log(JSON.stringify(pdf
   ? { ok: true, kind: 'ready', documentType: 'pdf', tileMode: 0, pages: [{ width: 150, height: 150 }] }
-  : { ok: true, kind: 'ready', documentType: 'text', tileMode: 0, writerRectangles: '0,0,150,150' }))
+  : ${documentType === 'spreadsheet' ? JSON.stringify({ ok: true, kind: 'ready', documentType, tileMode: 0, sheets: [{ part: 0,
+    info: JSON.stringify({ name: 'RTL', visible: 1, rtllayout: 1, lastcolumn: 0, lastrow: 0 }),
+    geometry: JSON.stringify({ columns: { sizes: '150:16383', hidden: '0:16383', filtered: '0:16383' }, rows: { sizes: '150:1048575', hidden: '0:1048575', filtered: '0:1048575' } }) }] })
+    : "{ ok: true, kind: 'ready', documentType: 'text', tileMode: 0, writerRectangles: '0,0,150,150' }"}))
 readline.createInterface({ input: process.stdin }).on('line', line => {
   if (line === 'DONE') { console.log(JSON.stringify({ ok: true, kind: 'done' })); process.exit(0) }
   const [, index, , width, height] = line.split(' ').map(Number)
   const path = pathApi.join(value('--scratch-directory'), 'tile-' + index + '.rgba')
-  fs.writeFileSync(path, Buffer.alloc(width * height * 4, 255))
+  fs.writeFileSync(path, Buffer.from(Array.from({length:width * height * 4}, (_,i) => [Math.floor(i/4)%width,10,200,255][i%4])))
   console.log(JSON.stringify({ ok: true, kind: 'paint', index, path, width, height }))
 })
 `, { mode: 0o700 })
@@ -54,6 +58,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   expect(result).toMatchObject({ backend: 'native', rasterEngine: documentType === 'pdf' ? 'pdfium' : 'libreoffice',
     pageCount: 1, images: [{ index: 1, width: 10, height: 10 }] })
   expect((await readFile(result.images[0]!.path)).subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  const expected = Uint8Array.from({ length: 400 }, (_, i) => [documentType === 'spreadsheet' ? 9 - Math.floor(i / 4) % 10 : Math.floor(i / 4) % 10, 10, 200, 255][i % 4]!)
+  expect(await readFile(result.images[0]!.path)).toEqual(Buffer.from(encodePng(10, 10, expected)))
 })
 
 

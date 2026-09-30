@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { inflateSync } from 'node:zlib'
 import { encodePng } from '../src/png.ts'
-import { rgbaPixels, splitRasterRectangle, tileDimensions, writerPages } from '../src/rendering.ts'
+import { rgbaPixels, splitRasterRectangle, tileDimensions, unmirrorRtlTile, writerPages } from '../src/rendering.ts'
 import { parseCellRange, rangeName, sheetPartInfo, dataArea, sheetRangeRectangle } from '../src/sheet-geometry.ts'
 import { resolveImageRender, selectedPages } from '../src/image-operations.ts'
 
@@ -36,6 +36,15 @@ it('normalizes premultiplied channels and ignores empty Writer parity pages', ()
   expect(writerPages('0,0,150,300; 0,301,0,0; 0,302,150,300')).toHaveLength(2)
   expect(() => writerPages('0,0,10,0')).toThrow(/rectangles/)
   expect(() => tileDimensions({ pageIndex: 0, x: 9, y: 0, width: 2, height: 1, scale: 1 }, writerPages('0,0,150,150'))).toThrow(/outside/)
+})
+it.each([1, 2, 3])('unmirrors every RTL row at width %i without changing channels or row order', width => {
+  const rgba = Uint8ClampedArray.from({ length: width * 2 * 4 }, (_, index) => index)
+  const source = rgba.slice()
+  unmirrorRtlTile({ width, height: 2, rgba })
+  for (let y = 0; y < 2; y++) for (let x = 0; x < width; x++) {
+    const from = (y * width + width - 1 - x) * 4, to = (y * width + x) * 4
+    expect(rgba.slice(to, to + 4)).toEqual(source.slice(from, from + 4))
+  }
 })
 it('validates complete A1 rectangles and data-area metadata', () => {
   expect(rangeName(parseCellRange('$aa$2:$BC$30'))).toBe('AA2:BC30')

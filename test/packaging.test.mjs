@@ -267,6 +267,10 @@ test('native conversion builds omit desktop content and interactive document ser
     assert.ok(flags.includes('--enable-customtarget-components'), `${prebuild.platform} must retain static UNO constructors`);
     assert.ok(flags.includes('--disable-nss') && flags.includes('--disable-gpgmepp'));
     assert.equal(flags.filter(flag => flag.startsWith('--with-build-platform-configure-options=')).length, 1);
+    if (prebuild.platform.startsWith('win32-')) {
+      assert.ok(flags.includes('--disable-cli'));
+      assert.match(flags.find(flag => flag.startsWith('--with-build-platform-configure-options=')), / --disable-cli(?: |$)/);
+    }
     assert.ok(flags.includes('--enable-pdfium'), `${prebuild.platform} must render embedded PDF graphics`);
     assert.ok(flags.includes('--disable-pdfimport'), `${prebuild.platform} omits standalone PDF import`);
     for (const component of ['extensions', 'database-connectivity', 'scripting', 'sdremote', 'sdremote-bluetooth', 'ldap'])

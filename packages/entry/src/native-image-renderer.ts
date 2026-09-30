@@ -9,7 +9,7 @@ import { ConversionError, failureCode } from './errors.ts'
 import { selectedPages, type ImageRenderSpec, type RenderedImage, type RenderImagesResult } from './image-operations.ts'
 import { dataArea, parseCellRange, rangeName, sheetPartInfo, sheetRangeRectangle, type Rectangle, type SheetGeometry } from './sheet-geometry.ts'
 import { encodePng } from './png.ts'
-import { rgbaPixels, splitRasterRectangle, tileDimensions, writerPages, type EnginePage } from './rendering.ts'
+import { rgbaPixels, splitRasterRectangle, tileDimensions, unmirrorRtlTile, writerPages, type EnginePage } from './rendering.ts'
 import type { FontSubstitution } from './font-loader.ts'
 import type { NativeEngine } from './engine.ts'
 import type { ResolvedOptions } from './options.ts'
@@ -179,6 +179,7 @@ export async function renderImagesWithNative(request: {
         const raw = await readFile(painted.path)
         if (raw.byteLength !== width * height * 4) throw new Error('LibreOffice native renderer returned incomplete pixels.')
         const rgba = ready.documentType === 'pdf' ? new Uint8ClampedArray(raw) : rgbaPixels(raw, ready.tileMode)
+        if (region.rtl) unmirrorRtlTile({ width, height, rgba })
         const png = encodePng(width, height, rgba)
         total += png.byteLength
         if (total > options.maxOutputBytes) throw new ConversionError('output-too-large', 'PNG batch exceeds maxOutputBytes.')

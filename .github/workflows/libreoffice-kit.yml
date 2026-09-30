@@ -155,7 +155,7 @@ jobs:
           if-no-files-found: error
 
   worksheet-runtime:
-    name: Worksheet rejection / ${{ matrix.runner }}
+    name: Installed CLI fuzz / ${{ matrix.runner }}
     needs: candidate
     strategy:
       fail-fast: false
@@ -168,7 +168,7 @@ jobs:
           - runner: ubuntu-24.04
             backend: wasm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -180,7 +180,23 @@ jobs:
         with:
           name: libreoffice-kit-npm-candidate
           path: .release/npm-public
+      - name: Check whether the matching engine is published
+        id: engine
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { appendFileSync, readFileSync } from 'node:fs';
+          const target = process.platform === 'linux' ? 'wasm' : `${process.platform}-${process.arch}`;
+          const manifest = JSON.parse(readFileSync(`packages/${target}/package.json`, 'utf8'));
+          const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(manifest.name)}/${manifest.version}`, { signal: AbortSignal.timeout(60_000) });
+          assert(response.ok || response.status === 404, `npm registry returned HTTP ${response.status}`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `published=${response.ok}\n`);
+          if (!response.ok) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            `Engine ${manifest.name}@${manifest.version} is unpublished. Installed runtime checks require the manually built candidate qualification before publication.\n`);
+          NODE
       - name: Install the candidate with its published engine
+        if: steps.engine.outputs.published == 'true'
         shell: bash
         run: |
           node --input-type=module <<'NODE'
@@ -196,9 +212,15 @@ jobs:
           appendFileSync(process.env.GITHUB_ENV, `LIBREOFFICE_RUNTIME_ENTRY=${join(consumer, 'node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')}\n`);
           NODE
       - name: Reject missing sheets and verify workbook recovery
+        if: steps.engine.outputs.published == 'true'
         env:
           LIBREOFFICE_RUNTIME_EXPECT_BACKEND: ${{ matrix.backend }}
         run: node --test --test-name-pattern="missing worksheet" test/runtime-engine.test.mjs
+      - name: Fuzz conversion, recalculation, rendering, and rejected CLI inputs
+        if: steps.engine.outputs.published == 'true'
+        env:
+          LIBREOFFICE_RUNTIME_EXPECT_BACKEND: ${{ matrix.backend }}
+        run: node --test test/runtime-cli-fuzz.test.mjs
 
   candidate-runtime:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.candidate_tag != ''
