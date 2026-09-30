@@ -21,8 +21,10 @@
 --without-doxygen
 --without-help
 --without-myspell-dicts
+--disable-lpsolve
+--disable-lotuswordpro
 --disable-emscripten-proxy-to-pthread
---with-build-platform-configure-options=--enable-bogus-pkg-config
+--with-build-platform-configure-options=--enable-bogus-pkg-config --disable-lpsolve --disable-lotuswordpro
 --disable-xmlhelp
 --disable-curl
 --without-webdav

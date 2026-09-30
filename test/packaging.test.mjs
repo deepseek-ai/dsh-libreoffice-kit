@@ -284,6 +284,10 @@ test('configure receipts reject stale or overridden components while allowing bu
     assert.throws(() => verifyConfigureInput(platform, flags.filter(flag => flag !== '--disable-dynamic-loading')), /rebuild Core/);
     assert.throws(() => verifyConfigureInput(platform, flags.filter(flag => flag !== '--disable-scripting')), /rebuild Core/);
     assert.throws(() => verifyConfigureInput(platform, flags.filter(flag => flag !== '--disable-ldap')), /rebuild Core/);
+    for (const component of ['lpsolve', 'lotuswordpro']) {
+      assert.throws(() => verifyConfigureInput(platform, flags.filter(flag => flag !== `--disable-${component}`)), /rebuild Core/);
+      assert.throws(() => verifyConfigureInput(platform, [...flags, `--enable-${component}`]), /rebuild Core/);
+    }
     assert.throws(() => verifyConfigureInput(platform, [...flags, '--enable-scripting']), /rebuild Core/);
     if (platform.startsWith('win32-')) assert.doesNotThrow(() => verifyConfigureInput(platform, configureFlags(platform, '/cache', 8, '2026')));
   }

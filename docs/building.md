@@ -5,6 +5,13 @@ Use the source pin and recipes from the checkout being built. Keep the upstream
 `.build/`. Retain the matching source recipes, reviewed patches, build instructions,
 and license notices in every distributed engine package. See [packaging.md](packaging.md).
 
+Native and WASM recipes explicitly disable `lp_solve` and the Lotus Word Pro
+import filter to exclude these components with non-MPL licensing. The engines
+do not provide the lp_solve-backed Calc Solver or Lotus Word Pro (`.lwp`) import.
+Rebuild existing engines with the updated recipes before distribution; changing
+the recipe does not remove components from previously built binaries. Other
+bundled dependencies retain their own license requirements.
+
 ## Build Core
 
 Install the Node.js and pnpm versions required by the workspace manifests, then run
