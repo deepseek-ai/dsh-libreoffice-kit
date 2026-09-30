@@ -1,0 +1,93 @@
+# Stage the public adapter archive already tested with its published platform engines.
+name: LibreOffice Kit stage npm
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Successful LibreOffice Kit checks run for the current master commit
+        type: string
+        required: true
+      dist_tag:
+        description: auto selects latest for stable versions and next for prereleases
+        type: choice
+        options: [auto, latest, next]
+        default: auto
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: libreoffice-kit-npm-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/master'
+    name: Stage the qualified Node adapter for npm approval
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: npm-publish
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - name: Authenticate the successful public candidate
+        id: candidate
+        uses: actions/github-script@v7
+        env:
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        with:
+          script: |
+            const id = process.env.CANDIDATE_RUN_ID;
+            if (!/^[1-9][0-9]*$/.test(id)) throw new Error('A numeric candidate run id is required');
+            const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(id) });
+            if (run.conclusion !== 'success' || run.head_branch !== 'master' || run.head_sha !== context.sha
+              || !['push', 'workflow_dispatch'].includes(run.event)
+              || run.head_repository?.full_name !== `${context.repo.owner}/${context.repo.repo}`
+              || run.path !== '.github/workflows/libreoffice-kit.yml') throw new Error('Candidate must be a successful check of this master commit');
+            core.setOutput('source-commit', run.head_sha);
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.candidate.outputs.source-commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: libreoffice-kit-npm-candidate
+          path: .release/npm-public
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+      - name: Install the staging-capable npm CLI
+        run: npm install --global npm@11.19.0 --ignore-scripts
+      - name: Audit the archive, verify OIDC and stage the tested bytes
+        env:
+          NPM_DIST_TAG: ${{ inputs.dist_tag }}
+          QUALIFIED_SOURCE_COMMIT: ${{ steps.candidate.outputs.source-commit }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          import { resolve } from 'node:path';
+          import { auditNpmArchive } from './scripts/publication-privacy.mjs';
+          import { verifyKitMetadata } from './scripts/verify-kit.mjs';
+          import { verifyNpmOidc } from './scripts/verify-npm-oidc.mjs';
+          import { publishNpmPackages } from './scripts/publish-npm-release.mjs';
+          const candidate = JSON.parse(readFileSync('.release/npm-public/candidate.json', 'utf8'));
+          assert(candidate.sourceCommit === process.env.QUALIFIED_SOURCE_COMMIT, 'Candidate source mismatch');
+          assert(/^deepseek-ai-libreoffice-kit-[0-9A-Za-z.+-]+\.tgz$/.test(candidate.file), 'Invalid adapter archive name');
+          const path = resolve('.release/npm-public', candidate.file), bytes = readFileSync(path);
+          assert(createHash('sha256').update(bytes).digest('hex') === candidate.sha256, 'Candidate archive checksum mismatch');
+          const { manifest } = auditNpmArchive(path);
+          verifyKitMetadata(manifest, true);
+          assert(manifest.version === candidate.version, 'Candidate version mismatch');
+          const tag = process.env.NPM_DIST_TAG === 'auto' ? (manifest.version.includes('-') ? 'next' : 'latest') : process.env.NPM_DIST_TAG;
+          await verifyNpmOidc({ packages: [manifest.name] });
+          const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+          console.log(JSON.stringify(await publishNpmPackages({ version: manifest.version, packages: [{
+            name: manifest.name, version: manifest.version, path, integrity,
+          }] }, { tag })));
+          NODE

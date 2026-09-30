@@ -1,0 +1,189 @@
+name: LibreOffice Kit checks
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      render_version:
+        description: Optional exact published Kit version for Windows native rendering diagnosis
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Record built-in Windows archive capabilities
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archiveTool = Join-Path $env:WINDIR 'System32/tar.exe'
+          & $archiveTool --version
+          $samples = @{ xz = '/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4Cf/AF5dADgciiGV2Ij2KkkAWHdEOQFk1NAYxd9HodJcYMe9/rakkh16+Ux3x0VknHTvCaRYVQRiIPbyr56yZ4faYwxZc2lOacE/SgAotYe/sgpnjxtqvj7YWNFIdQkCmg26GAAAAABO3fkg8oJvkgABeoBQAAAASkUHE7HEZ/sCAAAAAARZWg=='; zstd = 'KLUv/QRYTQIA5AJwcm9iZS50eHQAMDAwMDY0NDAwMDAwMDIAADAwNzYwNQAgMAB1c3RhcgAwb2sACQD6BfADAQqIN6QGgORABDBogGPlMjcBJOoMHLM=' }
+          foreach ($codec in $samples.Keys) {
+            $sample = Join-Path $env:RUNNER_TEMP "probe.tar.$codec"
+            [IO.File]::WriteAllBytes($sample, [Convert]::FromBase64String($samples[$codec]))
+            & $archiveTool -tf $sample
+            Write-Host "$codec read exit: $LASTEXITCODE"
+            & $archiveTool -c "--$codec" -f "$sample-created" -C $env:GITHUB_WORKSPACE README.md
+            Write-Host "$codec create exit: $LASTEXITCODE"
+          }
+          exit 0
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-libarchive
+      - name: Use XZ-capable tar on Windows
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          cp /mingw64/bin/bsdtar.exe /mingw64/bin/tar.exe
+          cygpath -w /mingw64/bin >> "$GITHUB_PATH"
+      - name: Install GNU make for prefix-map tests
+        if: runner.os == 'macOS'
+        run: brew install make
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm verify:metadata
+      - run: pnpm test
+      - run: pnpm test:coverage
+      - run: pnpm build:adapter
+
+  published-render:
+    if: github.event_name == 'workflow_dispatch' && inputs.render_version != ''
+    name: Published native render / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      KIT_RENDER_VERSION: ${{ inputs.render_version }}
+      LIBREOFFICE_RUNTIME_EXPECT_BACKEND: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: ${{ matrix.arch }}
+      - name: Install pixel verification dependencies
+        shell: pwsh
+        run: pnpm install --ignore-scripts --frozen-lockfile
+      - name: Install Windows ARM64 C++ runtime
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'vc_redist.arm64.exe'
+          Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.arm64.exe' -OutFile $installer
+          $process = Start-Process $installer -ArgumentList '/install', '/quiet', '/norestart' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -notin @(0, 1638, 3010)) { throw "ARM64 VC runtime install failed: $($process.ExitCode)" }
+      - name: Install the requested published engine
+        shell: pwsh
+        run: |
+          if ($env:KIT_RENDER_VERSION -notmatch '^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$') { throw 'An exact Kit version is required' }
+          $consumer = Join-Path $env:RUNNER_TEMP ("kit-render-" + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory $consumer | Out-Null
+          npm install --prefix "$consumer" --ignore-scripts --no-audit --no-fund "@deepseek-ai/libreoffice-kit@$env:KIT_RENDER_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $entry = Join-Path $consumer 'node_modules/@deepseek-ai/libreoffice-kit/lib/index.js'
+          "LIBREOFFICE_RUNTIME_ENTRY=$entry" >> $env:GITHUB_ENV
+      - name: Check actual Office page content
+        env:
+          LIBREOFFICE_RENDER_ARTIFACTS: ${{ runner.temp }}/render-artifacts
+        shell: pwsh
+        run: node --test --test-name-pattern="real (engine|CLI) paints visible" test/runtime-engine.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-render-${{ matrix.arch }}
+          path: ${{ runner.temp }}/render-artifacts
+          if-no-files-found: ignore
+
+  candidate:
+    name: Pack the public Node adapter
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm run build:adapter
+      - run: pnpm --dir packages/entry pack --pack-destination ../../.release/npm-public
+      - name: Audit the exact archive and record its identity
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          import { auditNpmArchive } from './scripts/publication-privacy.mjs';
+          const root = '.release/npm-public';
+          const files = readdirSync(root).filter(name => name.endsWith('.tgz'));
+          if (files.length !== 1) throw new Error('Expected exactly one adapter archive');
+          const file = files[0], path = `${root}/${file}`;
+          const { manifest } = auditNpmArchive(path);
+          if (manifest.name !== '@deepseek-ai/libreoffice-kit') throw new Error('Unexpected archive identity');
+          const sha256 = createHash('sha256').update(readFileSync(path)).digest('hex');
+          writeFileSync(`${root}/candidate.json`, JSON.stringify({ file, sha256, sourceCommit: process.env.GITHUB_SHA, version: manifest.version }));
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libreoffice-kit-npm-candidate
+          path: .release/npm-public
+          if-no-files-found: error
+
+  candidate-runtime:
+    name: Candidate runtime / ${{ matrix.runner }}
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15, macos-15-intel, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: libreoffice-kit-npm-candidate
+          path: .release/npm-public
+      - name: Install Windows ARM64 C++ runtime
+        if: runner.os == 'Windows' && runner.arch == 'ARM64'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'vc_redist.arm64.exe'
+          Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.arm64.exe' -OutFile $installer
+          $process = Start-Process $installer -ArgumentList '/install', '/quiet', '/norestart' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -notin @(0, 1638, 3010)) { throw "ARM64 VC runtime install failed: $($process.ExitCode)" }
+      - name: Install the exact candidate and its published engines
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/kit-consumer" --ignore-scripts --no-audit --no-fund .release/npm-public/*.tgz
+          echo "LIBREOFFICE_RUNTIME_ENTRY=$RUNNER_TEMP/kit-consumer/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js" >> "$GITHUB_ENV"
+      - name: Verify real conversion, rendered pixels and cancellation
+        run: node --test test/runtime-engine.test.mjs
