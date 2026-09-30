@@ -9,6 +9,10 @@ on:
         description: Optional exact published Kit version for Windows native rendering diagnosis
         type: string
         default: ''
+      candidate_tag:
+        description: Optional uploaded release candidate for exact-byte offline qualification
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -151,8 +155,8 @@ jobs:
           if-no-files-found: error
 
   candidate-runtime:
-    name: Candidate runtime / ${{ matrix.runner }}
-    needs: candidate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.candidate_tag != ''
+    name: Uploaded candidate / ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
@@ -160,18 +164,75 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
+      - name: Resolve the candidate source
+        id: source
+        uses: actions/github-script@v7
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        with:
+          script: |
+            const tag = process.env.CANDIDATE_TAG;
+            if (!/^libreoffice-kit-v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error('An exact candidate tag is required');
+            const { data: release } = await github.rest.repos.getReleaseByTag({ ...context.repo, tag });
+            if (release.draft) throw new Error('Upload and publish the candidate before qualification');
+            const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: `refs/tags/${tag}` });
+            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({ ...context.repo, basehead: `${commit.sha}...${context.sha}` });
+            if (!['ahead', 'identical'].includes(comparison.status)) throw new Error('Candidate source must belong to master');
+            core.setOutput('commit', commit.sha);
+            core.setOutput('release-id', String(release.id));
       - uses: actions/checkout@v4
         with:
+          ref: ${{ steps.source.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: pnpm install --ignore-scripts --frozen-lockfile
-      - uses: actions/download-artifact@v4
-        with:
-          name: libreoffice-kit-npm-candidate
-          path: .release/npm-public
+      - name: Download the manually built candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_RELEASE_ID: ${{ steps.source.outputs.release-id }}
+        run: |
+          mkdir -p .release/candidate
+          gh api "repos/$GITHUB_REPOSITORY/releases/$CANDIDATE_RELEASE_ID" > .release/github-candidate.json
+          gh release download "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" --dir .release/candidate \
+            --pattern 'deepseek-ai-libreoffice-kit*.tar.xz' --pattern 'deepseek-ai-libreoffice-kit*.tgz' \
+            --pattern release.json --pattern dependencies.tar.gz
+      - name: Verify uploaded bytes and extract the offline dependency closure
+        shell: bash
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_RELEASE_ID: ${{ steps.source.outputs.release-id }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { createReadStream, readdirSync, readFileSync, statSync } from 'node:fs';
+          import { run } from './scripts/pack-utils.mjs';
+          const directory = '.release/candidate';
+          const metadata = JSON.parse(readFileSync('.release/github-candidate.json', 'utf8'));
+          assert(String(metadata.id) === process.env.CANDIDATE_RELEASE_ID && metadata.tag_name === process.env.CANDIDATE_TAG && !metadata.draft);
+          for (const file of readdirSync(directory)) {
+            assert(/^[0-9A-Za-z._-]+$/.test(file), 'Unsafe asset filename');
+            const assets = metadata.assets.filter(asset => asset.name === file);
+            const path = `${directory}/${file}`;
+            assert(assets.length === 1 && statSync(path).size === assets[0].size, 'Missing or changed asset');
+            const hash = createHash('sha256');
+            for await (const bytes of createReadStream(path)) hash.update(bytes);
+            assert(assets[0].digest === `sha256:${hash.digest('hex')}`, 'GitHub asset digest mismatch');
+          }
+          const release = JSON.parse(readFileSync(`${directory}/release.json`, 'utf8'));
+          const expected = new Set(release.dependencies.map(record => record.file));
+          assert([...expected].every(file => /^dependencies\/[0-9A-Za-z._-]+\.tgz$/.test(file)), 'Unsafe dependency path');
+          const archive = `${directory}/dependencies.tar.gz`;
+          const members = run('tar', ['-tf', archive]).trim().split(/\r?\n/).filter(name => name !== 'dependencies/');
+          assert(members.length === expected.size && new Set(members).size === members.length && members.every(name => expected.has(name)), 'Dependency archive membership differs');
+          assert(run('tar', ['-tvf', archive]).trim().split(/\r?\n/).every(line => /^[-d]/.test(line)), 'Dependency archive contains links');
+          run('tar', ['-xzf', archive, '-C', directory]);
+          NODE
       - name: Install Windows ARM64 C++ runtime
         if: runner.os == 'Windows' && runner.arch == 'ARM64'
         shell: pwsh
@@ -180,10 +241,22 @@ jobs:
           Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.arm64.exe' -OutFile $installer
           $process = Start-Process $installer -ArgumentList '/install', '/quiet', '/norestart' -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -notin @(0, 1638, 3010)) { throw "ARM64 VC runtime install failed: $($process.ExitCode)" }
-      - name: Install the exact candidate and its published engines
+      - name: Qualify the exact installed adapter and engine offline
         shell: bash
+        env:
+          GITHUB_SHA: ${{ steps.source.outputs.commit }}
+          LIBREOFFICE_RENDER_ARTIFACTS: ${{ runner.temp }}/render-artifacts
         run: |
-          npm install --prefix "$RUNNER_TEMP/kit-consumer" --ignore-scripts --no-audit --no-fund .release/npm-public/*.tgz
-          echo "LIBREOFFICE_RUNTIME_ENTRY=$RUNNER_TEMP/kit-consumer/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js" >> "$GITHUB_ENV"
-      - name: Verify real conversion, rendered pixels and cancellation
-        run: node --test test/runtime-engine.test.mjs
+          if [ "$RUNNER_OS" = Linux ]; then
+            pnpm exec node scripts/verify-release-host.mjs .release/candidate --wasm-only
+          else
+            pnpm exec node scripts/verify-release-host.mjs .release/candidate
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-qualification-${{ matrix.runner }}
+          path: |
+            .release/candidate/evidence
+            ${{ runner.temp }}/render-artifacts
+          if-no-files-found: ignore

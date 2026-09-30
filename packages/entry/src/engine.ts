@@ -11,13 +11,13 @@ export const ENGINE_VERSION = '0.1.4'
 
 /** Exact compatible engine versions; unchanged platforms retain their published packages. */
 export const ENGINE_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
-  'darwin-arm64': '0.1.3',
-  'darwin-x64': '0.1.3',
+  'darwin-arm64': '0.1.4',
+  'darwin-x64': '0.1.4',
   'linux-arm64-glibc': '0.1.1',
   'linux-x64-glibc': '0.1.1',
-  'win32-arm64': '0.1.3',
-  'win32-x64': '0.1.3',
-  wasm: '0.1.3',
+  'win32-arm64': '0.1.4',
+  'win32-x64': '0.1.4',
+  wasm: '0.1.4',
 })
 
 /** npm scope and name prefix shared by the engine packages this adapter installs. */

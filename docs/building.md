@@ -78,6 +78,13 @@ installs only the binaries matching its OS and Node architecture. After changing
 `pnpm install --ignore-scripts --frozen-lockfile --optimistic-repeat-install=false`
 to refresh its installed optional packages before packing.
 
+For qualification on hosted target machines, attach the candidate engines, adapter,
+`release.json`, and a `dependencies.tar.gz` containing the `dependencies/` directory
+to a candidate GitHub Release on its source commit. Dispatch **LibreOffice Kit
+checks** on `master` with `candidate_tag`. The five runtime jobs verify GitHub's
+asset digests and run the offline installation checks; their Actions artifacts
+contain the receipts and rendered images. These jobs consume prebuilt engines.
+
 Create the matching `libreoffice-kit-v<version>` source tag on a commit in
 `master`. With `GITHUB_REF` naming that tag and `GITHUB_SHA` naming its commit,
 run `pnpm release:publish <candidate-directory> --validate-only` before uploading,
