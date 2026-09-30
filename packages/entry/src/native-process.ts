@@ -1,4 +1,4 @@
-/** Native helper stdio; Windows anonymous pipes retain the caller's restricted-token permissions. */
+/** Native helper stdio; Windows pipe handles permit read/write access under restricted tokens. */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { closeSync, createWriteStream, readSync } from 'node:fs'
@@ -17,18 +17,32 @@ export interface NativeChild extends EventEmitter {
   kill(signal: NodeJS.Signals): boolean
 }
 
+let pipeAttributes: ReturnType<typeof Koffi['struct']> | undefined
+
 function windowsPipes() {
   const koffi: typeof Koffi = createRequire(import.meta.url)('koffi')
-  const kernel = koffi.load('kernel32.dll'), node = koffi.load(null)
-  const createPipe = kernel.func('int __stdcall CreatePipe(_Out_ void **read, _Out_ void **write, void *attributes, uint32 size)')
+  const kernel = koffi.load('kernel32.dll'), advapi = koffi.load('advapi32.dll'), node = koffi.load(null)
+  const attributes = pipeAttributes ??= koffi.struct('KIT_SECURITY_ATTRIBUTES', { nLength: 'uint32', lpSecurityDescriptor: 'void *', bInheritHandle: 'int' })
+  const createPipe = kernel.func('int __stdcall CreatePipe(_Out_ void **read, _Out_ void **write, KIT_SECURITY_ATTRIBUTES *attributes, uint32 size)')
   const closeHandle = kernel.func('int __stdcall CloseHandle(void *handle)')
+  const localFree = kernel.func('void * __stdcall LocalFree(void *memory)')
   const peek = kernel.func('int __stdcall PeekNamedPipe(void *pipe, void *buffer, uint32 size, void *read, _Out_ uint32 *available, void *remaining)')
   const lastError = kernel.func('uint32 __stdcall GetLastError()')
+  const convertSecurityDescriptor = advapi.func('int __stdcall ConvertStringSecurityDescriptorToSecurityDescriptorW(void *sddl, uint32 revision, _Out_ void **descriptor, void *size)')
   const openFd = node.func('int uv_open_osfhandle(void *handle)')
 
   function pipe(): { read: number; write: number; readable: Readable } {
     const reads: unknown[] = [null], writes: unknown[] = [null]
-    if (!createPipe(reads, writes, null, 0)) throw new Error(`CreatePipe failed: ${lastError()}`)
+    const descriptor: unknown[] = [null]
+    // These anonymous handles are passed only to the helper; no named pipe or inherited handle is exposed.
+    if (!convertSecurityDescriptor(Buffer.from('D:(A;;GRGW;;;WD)\0', 'utf16le'), 1, descriptor, null)) {
+      throw new Error(`Pipe security descriptor failed: ${lastError()}`)
+    }
+    try {
+      if (!createPipe(reads, writes, { nLength: attributes.size, lpSecurityDescriptor: descriptor[0], bInheritHandle: 0 }, 0)) {
+        throw new Error(`CreatePipe failed: ${lastError()}`)
+      }
+    } finally { localFree(descriptor[0]) }
     const read = openFd(reads[0]) as number
     if (read < 0) { closeHandle(reads[0]); closeHandle(writes[0]); throw new Error('Cannot open anonymous input descriptor') }
     const write = openFd(writes[0]) as number
