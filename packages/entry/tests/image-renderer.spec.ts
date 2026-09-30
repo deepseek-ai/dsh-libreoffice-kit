@@ -5,10 +5,11 @@ import { join } from 'node:path'
 import { renderImagesWithWasm } from '../src/image-renderer.ts'
 import { resolveImageRender } from '../src/image-operations.ts'
 import { resolveOptions } from '../src/options.ts'
+import { encodePng } from '../src/png.ts'
 import type { WasmEngine } from '../src/engine.ts'
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
-async function fixture(extension: string, allSheetsVisible = false) {
+async function fixture(extension: string, allSheetsVisible = false, rtl = false) {
   const root = await mkdtemp(join(tmpdir(), 'kit-image-engine-')); roots.push(root)
   const outputDir = join(root, 'images'); await mkdir(outputDir)
   const log = join(root, 'calls.jsonl')
@@ -32,7 +33,7 @@ module.exports = async function factory(options) {
       if (name === 'dsh_lok_document_parts' || name === 'dsh_pdf_page_count') return 2
       if (name === 'dsh_pdf_page_size') { memory[args[2]/4]=300;memory[args[3]/4]=150;return 1 }
       if (name === 'dsh_lok_document_page_rectangles') return text('0,0,300,150;0,200,300,150')
-      if (name === 'dsh_lok_document_part_info') return text(JSON.stringify({name:['Data','Hidden'][args[1]],visible:${allSheetsVisible ? '1' : 'args[1]===0?1:0'},rtllayout:0,lastcolumn:1,lastrow:1}))
+      if (name === 'dsh_lok_document_part_info') return text(JSON.stringify({name:['Data','Hidden'][args[1]],visible:${allSheetsVisible ? '1' : 'args[1]===0?1:0'},rtllayout:${rtl ? 1 : 0},lastcolumn:1,lastrow:1}))
       if (name === 'dsh_lok_document_command_values') {
         if(args[1] === '.uno:AllPageSize')return text(JSON.stringify({parts:[{width:300,height:150},{width:450,height:300}]}))
         if(args[1] === '.uno:SheetGeometryData')return text(JSON.stringify({columns:{sizes:'150:16383',hidden:'0:16383',filtered:'0:16383'},rows:{sizes:'150:1048575',hidden:'0:1048575',filtered:'0:1048575'}}))
@@ -41,7 +42,7 @@ module.exports = async function factory(options) {
       if (name === 'dsh_lok_document_command') options.dshOnCallback(16, JSON.stringify({commandName:args[1],idleID:'node-raster'}))
       if (name === 'dsh_lok_document_paint' || name === 'dsh_pdf_paint') {
         const [doc,p,part,w,h]=args;const pixels=new Uint8Array(memory.buffer,p,w*h*4)
-        for(let i=0;i<pixels.length;i+=4){pixels[i]=0;pixels[i+1]=10;pixels[i+2]=200;pixels[i+3]=255}
+        for(let i=0;i<pixels.length;i+=4){pixels[i]=(i/4)%w;pixels[i+1]=10;pixels[i+2]=200;pixels[i+3]=255}
       }
       if (name === 'dsh_lok_document_tile_mode') return 1
       if (name.includes('export') || name.includes('save_pdf')) throw Error('Office raster must never export PDF')
@@ -75,6 +76,13 @@ it('renders an explicit sheet/A1 crop and extends that same sheet viewport', asy
   expect(result.images[0]).toMatchObject({ sheet: 'Data', range: 'B2:B2', width: 10, height: 10, rectangle: { x: 10, y: 10, width: 10, height: 10 } })
   expect(result.images[0]?.page).toBeUndefined()
   expect(await readFile(log, 'utf8')).toContain('.uno:ViewRowColumnHeaders?x=150&y=150&width=150&height=150')
+})
+it('writes readable RTL pixels for a WASM sheet crop beyond column A', async () => {
+  const { base, outputDir, root } = await fixture('xlsx', false, true)
+  const result = await renderImagesWithWasm({ ...base, operation: resolveImageRender({ inputPath: join(root, 'in.xlsx'), outputDir, sheet: 'Data', range: 'B2', dpi: 96 }) })
+  const expected = Uint8Array.from({ length: 400 }, (_, i) => [200, 10, 9 - Math.floor(i / 4) % 10, 255][i % 4]!)
+  expect(result.images[0]?.rtl).toBe(true)
+  expect(await readFile(result.images[0]!.path)).toEqual(Buffer.from(encodePng(10, 10, expected)))
 })
 it('rejects an oversized complete batch before painting anything and releases the engine', async () => {
   const { base, outputDir, root, log } = await fixture('pdf')

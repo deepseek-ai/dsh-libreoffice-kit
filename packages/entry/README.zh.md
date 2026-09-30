@@ -52,6 +52,8 @@ npm exec -- dsoffice convert --input report.docx --output report.pdf
 npm exec -- dsoffice recalculate --input budget.xlsx --output recalculated.xlsx
 ```
 
+从右向左排列的工作表会生成文字可正常阅读、A 列位于右侧的 PNG。A1 范围和 manifest 中的矩形仍使用逻辑列坐标；拆分后的每张 tile 均独立调整像素方向。
+
 转换 worker 以空的 `execArgv` 运行包内发布的 JavaScript；`--input-type=module` 之类的调用方启动参数不会被继承。
 
 Windows 原生 helper 使用匿名标准输入输出管道，继承调用方的令牌和 Job 限制。helper 等待命令时，管道轮询不会占用 libuv 工作线程。取消及工作表选择失败均会等待进程退出和管道关闭，包括协议读取器已暂停 stdout 的情况；此传输方式不授予额外的文件系统或网络权限。
