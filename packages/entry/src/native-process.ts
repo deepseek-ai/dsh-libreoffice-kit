@@ -45,7 +45,6 @@ function windowsPipes() {
     })
     function poll(): void {
       timer = undefined
-      if (ended) return
       try {
         const available = [0]
         if (!peek(reads[0], null, 0, null, available, null)) {
