@@ -32,7 +32,6 @@ export function configureFlags(platform, tarballs, parallelism, visualStudio = '
     '--with-galleries=no', '--with-templates=no', '--with-theme=no',
     '--disable-gstreamer-1-0', '--disable-firebird-sdbc', '--disable-postgresql-sdbc',
     '--disable-mariadb-sdbc', '--disable-report-builder', '--disable-ext-nlpsolver',
-    '--disable-lpsolve', '--disable-lotuswordpro',
     '--disable-coinmp', '--disable-ccache', '--with-lang=en-US',
     `--with-external-tar=${tarballs}`, `--with-parallelism=${parallelism}`,
   ];
@@ -45,7 +44,6 @@ export function configureFlags(platform, tarballs, parallelism, visualStudio = '
   flags.push('--disable-dynamic-loading', '--enable-customtarget-components',
     '--disable-nss', '--disable-gpgmepp', '--with-tls=openssl');
   const buildPlatform = ['--enable-python=no', '--without-lxml', '--without-doxygen',
-    '--disable-lpsolve', '--disable-lotuswordpro',
     '--disable-odk', '--disable-werror', '--disable-debug', '--disable-symbols'];
   if (platform.startsWith('darwin-')) buildPlatform.push('--enable-bogus-pkg-config', '--enable-skia');
   if (platform.startsWith('linux-')) buildPlatform.push('--disable-gui', '--disable-gtk3', '--disable-qt5',
