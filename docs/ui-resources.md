@@ -1,75 +1,24 @@
 # Headless UI resource qualification
 
-Native headless installations retain only these `.ui` layouts under
-`share/config/soffice.cfg` (`Contents/Resources/config/soffice.cfg` on macOS):
+Native headless installations retain these `.ui` layouts under `share/config/soffice.cfg` (`Contents/Resources/config/soffice.cfg` on macOS), as declared by [the shared policy](../engine/ui-resource-policy.mjs):
 
-| Path | Headless consumer |
+| Path | Consumer |
 | --- | --- |
 | `modules/scalc/ui/inputbar.ui` | Calc formula bar |
 | `modules/scalc/ui/posbox.ui` | Calc name box |
 | `modules/simpress/ui/tabviewbar.ui` | Impress slide view tabs |
-| `modules/swriter/ui/annotation.ui` | Writer comments in WASM |
+| `modules/swriter/ui/annotation.ui` | Writer comments |
+| `sfx/ui/extrabutton.ui` | Information-bar action buttons |
+| `sfx/ui/infobar.ui` | Document information bars |
+| `svx/ui/selectionmenu.ui` | Native selection controls |
 | `svt/ui/scrollbars.ui` | Scrollbar adaptor |
 | `svt/ui/tabbuttons.ui` | Tab bar buttons |
 
-Headless conversion still constructs the Calc/Impress and shared `InterimItemWindow`
-shell views. Writer also loads `annotation.ui` for DOCX comments in WASM. Missing
-required layouts can fail document loading or make `VclBuilder` abort. The
-shared [policy](../engine/ui-resource-policy.mjs) checks their presence. Native
-packaging removes every other `.ui` file below this root. It does not remove other
-file types or layouts outside this root. Existing toolbar, menubar and image policies still apply.
+Conversion and editing construct document views and dispatch VCL events even when no desktop window is shown. Missing layouts can fail document loading or abort an event callback. Native packaging removes other `.ui` files below this root; it does not remove other file types or layouts outside the root. Toolbar, menubar and image policies apply separately.
 
-The shared WASM image also powers persistent browser reading and retains ordinary
-`.ui` layouts beyond this conversion allowlist. A 2026-09-18 editor smoke reproduced
-an abort during the first Writer event pump with the six-layout image. The same
-compiled module passed DOCX editing with the complete data image; restoring the
-ordinary layouts fixes this packaging regression. Notebookbars, toolbars, menus
-and image archives remain excluded. A conversion-only minimization result does
-not qualify removal from the reading runtime. Run `scripts/smoke-browser-preview.mjs` against
-packed archives for DOCX/XLSX/PPTX reading, selection/copy, Writer layouts and disposal before release. The rc5 SDK removal does not justify additional `.ui` pruning: ordinary VCL idle work still uses these resources.
+The shared WASM image retains ordinary `.ui` layouts beyond this native allowlist. Conversion-only minimization does not establish that a layout is unused by document event dispatch. Validate the operations that consume a resource before removing it; the native editor and commented-DOCX conversion checks exercise different dependencies.
 
-The initial five-layout policy omitted Writer comments. A real-engine test on
-2026-09-17 confirmed that a standard commented DOCX loaded with the baseline WASM
-image, failed with the five-layout image, and loaded again after restoring only
-`annotation.ui` (11,021 bytes). The baseline and restored PDF rendered identically.
-The shared policy therefore retains six layouts, the union required by native and
-WASM conversion. `test/runtime-engine.test.mjs` includes a generated commented DOCX
-in installed-engine checks; it runs when `LIBREOFFICE_RUNTIME_ENTRY` is set.
-
-The conversion-only six-layout policy was checked locally on 2026-09-17 against
-existing Core `bce0998afefdbc355585ca324285661a2170ba77` builds. Counts and sizes depend on the
-input build and earlier packaging exclusions; the minimizer records exact bytes
-for each run instead of enforcing these totals.
-
-| Measurement | Result |
-| --- | --- |
-| Native, incremental to the existing `main` exclusions | 1,021 → 6 layouts; 14,232,992 bytes removed |
-| WASM, incremental to the existing repacked data image | 1,030 → 6 layouts; 14,359,775 bytes removed |
-| WASM data image | 24,073,052 → 9,713,277 bytes |
-| Six retained layouts in these builds | 26,097 bytes; retained bytes unchanged |
-| Annotation restoration relative to the five-layout image | One file, 11,021 bytes; all other payload bytes unchanged |
-| WASM conversion | 127/128 inputs converted, including the commented DOCX |
-| macOS ARM64 native smoke across all six formats | 9/10 representative inputs converted, including the commented DOCX |
-
-The WASM corpus contained 126 distinct user inputs and two supplementary fixtures
-(commented DOCX and XLS). The sole failing input in both backends also failed with
-the unpruned baseline: its ZIP container uses unencrypted STORED entries with data
-descriptors, rejected by the pinned Core. Restoring annotation.ui introduced no new
-conversion failure. User documents and diagnostic outputs remain outside tracked
-source and release payloads.
-
-WASM used the same `convertWithWasm` implementation, module, host font catalog and
-192-DPI export setting. Of 127 successful results, 126 matched the earlier baseline's
-ordered word text, coordinates and page sizes. One legacy DOC differed on one line;
-two alternating repeats of the unchanged baseline and restored image all matched
-the new result, including the 93-page count. The commented DOCX also produced an
-identical rendered PNG to baseline.
-
-Native coordinate equivalence was **not requalified**: untouched baseline runs
-changed font metrics, word segmentation and sometimes pagination. The strict
-minimizer correctly rejected that unstable baseline before trying deletions.
-These macOS ARM64 native and direct-WASM tests do not replace matching-host native
-release qualification or Linux installation checks.
+`test/runtime-engine.test.mjs` includes a generated commented DOCX. The native editor suites cover document open, input, selection, layout, export and process disposal. Engine-backed tests require the built adapter and `LIBREOFFICE_RUNTIME_ENTRY`; source metadata or a skipped runtime test is not qualification evidence.
 
 ## Requalify after every Core upgrade
 

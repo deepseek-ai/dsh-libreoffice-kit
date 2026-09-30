@@ -70,6 +70,25 @@ export function nativeEnvironment(profile: string, programDirectory: string, sou
 }
 
 /**
+ * Prepare short Windows engine paths owned by the caller's private profile.
+ * @param engine - Verified engine installation; its resources remain in place.
+ * @param profile - Private operation directory that owns the temporary executable and junction.
+ * @returns Engine paths and a release function to call once, after the helper closes and before removing the profile.
+ */
+export async function prepareNativeEngine(engine: NativeEngine, profile: string): Promise<{ engine: NativeEngine; release(): Promise<void> }> {
+  if (process.platform !== 'win32' || (engine.executable.length < 260 && engine.programDirectory.length < 260))
+    return { engine, release: async () => {} }
+  const root = join(profile, 'engine')
+  await symlink(engine.root, root, 'junction')
+  try {
+    const executable = join(profile, 'libreoffice-kit.exe')
+    await copyFile(engine.executable, executable, constants.COPYFILE_EXCL)
+    return { engine: { ...engine, root, executable, programDirectory: join(root, relative(engine.root, engine.programDirectory)) },
+      release: () => unlink(root) }
+  } catch (error) { await unlink(root); throw error }
+}
+
+/**
  * Keep Windows engine resources reachable through a short profile-owned path until the helper exits.
  * @param engine - Verified engine installation; its resources remain in place.
  * @param profile - Private operation directory that owns the temporary executable and junction.
@@ -78,14 +97,8 @@ export function nativeEnvironment(profile: string, programDirectory: string, sou
  */
 export async function withNativeEngine<T>(engine: NativeEngine, profile: string,
   run: (engine: NativeEngine) => Promise<T>): Promise<T> {
-  if (process.platform !== 'win32' || (engine.executable.length < 260 && engine.programDirectory.length < 260)) return run(engine)
-  const root = join(profile, 'engine')
-  await symlink(engine.root, root, 'junction')
-  try {
-    const executable = join(profile, 'libreoffice-kit.exe')
-    await copyFile(engine.executable, executable, constants.COPYFILE_EXCL)
-    return await run({ ...engine, root, executable, programDirectory: join(root, relative(engine.root, engine.programDirectory)) })
-  } finally { await unlink(root) }
+  const prepared = await prepareNativeEngine(engine, profile)
+  try { return await run(prepared.engine) } finally { await prepared.release() }
 }
 
 /**

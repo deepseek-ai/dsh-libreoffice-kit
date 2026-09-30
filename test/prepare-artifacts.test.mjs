@@ -11,6 +11,7 @@ import { readJson, releaseRepository, releaseTag, root } from '../scripts/platfo
 import { sha256 } from '../scripts/verify-artifacts.mjs';
 import { source, configureFlags } from '../engine/native/configure.mjs';
 import { corePatchFiles } from '../engine/native/core-patches.mjs';
+import { renderSdkFiles } from '../engine/native/render-sdk.mjs';
 import { run } from '../scripts/pack-utils.mjs';
 import { reversionEngine } from '../scripts/reversion-engine.mjs';
 
@@ -95,7 +96,7 @@ function fixture(t, platform = 'darwin-arm64') {
   const wasm = platform === 'wasm';
   const files = ['engine/build-identity.mjs', ...(wasm
     ? ['engine/core-source.mjs', ...['source.json', 'source.mjs', 'autogen.input', 'lok.cxx', 'build.mjs', 'stage.mjs', 'slim.mjs', ...readdirSync(join(root, 'engine/wasm-source/patches')).map(file => `patches/${file}`)].map(file => `engine/wasm-source/${file}`)]
-    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles()])];
+    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/render-sdk.mjs', ...renderSdkFiles(root), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles()])];
   for (const file of files) put(`sources/${file}`, readFileSync(join(root, file)));
   put('sources/core-source.json', JSON.stringify(source));
   if (!wasm) {
@@ -197,7 +198,7 @@ for (const platform of ['wasm', 'darwin-arm64']) test(`${platform} version-only 
   assert.equal(readJson(join(f.directory, 'package.json')).version, manifest.version);
   downgrade();
   assert.throws(() => reversionEngine(platform, f.directory, '0.0.0', f.repo), /engine version differs/);
-  writeFileSync(join(f.repo, platform === 'wasm' ? 'engine/wasm-source/lok.cxx' : 'engine/native/worker.cxx'), 'changed source');
+  writeFileSync(join(f.repo, platform === 'wasm' ? 'engine/wasm-source/lok.cxx' : 'engine/native/slideshow-probe.cxx'), 'changed source');
   assert.throws(() => reversionEngine(platform, f.directory, '0.0.1-2', f.repo), /source differs/);
   assert.equal(readJson(join(f.directory, 'package.json')).version, '0.0.1-2');
 });

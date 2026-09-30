@@ -1,0 +1,12 @@
+{
+  "package": "@deepseek-ai/native-render",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "files": {
+    "dsh_render.h": "732f21dbc912b976a5bf06a1566d3ff6af7de0d166ee8c9fbb4c0714bddb0a1e",
+    "transport.h": "08a462065dde95d3576f4ec6a7a41333640b9198544faababd28c3b6360ce443",
+    "transport.cxx": "d620b21f1f92e01aeb1c90955d29ab0b078290a2b3e66d388bbb372107a10175",
+    "producer.cxx": "48ed35d252df677a38b60b7ade4e23b2bbf427b7ff6d798031a57b75f42556b7",
+    "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+  }
+}

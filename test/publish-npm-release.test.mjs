@@ -182,12 +182,27 @@ test('a fully published family produces zero pending stages and no registry writ
   assert.deepEqual(result, { staged: 0, skippedPublished: 3, stages: [] });
 });
 
+test('preview releases skip identical published macOS packages and stage the remaining family', async () => {
+  const publication = { version: kitManifest().version, packages: [...releaseTargets([]).map(platform => ({
+    name: `${enginePrefix}-${platform}`, version: engineVersion(platform), path: `/temporary/${platform}.tgz`, integrity,
+  })), { name: kitManifest().name, version: kitManifest().version, path: '/temporary/entry.tgz', integrity }] };
+  const writes = [];
+  const result = await publishNpmPackages(publication, { ...quiet, tag: 'next', run(args) {
+    if (args[0] === 'view') return args[1].includes('-darwin-') ? present() : absent();
+    writes.push(args[2]);
+    return stageSuccess(args, publication);
+  } });
+  assert.deepEqual(writes, ['/temporary/win32-arm64.tgz', '/temporary/win32-x64.tgz', '/temporary/wasm.tgz', '/temporary/entry.tgz']);
+  assert.equal(result.staged, 4);
+  assert.equal(result.skippedPublished, 2);
+});
+
 test('already published WASM is retained while new native engines and the adapter are staged', async () => {
   const publication = { version: kitManifest().version, packages: [...releaseTargets([]).map(platform => ({
     name: `${enginePrefix}-${platform}`, version: platform === 'wasm' ? '0.0.0-retained' : engineVersion(platform), path: `/temporary/${platform}.tgz`, integrity,
   })), { name: kitManifest().name, version: kitManifest().version, path: '/temporary/entry.tgz', integrity }] };
   const writes = [];
-  const result = await publishNpmPackages(publication, { ...quiet, tag: 'latest', run(args) {
+  const result = await publishNpmPackages(publication, { ...quiet, tag: 'next', run(args) {
     if (args[0] === 'view') return args[1] === `${enginePrefix}-wasm@0.0.0-retained` ? present() : absent();
     writes.push(args[2]);
     return stageSuccess(args, publication);

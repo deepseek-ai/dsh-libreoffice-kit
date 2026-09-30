@@ -1,0 +1,234 @@
+// Shared-texture and input transport. Document access stays on the VCL thread.
+#pragma once
+
+class RenderConnection {
+    dsh_render_client* client = nullptr;
+    std::thread reader;
+    std::atomic<bool> stopping{false};
+    std::mutex mutex;
+    std::deque<std::string> incoming;
+    size_t incomingBytes = 0;
+    std::string failure;
+    LibreOfficeKitDocument* document;
+    State& state;
+    FILE* output;
+    bool writable;
+    ModificationListener& modifications;
+    std::function<bool()> playing;
+    uint64_t sequence = 0, frameId = 0, viewportVersion = 0;
+    int originX = 0, originY = 0, pixelSize = 1, twipSize = 15;
+    double dpr = 1;
+    int viewWidth = 1, viewHeight = 1;
+    bool visible = true;
+    std::set<int> heldKeys;
+    int pointerX = 0, pointerY = 0, heldButtons = 0;
+
+    void emit(tools::JsonWriter& json)
+    {
+        const OString message = json.finishAndGetAsOString();
+        if (!dsh_render_send(client, message.getStr())) throw std::runtime_error("Native render control channel closed");
+    }
+    void clearInput()
+    {
+        for (const int key : heldKeys) document->pClass->postKeyEvent(document, 1, 0, key);
+        heldKeys.clear();
+        if (heldButtons) document->pClass->postMouseEvent(document, 1, pointerX, pointerY, 1, heldButtons, 0);
+        heldButtons = 0;
+        document->pClass->postWindowExtTextInputEvent(document, 0, 2, "");
+    }
+    int coordinate(const boost::property_tree::ptree& event, bool xAxis)
+    {
+        const double x = event.get<double>("x"), y = event.get<double>("y");
+        double result;
+        if (auto transform = event.get_child_optional("coordinateTransform")) {
+            const auto& matrix = *transform;
+            result = xAxis ? matrix.get<double>("a") * x + matrix.get<double>("c") * y + matrix.get<double>("e")
+                : matrix.get<double>("b") * x + matrix.get<double>("d") * y + matrix.get<double>("f");
+        } else result = (xAxis ? originX : originY) + (xAxis ? x : y) / dpr * twipSize / pixelSize;
+        if (!std::isfinite(result) || result < 0 || result > INT_MAX) throw std::runtime_error("Native input coordinate outside document");
+        return static_cast<int>(std::lround(result));
+    }
+    void apply(const boost::property_tree::ptree& event)
+    {
+        const auto kind = event.get<std::string>("type");
+        if (playing() && kind != "focus") throw std::runtime_error("Stop the slideshow before editing or changing views");
+        if (kind == "focus") { if (!event.get<bool>("focused")) clearInput(); }
+        else if (kind == "pointer") {
+            pointerX = coordinate(event, true); pointerY = coordinate(event, false);
+            const auto action = event.get<std::string>("action");
+            const int type = action == "down" ? 0 : action == "up" ? 1 : action == "move" ? 2 : -1;
+            if (type < 0) throw std::runtime_error("Unknown native pointer action");
+            const int buttons = bounded(event, "buttons", 0, 7);
+            int lokButtons = (buttons & 1) | ((buttons & 2) << 1) | ((buttons & 4) >> 1);
+            if (type != 2) {
+                const int button = bounded(event, "button", 0, 2);
+                lokButtons |= button == 0 ? 1 : button == 1 ? 2 : 4;
+            }
+            document->pClass->postMouseEvent(document, type, pointerX, pointerY, event.get<int>("clickCount", 1), lokButtons,
+                bounded(event, "modifiers", 0, 65535));
+            heldButtons = type == 1 ? ((buttons & 1) | ((buttons & 2) << 1) | ((buttons & 4) >> 1)) : lokButtons;
+        } else if (kind == "key") {
+            static const std::map<std::string, int> keys {{"ArrowDown",1024},{"ArrowUp",1025},{"ArrowLeft",1026},{"ArrowRight",1027},
+                {"Home",1028},{"End",1029},{"PageUp",1030},{"PageDown",1031},{"Enter",1280},{"Escape",1281},{"Tab",1282},{"Backspace",1283},{"Delete",1286}};
+            const auto key = event.get<std::string>("key");
+            const auto found = keys.find(key);
+            if (found == keys.end()) throw std::runtime_error("Unsupported native Office key; use text input for characters");
+            const int code = found->second | bounded(event, "modifiers", 0, 65535);
+            const auto action = event.get<std::string>("action");
+            if (action != "down" && action != "up") throw std::runtime_error("Unknown native key action");
+            if (!writable && !(found->second >= 1024 && found->second <= 1031) && found->second != 1281 && found->second != 1282)
+                throw std::runtime_error("Document is read-only");
+            document->pClass->postKeyEvent(document, action == "down" ? 0 : 1, 0, code);
+            if (action == "down") heldKeys.insert(code); else heldKeys.erase(code);
+        } else if (kind == "text") {
+            if (!writable) throw std::runtime_error("Document is read-only");
+            const auto text = event.get<std::string>("text");
+            document->pClass->postWindowExtTextInputEvent(document, 0, 0, text.c_str());
+            document->pClass->postWindowExtTextInputEvent(document, 0, 2, "");
+        } else if (kind == "composition") {
+            if (!writable) throw std::runtime_error("Document is read-only");
+            const auto action = event.get<std::string>("action"), text = event.get<std::string>("text");
+            if (action != "start" && action != "update" && action != "end") throw std::runtime_error("Unknown composition action");
+            document->pClass->postWindowExtTextInputEvent(document, 0, action == "end" ? 2 : 0, text.c_str());
+        } else if (kind == "wheel") {
+            // Office scrolls cached tiles in Chromium; native visibility arrives through viewport.
+            const auto dx = event.get<double>("deltaX"), dy = event.get<double>("deltaY");
+            if (!std::isfinite(dx) || !std::isfinite(dy)) throw std::runtime_error("Invalid native wheel delta");
+        } else throw std::runtime_error("Unsupported native input event");
+        settle(state, document, output);
+    }
+public:
+    RenderConnection(const std::string& endpoint, LibreOfficeKitDocument* doc, State& queue, FILE* stream, bool canWrite, ModificationListener& listener, std::function<bool()> playback)
+        : document(doc), state(queue), output(stream), writable(canWrite), modifications(listener), playing(std::move(playback))
+    {
+        char error[256] = {};
+        client = dsh_render_connect(endpoint.c_str(), error, sizeof(error));
+        if (!client) throw std::runtime_error(error);
+        reader = std::thread([this] {
+            while (!stopping) {
+                dsh_render_event event{};
+                const int result = dsh_render_poll(client, 100, &event);
+                {
+                    std::lock_guard lock(mutex);
+                    if (result < 0) { if (!stopping) failure = event.text[0] ? event.text : "Native render producer disconnected"; break; }
+                    if (event.kind == 1) {
+                        const auto length = std::strlen(event.text);
+                        if (incomingBytes + length > MaxQueuedBytes) { failure = "Native input queue exceeded its byte limit"; break; }
+                        incomingBytes += length; incoming.emplace_back(event.text);
+                    }
+                }
+                state.changed.notify_all();
+            }
+        });
+    }
+    ~RenderConnection()
+    {
+        stopping = true; dsh_render_interrupt(client);
+        if (reader.joinable()) reader.join();
+        dsh_render_close(client);
+        try { clearInput(); } catch (const std::exception&) { /* Document teardown also clears native input state. */ }
+    }
+    void discard(dsh_render_surface* surface) { dsh_render_discard(client, surface); }
+    void viewport(int x, int y, int pixels, int twips) { originX = x; originY = y; pixelSize = pixels; twipSize = twips; }
+    void pump()
+    {
+        struct ModificationScope {
+            ModificationListener& listener; bool previous;
+            explicit ModificationScope(ModificationListener& value) : listener(value), previous(value.suppressed) { listener.suppressed = false; }
+            ~ModificationScope() { listener.suppressed = previous; }
+        } recording(modifications);
+        for (;;) {
+            std::string message;
+            {
+                std::lock_guard lock(mutex);
+                if (!failure.empty()) throw std::runtime_error(failure);
+                if (incoming.empty()) return;
+                message = std::move(incoming.front()); incoming.pop_front(); incomingBytes -= message.size();
+            }
+            boost::property_tree::ptree value;
+            std::istringstream input(message); boost::property_tree::read_json(input, value);
+            const auto type = value.get<std::string>("type");
+            try {
+                if (type == "viewport") {
+                    const auto& view = value.get_child("viewport");
+                    const auto version = view.get<uint64_t>("version");
+                    const auto scale = view.get<double>("deviceScaleFactor");
+                    if (version <= viewportVersion || !std::isfinite(scale) || scale <= 0 || scale > 16)
+                        throw std::runtime_error("Invalid native viewport version or scale");
+                    viewWidth = bounded(view, "width", 1, 65536); viewHeight = bounded(view, "height", 1, 65536);
+                    visible = view.get<bool>("visible");
+                    if (!visible) clearInput();
+                    viewportVersion = version; dpr = scale;
+                    tools::JsonWriter ack; ack.put("type", "viewport-applied"); ack.put("version", static_cast<int64_t>(version));
+                    ack.put("requestId", value.get<std::string>("requestId")); emit(ack);
+                } else if (type == "input" || type == "cancel-input") {
+                    const auto next = value.get<uint64_t>("sequence");
+                    if (next != sequence + 1 || next > 9007199254740991ULL) throw std::runtime_error("Native input sequence is not contiguous");
+                    if (type == "input") {
+                        if (value.get<uint64_t>("viewportVersion") != viewportVersion) throw std::runtime_error("Native input viewport is stale");
+                        apply(value.get_child("event"));
+                    } else { clearInput(); settle(state, document, output); }
+                    sequence = next;
+                    tools::JsonWriter ack; ack.put("type", "input-applied"); ack.put("sequence", static_cast<int64_t>(sequence)); emit(ack);
+                } else throw std::runtime_error("Unsupported native producer control message");
+            } catch (const std::exception& error) {
+                tools::JsonWriter rejected;
+                rejected.put("type", type == "viewport" ? "viewport-rejected" : "input-rejected");
+                if (type == "viewport") { rejected.put("version", value.get<int64_t>("viewport.version", 0)); rejected.put("requestId", value.get<std::string>("requestId", "")); }
+                else rejected.put("sequence", value.get<int64_t>("sequence", 0));
+                rejected.put("error", error.what()); emit(rejected);
+                std::lock_guard lock(mutex); failure = error.what(); throw;
+            }
+        }
+    }
+    void barrier(uint64_t required)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        do {
+            pump(); if (sequence >= required) return;
+            if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("Native input barrier timed out");
+            SolarMutexGuard guard; Application::Reschedule(true);
+            std::unique_lock lock(state.mutex); state.changed.wait_for(lock, std::chrono::milliseconds(5));
+        } while (true);
+    }
+    uint64_t generation() const { return viewportVersion; }
+    int width() const { return viewWidth; }
+    int height() const { return viewHeight; }
+    bool isVisible() const { return visible; }
+    dsh_render_surface* tryAcquire(int width, int height)
+    {
+        return dsh_render_acquire(client, width, height);
+    }
+    void streamFailed(const std::string& error)
+    {
+        tools::JsonWriter message; message.put("type", "error"); message.put("message", "PPT stream rendering failed: " + error); emit(message);
+    }
+    dsh_render_surface* acquire(int width, int height)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        for (;;) {
+            pump();
+            if (auto surface = dsh_render_acquire(client, width, height)) return surface;
+            if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("Native texture credit timed out");
+            SolarMutexGuard guard; Application::Reschedule(true);
+            std::unique_lock lock(state.mutex); state.changed.wait_for(lock, std::chrono::milliseconds(5));
+        }
+    }
+    void submit(dsh_render_surface* surface, std::vector<unsigned char>& pixels, int width, int height,
+        const boost::property_tree::ptree& metadata)
+    {
+        const auto generation = metadata.get<uint64_t>("generation");
+        if (generation != viewportVersion) { dsh_render_discard(client, surface); throw std::runtime_error("Native frame viewport is stale"); }
+        tools::JsonWriter json;
+        json.put("requestId", metadata.get<std::string>("requestId")); json.put("generation", static_cast<int64_t>(generation));
+        json.put("revision", static_cast<int64_t>(sequence)); json.put("inputSequence", static_cast<int64_t>(sequence));
+        json.put("width", width); json.put("height", height);
+        if (auto tile = metadata.get_optional<std::string>("tileKey")) json.put("tileKey", *tile);
+        const auto text = json.finishAndGetAsOString();
+        if (!dsh_render_write_bgra(surface, pixels.data(), static_cast<size_t>(width) * 4)
+            || !dsh_render_submit(client, surface, ++frameId, text.getStr())) {
+            dsh_render_discard(client, surface); throw std::runtime_error("Native shared frame submission failed");
+        }
+        pixels.clear();
+    }
+};

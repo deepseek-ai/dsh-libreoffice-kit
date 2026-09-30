@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { configureFlags, nativeBuildOptions, source, verifyConfigureInput } from '../engine/native/configure.mjs';
+import { renderSdkFiles } from '../engine/native/render-sdk.mjs';
 import { corePatchFiles } from '../engine/native/core-patches.mjs';
 import { verifyBuildPlatform } from '../engine/native/build-platform.mjs';
 import { buildEnvironment as identityEnvironment, buildIdentity } from '../engine/build-identity.mjs';
@@ -120,8 +121,32 @@ if (args.includes('--configure-only')) process.exit(0);
     if (!existsSync(destination) || readFileSync(destination, 'utf8') !== contents)
       writeFileSync(destination, contents);
   }
+  const slideshow = join(core, 'desktop/source/lib/dsh_slideshow_probe.cxx');
+  const slideshowSource = readFileSync(join(root, 'engine/native/slideshow-probe.cxx'), 'utf8');
+  if (!existsSync(slideshow) || readFileSync(slideshow, 'utf8') !== slideshowSource)
+    writeFileSync(slideshow, slideshowSource);
+  const editor = join(core, 'desktop/source/lib/dsh_editor_session.cxx');
+  const editorSource = readFileSync(join(root, 'engine/native/editor-session.cxx'), 'utf8');
+  if (!existsSync(editor) || readFileSync(editor, 'utf8') !== editorSource) writeFileSync(editor, editorSource);
+  const editorPixels = join(core, 'desktop/source/lib/editor-pixels.hxx');
+  const editorPixelsSource = readFileSync(join(root, 'engine/native/editor-pixels.hxx'), 'utf8');
+  if (!existsSync(editorPixels) || readFileSync(editorPixels, 'utf8') !== editorPixelsSource) writeFileSync(editorPixels, editorPixelsSource);
+  renderSdkFiles(root);
+  for (const [source, name] of [
+    ['engine/native/editor-render.hxx', 'editor-render.hxx'],
+    ['engine/native/render-sdk/dsh_render.h', 'dsh_render.h'],
+    ['engine/native/render-sdk/transport.h', 'transport.h'],
+    ['engine/native/render-sdk/transport.cxx', 'dsh_render_transport.cxx'],
+    ['engine/native/render-sdk/producer.cxx', 'dsh_render_producer.cxx'],
+  ]) {
+    const contents = readFileSync(join(root, source), 'utf8');
+    const destination = join(core, 'desktop/source/lib', name);
+    if (!existsSync(destination) || readFileSync(destination, 'utf8') !== contents) writeFileSync(destination, contents);
+  }
   run('git', ['add', '--intent-to-add', '--', 'desktop/source/app/dsh_native_worker.cxx',
-    'desktop/source/app/dsh-document-operations.hxx'], core);
+    'desktop/source/app/dsh-document-operations.hxx', 'desktop/source/lib/dsh_slideshow_probe.cxx', 'desktop/source/lib/dsh_editor_session.cxx',
+    'desktop/source/lib/editor-pixels.hxx', 'desktop/source/lib/editor-render.hxx', 'desktop/source/lib/dsh_render.h',
+    'desktop/source/lib/transport.h', 'desktop/source/lib/dsh_render_transport.cxx', 'desktop/source/lib/dsh_render_producer.cxx'], core);
 }
 run(make, ['build', `PARALLELISM=${parallelism}`], build, coreEnvironment);
 const executable = join(build, `libreoffice-kit${process.platform === 'win32' ? '.exe' : ''}`);

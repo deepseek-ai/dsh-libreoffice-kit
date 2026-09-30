@@ -1,0 +1,268 @@
+/** Native, one-process-per-document editing. Batch conversion and Web WASM APIs are independent. */
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { randomUUID } from 'node:crypto'
+import type { ConverterOptions } from './index.ts'
+import { resolveOptions } from './options.ts'
+import { resolveEngine } from './engine.ts'
+import { FontSnapshotState } from './font-snapshot-state.ts'
+import { inspectDocument } from './document.ts'
+import { createFontLoader, preloadFonts } from './font-loader.ts'
+import { nativeEnvironment, prepareNativeEngine, prepareNativeFontProfile } from './native.ts'
+import { EditorTransport } from './editor-transport.ts'
+import { editorInteger as number, decodeEditorPixels as pixels, type EditorFrame } from './editor-protocol.ts'
+import type { EditorArguments, EditorCommand, EditorEvent, EditorInfo, EditorInput, EditorPixels, EditorRectangle, EditorViewport, OfficeFormat, PresentationControl } from './editor-types.ts'
+export type { EditorArguments, EditorCommand, EditorEvent, EditorInfo, EditorInput, EditorPixels, EditorRectangle, EditorViewport, OfficeFormat, PresentationControl } from './editor-types.ts'
+
+/** Caller-owned bytes are copied before opening; native export never overwrites the caller's source. */
+export interface OpenDocumentOptions {
+  readonly bytes: Uint8Array
+  readonly format: OfficeFormat
+  /** Only literal true permits input, content commands, and snapshots. Default is read-only. */
+  readonly writable?: boolean
+  /** Cancels the whole document lifetime; call close() to await filesystem cleanup. */
+  readonly signal?: AbortSignal
+  /** The converter's font/size settings and per-operation timeout also govern editing. */
+  readonly options?: ConverterOptions
+}
+
+/** A snapshot identifies exactly the serialized document revision; later input remains unsaved. */
+export interface EditorSnapshot { readonly bytes: Uint8Array; readonly format: OfficeFormat; readonly revision: number }
+
+/** Correlation fields for a shared image delivered through the DSH native SDK. */
+export interface EditorSurfaceRequest {
+  readonly requestId: string
+  readonly generation: number
+  readonly tileKey?: string
+}
+/** Shared rendering reply contains no pixel bytes; the SDK delivers the matching image. */
+export interface EditorSurfaceResult {
+  readonly shared: true
+  readonly requestId: string
+  readonly width: number
+  readonly height: number
+  readonly revision: number
+  readonly part?: number
+  readonly ended?: boolean
+}
+
+/** One in-memory document with ordered operations and explicit process ownership. */
+export interface EditorDocument {
+  /** Owned native PID, usable only by a trusted local transport broker. */
+  readonly processId: number
+  readonly initialInfo: EditorInfo
+  readonly missingFonts: readonly string[]
+  readonly writable: boolean
+  /** Current observed content revision, monotonically increasing within this document. */
+  readonly revision: number
+  /** Subscribe to transient engine callbacks and process failure; returns an unsubscribe function. */
+  onEvent(listener: (event: EditorEvent) => void): () => void
+  /** Connect to a private SDK receiver already bound to processId. */
+  attachSurfaceTransport(endpoint: string): Promise<void>
+  /** Disconnect shared rendering and input while retaining the editable document. */
+  detachSurfaceTransport(): Promise<void>
+  /** Wait for the canonical direct-input sequence before the next business operation. */
+  waitForInput(sequence: number): Promise<void>
+  /** Render a document tile into a shared BGRA surface; no pixel bytes cross stdout. */
+  renderSurface(rectangle: EditorRectangle, pixelWidth: number, pixelHeight: number, surface: EditorSurfaceRequest): Promise<EditorSurfaceResult>
+  /** Submit one animated presentation image through the shared SDK transport. */
+  presentationSurface(surface: EditorSurfaceRequest): Promise<EditorSurfaceResult>
+  /** Read current dimensions, parts, and page rectangles after queued operations. */
+  getInfo(): Promise<EditorInfo>
+  /** Dispatch a whitelisted command, waiting for layout and command completion. */
+  dispatch(command: EditorCommand, arguments_?: EditorArguments): Promise<void>
+  /** Deliver one ordered input event, including native composition updates or committed paste. */
+  input(event: EditorInput): Promise<void>
+  /** Set client scale and the visible document rectangle without changing page layout. */
+  setViewport(viewport: EditorViewport): Promise<void>
+  /** Change the current sheet or slide and return its dimensions. */
+  setPart(part: number): Promise<EditorInfo>
+  /** Render one document rectangle at the requested physical pixel dimensions. */
+  render(rectangle: EditorRectangle, pixelWidth: number, pixelHeight: number): Promise<EditorPixels>
+  /** Read the native selection as text or HTML without changing the document. */
+  getSelection(mime: 'text/plain;charset=utf-8' | 'text/html'): Promise<string>
+  /** Query Calc geometry or font names; the returned JSON follows LibreOfficeKit's documented command. */
+  getValues(command: 'SheetGeometryData' | 'CharFontName'): Promise<string>
+  /** Query Calc row/column boundaries for a required document area in twips; sizes in the returned JSON are pixels. */
+  getValues(command: 'ViewRowColumnHeaders', area: EditorRectangle): Promise<string>
+  /** Control native Impress playback; stop it before sending content input. */
+  presentation(control: PresentationControl): Promise<void>
+  /** Advance playback to the native clock and return the current complete frame. */
+  presentationFrame(): Promise<EditorPixels>
+  /** Export and validate a fresh original-format snapshot after all previously accepted edits. */
+  exportSnapshot(): Promise<EditorSnapshot>
+  /** Stop accepting requests, join queued work/process exit, then remove the private directory. Idempotent. */
+  close(): Promise<void>
+}
+
+function info({ control: c }: EditorFrame): EditorInfo {
+  const type = c.documentType
+  if (type !== 0 && type !== 1 && type !== 2) throw new Error('Unsupported native editor document type.')
+  if (typeof c.rectangles !== 'string' || !Array.isArray(c.parts) || c.parts.length < 1 || c.parts.length > 10000)
+    throw new Error('Invalid native editor document geometry.')
+  const parts = c.parts.map((part: unknown) => {
+    if (typeof part !== 'object' || part === null || !('index' in part) || !('name' in part)
+      || typeof part.index !== 'number' || !Number.isSafeInteger(part.index) || part.index < 0 || typeof part.name !== 'string')
+      throw new Error('Invalid native editor part.')
+    return { index: part.index, name: part.name }
+  })
+  return { documentType: type === 0 ? 'text' : type === 1 ? 'spreadsheet' : 'presentation', width: number(c, 'width', 1),
+    height: number(c, 'height', 1), part: number(c, 'part'), rectangles: c.rectangles, parts }
+}
+
+function surfaceResult(frame: EditorFrame): EditorSurfaceResult {
+  const c = frame.control
+  if (frame.pixels.byteLength !== 0 || c.shared !== true || typeof c.requestId !== 'string') throw new Error('Invalid native shared surface reply.')
+  return { shared: true, requestId: c.requestId, width: number(c, 'width', 1), height: number(c, 'height', 1), revision: number(c, 'revision'),
+    ...(c.part === undefined ? {} : { part: number(c, 'part') }), ...(c.ended === undefined ? {} : { ended: c.ended === true }) }
+}
+
+const snapshots = new FontSnapshotState()
+const readCommands = new Set<EditorCommand>(['SelectAll', 'GoToStartOfDoc', 'GoToEndOfDoc', 'GoToCell', 'Copy'])
+
+/**
+ * Open an isolated native document, preparing fonts and a private source copy.
+ * @param request - Validated-format bytes and explicit editing permission.
+ * @returns A live document; the caller must close it even after process failure.
+ * @throws If the matching native engine is missing, the input is invalid, or opening times out.
+ */
+export async function openDocument(request: OpenDocumentOptions): Promise<EditorDocument> {
+  if (!['docx', 'xlsx', 'pptx'].includes(request.format)) throw new TypeError('Native editing requires DOCX, XLSX, or PPTX.')
+  const options = resolveOptions(request.options)
+  if (!(request.bytes instanceof Uint8Array) || request.bytes.byteLength < 1 || request.bytes.byteLength > options.maxInputBytes)
+    throw new RangeError('Editor input exceeds maxInputBytes or is empty.')
+  const source = Buffer.from(request.bytes)
+  const writable = request.writable === true
+  const lifetime = new AbortController()
+  const signal = request.signal ? AbortSignal.any([request.signal, lifetime.signal]) : lifetime.signal
+  signal.throwIfAborted()
+  const engine = await resolveEngine()
+  if (engine.backend !== 'native') throw new Error('Native editing requires a native engine package.')
+  const scratch = await mkdtemp(join(tmpdir(), 'libreoffice-editor-'))
+  let transport: EditorTransport | undefined
+  let prepared: Awaited<ReturnType<typeof prepareNativeEngine>> | undefined
+  try {
+    const metadata = inspectDocument(source, request.format, options)
+    const input = join(scratch, `document.${request.format}`), profile = join(scratch, 'profile'), fontsDirectory = join(scratch, 'fonts')
+    await Promise.all([writeFile(input, source, { flag: 'wx', mode: 0o600 }), mkdir(profile, { mode: 0o700 }), mkdir(fontsDirectory, { mode: 0o700 })])
+    const fontSnapshot = await snapshots.acquire(options, signal)
+    const fonts = createFontLoader(options, metadata, (name, bytes) => {
+      const path = join(fontsDirectory, name); writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 }); return path
+    }, fontSnapshot.faces)
+    preloadFonts(fonts, options, metadata, true)
+    await prepareNativeFontProfile(profile, fonts.substitutions)
+    prepared = await prepareNativeEngine(engine, profile)
+    const selected = prepared.engine
+    transport = new EditorTransport(selected.executable, ['--operation', 'edit', '--program-directory', selected.programDirectory,
+      '--input-path', input, '--scratch-directory', scratch, '--profile-directory', profile, '--writable', String(writable),
+      '--max-output-bytes', String(options.maxOutputBytes), '--max-image-resolution', String(options.maxImageResolution),
+      ...fonts.files.flatMap(path => ['--font-file', path])], nativeEnvironment(profile, selected.programDirectory), options.timeoutMs,
+      Math.min(options.maxOutputBytes, 4096 * 4096 * 4), signal, Math.max(1024 * 1024, options.maxOutputBytes))
+    const process = transport
+    const initialInfo = info(await process.opened())
+    let revision = 0, closing = false, disposal: Promise<void> | undefined, queuedBytes = 0
+    let tail: Promise<unknown> = Promise.resolve()
+    const listeners = new Set<(event: EditorEvent) => void>()
+    const emit = (event: EditorEvent): void => {
+      for (const listener of listeners) {
+        try { listener(event) } catch (error) { globalThis.process.emitWarning(error instanceof Error ? error : String(error)) }
+      }
+    }
+    const observeRevision = (next: number): void => {
+      if (next <= revision) return
+      revision = next
+      emit({ kind: 'revision', revision })
+    }
+    process.onEvent(event => {
+      if (event.kind === 'revision') observeRevision(event.revision)
+      else emit(event)
+    })
+    const call = async (control: object): Promise<EditorFrame> => {
+      const frame = await process.request(control)
+      observeRevision(number(frame.control, 'revision'))
+      return frame
+    }
+    const enqueue = <T>(size: number, operation: () => Promise<T>): Promise<T> => {
+      if (closing) return Promise.reject(new Error('Editor is closing.'))
+      if (queuedBytes + size > 8 * 1024 * 1024) return Promise.reject(new Error('Editor input queue is full.'))
+      queuedBytes += size
+      const result = tail.then(operation).finally(() => { queuedBytes -= size })
+      tail = result.catch(() => {})
+      return result
+    }
+    const execute = (control: object): Promise<EditorFrame> => enqueue(Buffer.byteLength(JSON.stringify(control)), () => call(control))
+    const requireWritable = (): void => { if (!writable) throw new Error('Document is read-only.') }
+    return {
+      initialInfo, missingFonts: fonts.missingFonts, writable, processId: process.processId,
+      async attachSurfaceTransport(endpoint) { await execute({ op: 'attachSurfaceTransport', endpoint }) },
+      async detachSurfaceTransport() { await execute({ op: 'detachSurfaceTransport' }) },
+      async waitForInput(sequence) { await execute({ op: 'inputBarrier', sequence }) },
+      async renderSurface(rectangle, pixelWidth, pixelHeight, surface) {
+        return surfaceResult(await execute({ ...rectangle, op: 'paintSurface', pixelWidth, pixelHeight, surface }))
+      },
+      async presentationSurface(surface) { return surfaceResult(await execute({ op: 'presentationSurface', surface })) },
+      get revision() { return revision },
+      onEvent(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+      async getInfo() { return info(await execute({ op: 'info' })) },
+      async dispatch(command, arguments_ = {}) {
+        if (!readCommands.has(command)) requireWritable()
+        await execute({ op: 'command', command: `.uno:${command}`, arguments: JSON.stringify(arguments_) })
+      },
+      async input(event) {
+        const navigation = event.op === 'key' && event.character === 0 && [1024, 1025, 1026, 1027, 1028, 1029, 1030, 1031, 1281, 1282].includes(event.key & 4095)
+        if (event.op !== 'mouse' && !navigation) requireWritable()
+        await execute(event)
+      },
+      async setViewport(viewport) { await execute({ ...viewport, op: 'viewport' }) },
+      async setPart(part) { return info(await execute({ op: 'part', part })) },
+      async render(rectangle, pixelWidth, pixelHeight) { return pixels(await execute({ ...rectangle, op: 'paint', pixelWidth, pixelHeight })) },
+      async getSelection(mime) {
+        const frame = await execute({ op: 'selection', mime })
+        if (typeof frame.control.text !== 'string') throw new Error('Invalid native selection result.')
+        return frame.control.text
+      },
+      async getValues(command: 'SheetGeometryData' | 'ViewRowColumnHeaders' | 'CharFontName', area?: EditorRectangle) {
+        const frame = await execute({ ...area, op: 'values', command: `.uno:${command}` })
+        if (typeof frame.control.value !== 'string') throw new Error('Invalid native command result.')
+        return frame.control.value
+      },
+      async presentation(control) { await execute({ ...control, op: 'presentation' }) },
+      async presentationFrame() { return pixels(await execute({ op: 'presentation', action: 'frame' })) },
+      async exportSnapshot() {
+        requireWritable()
+        return enqueue(0, async () => {
+          const path = join(scratch, `${randomUUID()}.${request.format}`)
+          try {
+            const frame = await call({ op: 'save', path, url: pathToFileURL(path).href, format: request.format })
+            const bytes = await readFile(path)
+            if (bytes.length > options.maxOutputBytes) throw new Error('Editor snapshot exceeds maxOutputBytes.')
+            inspectDocument(bytes, request.format, options)
+            return { bytes, format: request.format, revision: number(frame.control, 'revision') }
+          } finally {
+            await rm(path, { force: true })
+          }
+        })
+      },
+      close() {
+        disposal ??= (async () => {
+          closing = true
+          await tail
+          try { await process.close() } finally {
+            lifetime.abort(); listeners.clear()
+            try { await prepared?.release() } finally { await rm(scratch, { recursive: true, force: true }) }
+          }
+        })()
+        return disposal
+      },
+    }
+  } catch (error) {
+    lifetime.abort(error)
+    try { await transport?.close() } finally {
+      try { await prepared?.release() } finally { await rm(scratch, { recursive: true, force: true }) }
+    }
+    throw error
+  }
+}

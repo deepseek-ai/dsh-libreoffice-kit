@@ -1,2 +1,4 @@
 # Unified patches retain upstream whitespace in context and nested patch data.
 engine/**/*.patch -whitespace -text
+# Source receipts hash the exact vendored SDK bytes on every build host.
+engine/native/render-sdk/** -text
