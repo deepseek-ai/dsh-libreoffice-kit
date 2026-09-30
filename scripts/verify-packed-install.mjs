@@ -10,6 +10,7 @@ import { verifyKitPackage } from './verify-kit.mjs';
 import { hostTarget, isMain, kitDirectory, readJson, root, tarballName } from './platform-matrix.mjs';
 import { materializeEngineArchive } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
+import { dependencySupportsHost } from './pack-dependencies.mjs';
 
 /**
  * Resolve the adapter tarball the rehearsal installs: the candidate directory's
@@ -61,7 +62,8 @@ export function verifyPackedInstall(directory, options = {}) {
     writeFileSync(join(consumer, 'package.json'), `${JSON.stringify({ name: 'libreoffice-kit-install-smoke', version: '0.0.0', private: true, type: 'module',
       overrides: Object.fromEntries(selected.map(record => [record.name, `$${record.name}`])),
       dependencies: Object.fromEntries(installs.map(record => [record.name, `file:${record.file}`])
-        .concat(release.dependencies.map(record => [record.name, `file:${join(directory, record.file)}`]))
+        .concat(release.dependencies.filter(record => dependencySupportsHost(record))
+          .map(record => [record.name, `file:${join(directory, record.file)}`]))
         .concat([[adapter.manifest.name, `file:${adapter.file}`]])),
     }, null, 2)}\n`);
     npm(['install', '--offline', '--ignore-scripts', '--package-lock=false', '--omit=optional'], consumer, work);

@@ -35,16 +35,24 @@ export function packDependencies(adapterDirectory, destination, work) {
         assert(found.get(name).version === dependency.version, `Offline smoke requires one installed version of ${name}`);
         continue;
       }
-      const record = { name, version: dependency.version, directory: current };
+      const record = { name, version: dependency.version, directory: current,
+        ...(dependency.os ? { os: dependency.os } : {}), ...(dependency.cpu ? { cpu: dependency.cpu } : {}) };
       found.set(name, record);
       visit(current);
     }
   }
   visit(adapterDirectory);
   mkdirSync(destination, { recursive: true });
-  return [...found.values()].map(({ name, version, directory }) => {
+  return [...found.values()].map(({ name, version, directory, ...platform }) => {
     npm(['pack', '--json', '--ignore-scripts', '--pack-destination', destination], directory, work);
     const file = tarballName({ name, version });
-    return { name, version, file: `dependencies/${file}`, sha256: sha256(join(destination, file)) };
+    return { name, version, ...platform, file: `dependencies/${file}`, sha256: sha256(join(destination, file)) };
   });
+}
+
+/** Select npm OS/CPU constraints before promoting optional binaries to offline direct dependencies. */
+export function dependencySupportsHost(record, platform = process.platform, arch = process.arch) {
+  const matches = (values, value) => !values || (!values.includes(`!${value}`)
+    && (values.includes('any') || values.every(entry => entry.startsWith('!')) || values.includes(value)));
+  return matches(record.os, platform) && matches(record.cpu, arch);
 }

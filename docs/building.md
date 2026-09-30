@@ -71,6 +71,13 @@ host (with `--wasm-only` for Linux), using the candidate's source commit as
 `GITHUB_SHA`. `scripts/collect-release-evidence.mjs` joins the receipts only when
 every host tested the same candidate and adapter bytes.
 
+The workspace installs optional dependencies for Windows, macOS and Linux on
+x64 and ARM64. Pack this complete dependency closure once; each offline host
+installs only the binaries matching its OS and Node architecture. After changing
+`supportedArchitectures` in an existing checkout, use
+`pnpm install --ignore-scripts --frozen-lockfile --optimistic-repeat-install=false`
+to refresh its installed optional packages before packing.
+
 Create the matching `libreoffice-kit-v<version>` source tag on a commit in
 `master`. With `GITHUB_REF` naming that tag and `GITHUB_SHA` naming its commit,
 run `pnpm release:publish <candidate-directory> --validate-only` before uploading,
