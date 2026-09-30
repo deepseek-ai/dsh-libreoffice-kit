@@ -164,6 +164,25 @@ it('waits for pipe data, honors backpressure and drains a large output before cl
   expect(handles.size).toBe(0)
 })
 
+it('drains incremental output without starting duplicate polling loops', async () => {
+  const { child, failures, closed } = observe()
+  let remaining = 3, output = ''
+  system.peek.mockImplementation((handle, _buffer, _size, _read, available) => {
+    if (handle !== 3 || remaining === 0) return 0
+    available[0] = 1
+    return 1
+  })
+  system.read.mockImplementation((_fd, buffer) => { remaining--; buffer[0] = 65; return 1 })
+  child.stdout.on('data', buffer => { output += buffer.toString() })
+  child.stderr.resume()
+  processChild.emit('close', 0, null)
+  await closed
+  expect(output).toBe('AAA')
+  expect(system.peek).toHaveBeenCalledTimes(5)
+  expect(failures).toEqual([])
+  expect(handles.size).toBe(0)
+})
+
 it('uses the normal process transport on POSIX', () => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
   expect(spawnNative('helper', ['arg'], { TEST: 'value' })).toBe(processChild)
