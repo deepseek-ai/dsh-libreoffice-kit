@@ -18,6 +18,7 @@ static LibreOfficeKit* lok_init_2(const char* program, const char* profile)
 #include <LibreOfficeKit/LibreOfficeKitInit.h>
 #endif
 #include "../document-operations.hxx"
+#include "load-diagnostics.hxx"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -52,6 +53,8 @@ struct ConversionError : std::runtime_error {
 struct Request {
     std::string operation = "convert", program, input, output, scratch, profile, format = "pdf", sheet;
     bool recalculate = false, writable = false;
+    std::string renderBackend = "raster";
+    unsigned long long graphiteCacheBytes = 128 * 1024 * 1024;
     std::vector<std::string> fonts;
     unsigned long long maxOutput = 0;
     unsigned int resolution = 0;
@@ -97,6 +100,15 @@ Request parse(const std::vector<std::string>& args)
         else if (option == "--sheet") {
             if (value.empty()) throw std::runtime_error("Worksheet name must be nonempty");
             request.sheet = value;
+        }
+        else if (option == "--graphite-cache-bytes") {
+            request.graphiteCacheBytes = positiveInteger(value);
+            if (request.graphiteCacheBytes < 2 || request.graphiteCacheBytes > 9007199254740991ULL)
+                throw std::runtime_error("Graphite cache budget is outside the supported integer range");
+        }
+        else if (option == "--render-backend") {
+            if (value != "graphite" && value != "raster") throw std::runtime_error("Unsupported native render backend");
+            request.renderBackend = value;
         }
         else if (option == "--writable") {
             if (value != "true" && value != "false") throw std::runtime_error("Expected boolean editing flag");
@@ -198,6 +210,9 @@ void prepareEnvironment(const Request& request)
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
         || !AddDllDirectory(fs::u8path(request.program).c_str()))
         throw ConversionError("unavailable", "Failed to configure Windows library search directories");
+    // Headless document layout uses VCL's display printer, not installed print queues.
+    environment("SAL_DISABLE_PRINTERLIST", "1");
+    environment("SAL_DISABLE_DEFAULTPRINTER", "1");
 #endif
     fs::create_directories(fs::u8path(request.profile));
     environment("SAL_LOK_OPTIONS", "unipoll");
@@ -238,9 +253,19 @@ OfficePtr createOffice(const Request& request)
 DocumentPtr loadDocument(const Request& request, LibreOfficeKit* office)
 {
     const auto input = fileUrl(request.input);
+    const char* diagnosticFlag = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
+    const bool diagnostics = diagnosticFlag && std::strcmp(diagnosticFlag, "1") == 0;
+    const auto report = +[](int type, const char* payload) {
+        std::fprintf(stderr, "officeLoad {\"type\":%d,\"payload\":%s}\n", type, jsonString(payload).c_str());
+        std::fflush(stderr);
+    };
+    dsh::LoadDiagnostics loading(office, diagnostics ? report : nullptr);
+    if (diagnostics) { std::fputs("officeLoad begin\n", stderr); std::fflush(stderr); }
     DocumentPtr document(office->pClass->documentLoadWithOptions(office, input.c_str(), "Batch=true,EnableMacrosExecution=false"),
         [](LibreOfficeKitDocument* value) { if (value) value->pClass->destroy(value); });
-    if (!document) throw std::runtime_error(officeError(office));
+    if (!document) throw std::runtime_error(officeError(office)
+        + (loading.error().empty() ? "" : "; load interaction: " + loading.error()));
+    if (diagnostics) { std::fputs("officeLoad ready\n", stderr); std::fflush(stderr); }
     return document;
 }
 
@@ -446,6 +471,8 @@ void renderImages(const Request& request, FILE* result)
 
 #ifdef DSH_STATIC_LOK
 extern "C" bool dsh_native_process_events();
+extern "C" void dsh_native_graphite_initialize(unsigned long long);
+extern "C" void dsh_native_graphite_shutdown();
 extern "C" void dsh_native_editor_session(LibreOfficeKitDocument*, FILE*, unsigned long long, bool);
 extern "C" bool dsh_native_probe_slideshow(LibreOfficeKitDocument*, unsigned char*, int, int);
 
@@ -649,6 +676,14 @@ int execute(const std::vector<std::string>& args)
         else if (request.operation == "edit") {
 #ifdef DSH_STATIC_LOK
             prepareEnvironment(request);
+            environment("SAL_ENABLESKIA", "1");
+            environment("SAL_FORCESKIA", "1");
+            environment("SAL_SKIA", "raster");
+            struct GraphiteLifetime {
+                bool active;
+                explicit GraphiteLifetime(bool enabled, unsigned long long cacheBytes) : active(enabled) { if (active) dsh_native_graphite_initialize(cacheBytes); }
+                ~GraphiteLifetime() { if (active) dsh_native_graphite_shutdown(); }
+            } graphite(request.renderBackend == "graphite", request.graphiteCacheBytes);
             auto office = createOffice(request);
             auto document = loadDocument(request, office.get());
             dsh_native_editor_session(document.get(), result, request.maxOutput, request.writable);

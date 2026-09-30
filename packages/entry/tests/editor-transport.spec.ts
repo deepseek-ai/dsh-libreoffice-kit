@@ -8,11 +8,11 @@ const processFixture = vi.hoisted(() => ({ spawnNative: vi.fn() }))
 vi.mock('../src/native-process.ts', () => ({ spawnNative: processFixture.spawnNative }))
 import { EditorTransport } from '../src/editor-transport.ts'
 
-function fixture(timeout = 1000) {
+function fixture(timeout = 1000, env: Record<string, string> = {}) {
   const child = Object.assign(new EventEmitter(), { pid: 4321 as number | undefined, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() })
   processFixture.spawnNative.mockReturnValue(child)
   const controller = new AbortController()
-  const transport = new EditorTransport('/engine', [], {}, timeout, 16, controller.signal)
+  const transport = new EditorTransport('/engine', [], env, timeout, 16, controller.signal)
   const send = (record: object) => child.stdout.write(encodeEditorRequest(record))
   return { child, transport, controller, send }
 }
@@ -85,6 +85,32 @@ describe('native editor process ownership', () => {
     const pending = expect(transport.request({ op: 'info' })).rejects.not.toThrow('discarded-prefix')
     const closed = transport.close(); child.emit('close', 0)
     await pending; await closed
+  })
+  it.each(['1', '0', undefined])('forwards only complete opt-in Graphite diagnostics (%s)', async enabled => {
+    const env = enabled === undefined ? {} : { OFFICE_GRAPHITE_DIAGNOSTICS: enabled }
+    const { child, transport, send } = fixture(1000, env)
+    send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await transport.opened()
+    const output = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    child.stderr.write('private document path\nofficeGraphiteFrame {"frameId":')
+    child.stderr.write('4}\r\nofficeGraphite surfaces=2 readbacks=0\n')
+    child.stderr.write('officeGraphite private path\n' + 'x'.repeat(65537) + '\n')
+    child.stderr.write('officeGraphiteFrame {"incomplete":')
+    expect(output.mock.calls.map(([line]) => line)).toEqual(enabled === '1'
+      ? ['officeGraphiteFrame {"frameId":4}\n', 'officeGraphite surfaces=2 readbacks=0\n'] : [])
+    const closed = transport.close(); child.emit('close', 0); await closed
+  })
+  it.each(['1', '0', undefined])('forwards only opt-in load stages and callbacks (%s)', async enabled => {
+    const env = enabled === undefined ? {} : { OFFICE_LOAD_DIAGNOSTICS: enabled }
+    const { child, transport, send } = fixture(1000, env)
+    send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await transport.opened()
+    const output = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    child.stderr.write('private path\nofficeLoad editor-initialize-')
+    child.stderr.write('begin\r\nofficeLoad {"type":22,"payload":"error"}\n')
+    child.stderr.write('officeGraphiteFrame {"frameId":4}\nofficeLoad ' + 'x'.repeat(65537) + '\n')
+    child.stderr.write('officeLoad incomplete')
+    expect(output.mock.calls.map(([line]) => line)).toEqual(enabled === '1'
+      ? ['officeLoad editor-initialize-begin\n', 'officeLoad {"type":22,"payload":"error"}\n'] : [])
+    const closed = transport.close(); child.emit('close', 0); await closed
   })
   it('reports a generic operation failure when the native reply has no error text', async () => {
     const { child, transport, send } = fixture()

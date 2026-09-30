@@ -65,6 +65,28 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+it.each([undefined, 'raster', 'graphite'] as const)('selects %s rendering before opening the native document', async renderBackend => {
+  await open(renderBackend === undefined ? {} : { renderBackend })
+  expect(fixture.args[fixture.args.indexOf('--render-backend') + 1]).toBe(renderBackend ?? 'raster')
+  expect(fixture.args[fixture.args.indexOf('--graphite-cache-bytes') + 1]).toBe(String(128 * 1024 * 1024))
+})
+
+it('rejects an unsupported JavaScript backend before launching', async () => {
+  // @ts-expect-error JavaScript callers can supply an unsupported backend.
+  await expect(open({ renderBackend: 'metal' })).rejects.toThrow('Unsupported native render backend')
+  expect(fixture.args).toEqual([])
+})
+
+it('passes an explicit Graphite cache budget separately from display limits', async () => {
+  await open({ renderBackend: 'graphite', graphiteCacheBytes: 64 * 1024 * 1024 })
+  expect(fixture.args[fixture.args.indexOf('--graphite-cache-bytes') + 1]).toBe(String(64 * 1024 * 1024))
+})
+
+it.each([0, 1, 1.5, Number.POSITIVE_INFINITY])('rejects an invalid Graphite cache budget %s before launching', async graphiteCacheBytes => {
+  await expect(open({ renderBackend: 'graphite', graphiteCacheBytes })).rejects.toThrow('Graphite cache budget')
+  expect(fixture.args).toEqual([])
+})
+
 it('owns private input and font copies until joined closure', async () => {
   const source = new Uint8Array(bytes)
   const document = await open({ bytes: source, writable: true })

@@ -18,6 +18,9 @@
 #include <vcl/BitmapReadAccess.hxx>
 #include <vcl/svapp.hxx>
 #include <vcl/virdev.hxx>
+#ifdef SK_GRAPHITE
+#include <skia/dsh_graphite.hxx>
+#endif
 #include <algorithm>
 #include <chrono>
 #include <memory>
@@ -129,7 +132,7 @@ struct Player {
         uno::Reference<animations::XAnimationNodeSupplier> animation(page, uno::UNO_QUERY_THROW);
         show->displaySlide(page, pages, animation->getAnimationNode(), {});
     }
-    void tick(unsigned char* pixels, bool bgra = false)
+    void update()
     {
         double timeout = 0;
         bool active = show->update(timeout);
@@ -137,6 +140,19 @@ struct Player {
         nextUpdate = active ? std::max(0.0, timeout) : -1;
         Application::Reschedule(true);
         if (!canvas->updateScreen(true)) throw std::runtime_error("Offscreen canvas refused to refresh");
+    }
+#ifdef SK_GRAPHITE
+    void graphite(WGPUTexture texture)
+    {
+        office_graphite::Target target(*device, texture);
+        device->Erase();
+        update();
+        target.finish();
+    }
+#endif
+    void tick(unsigned char* pixels, bool bgra = false)
+    {
+        update();
         const Bitmap bitmap = device->GetBitmap(Point(0, 0), Size(width, height));
         BitmapScopedReadAccess access(bitmap);
         if (!access) throw std::runtime_error("Offscreen canvas has no readable bitmap");
@@ -253,3 +269,14 @@ extern "C" SAL_DLLPUBLIC_EXPORT bool dsh_native_probe_slideshow(
     catch (const std::exception& error) { SAL_WARN("desktop.lib", "Offscreen slideshow failed: " << error.what()); }
     return false;
 }
+
+#ifdef SK_GRAPHITE
+extern "C" SAL_DLLPUBLIC_EXPORT int dsh_native_slideshow_graphite(void* handle, WGPUTexture texture, int* part)
+{
+    SolarMutexGuard guard;
+    auto& player = *static_cast<Player*>(handle);
+    player.graphite(texture);
+    *part = player.part;
+    return player.ended;
+}
+#endif

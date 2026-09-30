@@ -8,7 +8,7 @@ kind: "package-library"
 
 ## 当前目标
 
-**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.0-alpha2` 预览版在格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存之外，增加常驻的 DOCX、XLSX、PPTX 编辑能力。
+**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.0-alpha3` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
 
 当前优先保证文档排版和文字可读，让调用方能明确控制可用字体与替换策略，并让应用可以打包引擎、离线运行。精简也服务于这个目标：保留文档导入、排版、绘图和 PDF 导出所需的能力，移除与转换无关的桌面功能和资源。
 
@@ -18,10 +18,10 @@ API 支持 Office 导出与重算，以及 Office/PDF 输入的直接 PNG 渲染
 
 ## 快速开始
 
-需要 **Node.js 22.19.0 或更新版本**。安装 `0.2.0-alpha2` 预览版及其可选引擎依赖：
+需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.0-alpha3` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha2
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha3
 ```
 
 此包安装 `dsoffice` 命令。使用本地安装的命令：
@@ -57,6 +57,8 @@ try {
 
 `@deepseek-ai/libreoffice-kit/editor` 为每份 DOCX、XLSX 或 PPTX 文档启动一个原生进程。应用提供文档字节和自己的界面，显式启用编辑，绘制文档图块或 Impress 播放帧，并保存原格式快照。关闭文档会等待进程退出及私有文件清理。所有权、像素格式和可选共享表面传输见[编辑器 API](packages/entry/README.zh.md#原生编辑器)。
 
+在 macOS 和 Windows 上，`openDocument({ renderBackend: "graphite", ... })` 可让 Skia 使用原生 Dawn/WebGPU 绘制到 SDK 共享纹理。默认 `"raster"` 保持 CPU 绘制；后端失败不会自动切换。Node adapter 和桌面原生引擎使用 alpha3，WASM 保留 alpha2。共享图像的接收端仍负责显示完成后的释放；切换到 CPU 后端需要显式打开新的文档进程。
+
 ## 字体控制
 
 - **使用环境中可用的字体。** 默认发现常规系统和用户字体目录，也可通过 `fontDirectories` 指定扫描目录；自定义目录会替换默认列表。`fontkit` 读取字体元数据和字形覆盖，将选中的原始字体文件交给引擎。
@@ -80,7 +82,7 @@ try {
 | `@deepseek-ai/libreoffice-kit-win32-x64` | Windows x64 原生 helper；需要 Microsoft Visual C++ v14 x64 Redistributable。 |
 | `@deepseek-ai/libreoffice-kit-wasm` | 供 Linux 使用的共享 Node WASM 引擎。 |
 
-其他原生目录保留为开发构建配方，不代表额外的已发布目标。共享 WASM 包的 npm OS 限制为 Linux，不限制 CPU 或 libc；这项声明本身不代表每个 Linux 宿主都已验证。原生与 WASM 引擎的排版和 PDF 序列化均由 CPU 完成。
+其他原生目录保留为开发构建配方，不代表额外的已发布目标。共享 WASM 包的 npm OS 限制为 Linux，不限制 CPU 或 libc；这项声明本身不代表每个 Linux 宿主都已验证。文档排版与 PDF 序列化仍由 CPU 完成；桌面原生编辑器可选择 Graphite 进行 GPU 绘制。
 
 npm 在 macOS/Windows ARM64 或 x64 上仅安装匹配的原生包，在 Linux 上安装 WASM。macOS 和 Windows 必须具有对应原生包，绝不回退到 WASM。Linux 使用 WASM，除非显式安装的原生开发包支持其 glibc 版本。必需引擎缺失或已安装引擎损坏时，`createConverter` 以 `unavailable` 拒绝；转换失败不会切换引擎。
 

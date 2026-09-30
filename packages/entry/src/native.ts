@@ -20,7 +20,7 @@ const METRIC_SEARCH_NAMES = new Map<string, string>([
 ])
 
 /** Environment variables the helper inherits from the embedding process. */
-const NATIVE_ENVIRONMENT_KEYS = ['PATH', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL', 'TZ'] as const
+const NATIVE_ENVIRONMENT_KEYS = ['PATH', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL', 'TZ', 'OFFICE_GRAPHITE_DIAGNOSTICS', 'OFFICE_LOAD_DIAGNOSTICS'] as const
 
 function fontSearchName(value: string): string {
   const name = value.replaceAll(/[\uff00-\uff5e]/g, character => String.fromCharCode(character.charCodeAt(0) - 0xfee0))

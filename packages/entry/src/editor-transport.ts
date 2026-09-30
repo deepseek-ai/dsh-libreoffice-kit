@@ -28,7 +28,20 @@ export class EditorTransport {
       try { reader.push(chunk) } catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))) }
     })
     this.child.stderr.setEncoding('utf8')
-    this.child.stderr.on('data', (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-65536) })
+    let diagnosticPending = ''
+    this.child.stderr.on('data', (chunk: string) => {
+      this.stderr = (this.stderr + chunk).slice(-65536)
+      if (env.OFFICE_GRAPHITE_DIAGNOSTICS !== '1' && env.OFFICE_LOAD_DIAGNOSTICS !== '1') return
+      const lines = (diagnosticPending + chunk).split('\n')
+      diagnosticPending = lines.pop()!.slice(-65536)
+      for (const raw of lines) {
+        const line = raw.replace(/\r$/, '')
+        const graphite = env.OFFICE_GRAPHITE_DIAGNOSTICS === '1' && (line.startsWith('officeGraphiteFrame {') || /^officeGraphite (?:[A-Za-z]+=\d+ ?)+$/.test(line))
+        const loading = env.OFFICE_LOAD_DIAGNOSTICS === '1' && line.startsWith('officeLoad ')
+        if (line.length <= 65536 && (graphite || loading))
+          process.stderr.write(`${line}\n`)
+      }
+    })
     this.child.stdin.on('error', error => this.fail(error))
     this.child.on('error', error => this.fail(error))
     this.child.once('close', code => {

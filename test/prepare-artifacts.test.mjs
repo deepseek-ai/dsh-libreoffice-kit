@@ -96,7 +96,7 @@ function fixture(t, platform = 'darwin-arm64') {
   const wasm = platform === 'wasm';
   const files = ['engine/build-identity.mjs', ...(wasm
     ? ['engine/core-source.mjs', ...['source.json', 'source.mjs', 'autogen.input', 'lok.cxx', 'build.mjs', 'stage.mjs', 'slim.mjs', ...readdirSync(join(root, 'engine/wasm-source/patches')).map(file => `patches/${file}`)].map(file => `engine/wasm-source/${file}`)]
-    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/render-sdk.mjs', ...renderSdkFiles(root), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles()])];
+    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/load-diagnostics.hxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/graphite.hxx', 'engine/native/graphite.cxx', 'engine/native/render-sdk.mjs', ...renderSdkFiles(root), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles()])];
   for (const file of files) put(`sources/${file}`, readFileSync(join(root, file)));
   put('sources/core-source.json', JSON.stringify(source));
   if (!wasm) {
@@ -122,6 +122,17 @@ test('verified downloads stage payload while retaining workspace metadata', asyn
   assert.equal(verifyPreparedEngine('darwin-arm64', f.target, f.repo).platform, 'darwin-arm64');
   writeFileSync(join(f.target, 'program/resource'), 'corrupt');
   assert.throws(() => verifyPreparedEngine('darwin-arm64', f.target, f.repo), /checksum mismatch/);
+});
+
+test('native engines reject different load diagnostics with otherwise valid payload hashes', t => {
+  const f = fixture(t);
+  assert.equal(verifyPreparedEngine('darwin-arm64', f.directory, f.repo).platform, 'darwin-arm64');
+  const path = 'sources/engine/native/load-diagnostics.hxx';
+  writeFileSync(join(f.directory, path), 'different document loading diagnostics');
+  const prebuild = readJson(join(f.directory, 'prebuilds.json'));
+  prebuild.files[path] = sha256(join(f.directory, path));
+  writeFileSync(join(f.directory, 'prebuilds.json'), JSON.stringify(prebuild));
+  assert.throws(() => verifyPreparedEngine('darwin-arm64', f.directory, f.repo), /source differs: engine\/native\/load-diagnostics\.hxx/);
 });
 
 test('tarball failures and integrity errors never become source-build fallback', async t => {

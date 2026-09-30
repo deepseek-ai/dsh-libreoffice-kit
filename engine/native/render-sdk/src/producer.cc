@@ -164,6 +164,13 @@ void* dsh_render_surface_native(dsh_render_surface* surface) {
   return surface->texture.Get();
 #endif
 }
+void* dsh_render_surface_shared_handle(dsh_render_surface* surface) {
+#if defined(_WIN32)
+  return surface && surface->state == dsh_render_surface::acquired ? surface->handle : nullptr;
+#else
+  (void)surface; return nullptr;
+#endif
+}
 void* dsh_render_device(dsh_render_client* client) {
 #if defined(_WIN32)
   return client ? client->device.Get() : nullptr;

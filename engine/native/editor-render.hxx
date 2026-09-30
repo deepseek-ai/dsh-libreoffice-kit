@@ -2,6 +2,18 @@
 #pragma once
 
 class RenderConnection {
+public:
+    struct Frame {
+        std::chrono::steady_clock::time_point drawingStarted;
+        dsh_render_surface* raster = nullptr;
+#ifdef SK_GRAPHITE
+        DshWebGPUFrame* graphite = nullptr;
+        WGPUTexture texture() const { return graphite ? dsh_webgpu_texture(graphite) : nullptr; }
+#else
+        WGPUTexture texture() const { return nullptr; }
+#endif
+    };
+private:
     dsh_render_client* client = nullptr;
     std::thread reader;
     std::atomic<bool> stopping{false};
@@ -13,6 +25,7 @@ class RenderConnection {
     State& state;
     FILE* output;
     bool writable;
+    const bool diagnostics = [] { const char* value = std::getenv("OFFICE_GRAPHITE_DIAGNOSTICS"); return value && std::strcmp(value, "1") == 0; }();
     ModificationListener& modifications;
     std::function<bool()> playing;
     uint64_t sequence = 0, frameId = 0, viewportVersion = 0;
@@ -48,8 +61,18 @@ class RenderConnection {
         if (!std::isfinite(result) || result < 0 || result > INT_MAX) throw std::runtime_error("Native input coordinate outside document");
         return static_cast<int>(std::lround(result));
     }
+    struct InputDeviceLost : std::runtime_error {
+        InputDeviceLost() : std::runtime_error("Graphite device lost; input is frozen until CPU retry") {}
+    };
+    void requireInputDevice() const
+    {
+#ifdef SK_GRAPHITE
+        if (graphiteContext && !office_graphite::healthy()) throw InputDeviceLost();
+#endif
+    }
     void apply(const boost::property_tree::ptree& event)
     {
+        requireInputDevice();
         const auto kind = event.get<std::string>("type");
         if (playing() && kind != "focus") throw std::runtime_error("Stop the slideshow before editing or changing views");
         if (kind == "focus") { if (!event.get<bool>("focused")) clearInput(); }
@@ -128,7 +151,15 @@ public:
         dsh_render_close(client);
         try { clearInput(); } catch (const std::exception&) { /* Document teardown also clears native input state. */ }
     }
-    void discard(dsh_render_surface* surface) { dsh_render_discard(client, surface); }
+    void discard(Frame* frame)
+    {
+#ifdef SK_GRAPHITE
+        if (frame->graphite) dsh_webgpu_release_frame(frame->graphite);
+        else
+#endif
+        dsh_render_discard(client, frame->raster);
+        delete frame;
+    }
     void viewport(int x, int y, int pixels, int twips) { originX = x; originY = y; pixelSize = pixels; twipSize = twips; }
     void pump()
     {
@@ -162,6 +193,7 @@ public:
                     tools::JsonWriter ack; ack.put("type", "viewport-applied"); ack.put("version", static_cast<int64_t>(version));
                     ack.put("requestId", value.get<std::string>("requestId")); emit(ack);
                 } else if (type == "input" || type == "cancel-input") {
+                    requireInputDevice();
                     const auto next = value.get<uint64_t>("sequence");
                     if (next != sequence + 1 || next > 9007199254740991ULL) throw std::runtime_error("Native input sequence is not contiguous");
                     if (type == "input") {
@@ -171,6 +203,14 @@ public:
                     sequence = next;
                     tools::JsonWriter ack; ack.put("type", "input-applied"); ack.put("sequence", static_cast<int64_t>(sequence)); emit(ack);
                 } else throw std::runtime_error("Unsupported native producer control message");
+            } catch (const InputDeviceLost& error) {
+                // The health check runs before input mutation; sequence counts only settled operations.
+                tools::JsonWriter rejected;
+                rejected.put("type", "input-rejected");
+                rejected.put("sequence", value.get<int64_t>("sequence", 0));
+                rejected.put("reason", "device-lost");
+                rejected.put("appliedSequence", static_cast<int64_t>(sequence));
+                rejected.put("error", error.what()); emit(rejected);
             } catch (const std::exception& error) {
                 tools::JsonWriter rejected;
                 rejected.put("type", type == "viewport" ? "viewport-rejected" : "input-rejected");
@@ -195,40 +235,80 @@ public:
     int width() const { return viewWidth; }
     int height() const { return viewHeight; }
     bool isVisible() const { return visible; }
-    dsh_render_surface* tryAcquire(int width, int height)
+    Frame* tryAcquire(int width, int height)
     {
-        return dsh_render_acquire(client, width, height);
+        auto frame = std::make_unique<Frame>();
+#ifdef SK_GRAPHITE
+        if (graphiteContext) {
+            char error[512]{};
+            const auto result = dsh_webgpu_acquire(graphiteContext, client, width, height, &frame->graphite, error, sizeof(error));
+            if (result < 0) throw std::runtime_error(error);
+            if (result == 0) return nullptr;
+        } else
+#endif
+        {
+            frame->raster = dsh_render_acquire(client, width, height);
+            if (!frame->raster) return nullptr;
+        }
+        if (diagnostics) frame->drawingStarted = std::chrono::steady_clock::now();
+        return frame.release();
     }
     void streamFailed(const std::string& error)
     {
         tools::JsonWriter message; message.put("type", "error"); message.put("message", "PPT stream rendering failed: " + error); emit(message);
     }
-    dsh_render_surface* acquire(int width, int height)
+    Frame* acquire(int width, int height)
     {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         for (;;) {
             pump();
-            if (auto surface = dsh_render_acquire(client, width, height)) return surface;
+            if (auto surface = tryAcquire(width, height)) return surface;
             if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("Native texture credit timed out");
             SolarMutexGuard guard; Application::Reschedule(true);
             std::unique_lock lock(state.mutex); state.changed.wait_for(lock, std::chrono::milliseconds(5));
         }
     }
-    void submit(dsh_render_surface* surface, std::vector<unsigned char>& pixels, int width, int height,
+    void submit(Frame* surface, std::vector<unsigned char>& pixels, int width, int height,
         const boost::property_tree::ptree& metadata)
     {
+        const auto drawingFinished = diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const auto generation = metadata.get<uint64_t>("generation");
-        if (generation != viewportVersion) { dsh_render_discard(client, surface); throw std::runtime_error("Native frame viewport is stale"); }
+        if (generation != viewportVersion) throw std::runtime_error("Native frame viewport is stale");
         tools::JsonWriter json;
         json.put("requestId", metadata.get<std::string>("requestId")); json.put("generation", static_cast<int64_t>(generation));
         json.put("revision", static_cast<int64_t>(sequence)); json.put("inputSequence", static_cast<int64_t>(sequence));
         json.put("width", width); json.put("height", height);
         if (auto tile = metadata.get_optional<std::string>("tileKey")) json.put("tileKey", *tile);
         const auto text = json.finishAndGetAsOString();
-        if (!dsh_render_write_bgra(surface, pixels.data(), static_cast<size_t>(width) * 4)
-            || !dsh_render_submit(client, surface, ++frameId, text.getStr())) {
-            dsh_render_discard(client, surface); throw std::runtime_error("Native shared frame submission failed");
+        const auto publishStarted = diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+#ifdef SK_GRAPHITE
+        if (surface->graphite) {
+            char error[512]{};
+            if (!dsh_webgpu_publish(surface->graphite, ++frameId, text.getStr(), error, sizeof(error)))
+                throw std::runtime_error(error);
+            dsh_webgpu_release_frame(surface->graphite);
+        } else
+#endif
+        if (!dsh_render_write_bgra(surface->raster, pixels.data(), static_cast<size_t>(width) * 4)
+            || !dsh_render_submit(client, surface->raster, ++frameId, text.getStr()))
+            throw std::runtime_error("Native shared frame submission failed");
+        if (diagnostics) {
+            const auto published = std::chrono::steady_clock::now();
+            tools::JsonWriter timing;
+            timing.put("frameId", static_cast<int64_t>(frameId));
+            timing.put("requestId", metadata.get<std::string>("requestId"));
+            timing.put("inputSequence", static_cast<int64_t>(sequence));
+            timing.put("generation", static_cast<int64_t>(generation));
+            timing.put("width", width); timing.put("height", height);
+            timing.put("backend", surface->raster ? "raster" : "graphite");
+            timing.put("drawSubmitCpuMs", std::chrono::duration<double, std::milli>(drawingFinished - surface->drawingStarted).count());
+            timing.put("publishWaitMs", std::chrono::duration<double, std::milli>(published - publishStarted).count());
+            std::fprintf(stderr, "officeGraphiteFrame %s\n", timing.finishAndGetAsOString().getStr());
+#ifdef SK_GRAPHITE
+            if (surface->graphite) office_graphite::report();
+#endif
         }
+        delete surface;
         pixels.clear();
     }
 };

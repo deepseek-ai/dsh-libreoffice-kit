@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 
 ## Current goal
 
-**Font-friendly Office conversion, rendering, and native editing in Node.js.** The `0.2.0-alpha2` preview adds persistent DOCX, XLSX, and PPTX editing alongside format conversion, spreadsheet recalculation, the CLI, direct PNG rendering, and shared converter-factory font caches.
+**Font-friendly Office conversion, rendering, and native editing in Node.js.** The `0.2.0-alpha3` candidate provides persistent DOCX, XLSX, and PPTX editing with optional native Skia Graphite rendering alongside format conversion, spreadsheet recalculation, the CLI, direct PNG rendering, and shared converter-factory font caches.
 
 The priorities are document layout and readable text, explicit control over available fonts and substitutions, and an engine that applications can bundle and run offline. Size reduction serves that goal: retain the import, layout, drawing, and PDF-export machinery these documents need while removing unrelated desktop features and resources.
 
@@ -18,10 +18,10 @@ Binary `.doc`, `.xls`, and `.ppt` support covers OLE compound documents such as 
 
 ## Quick start
 
-Requires Node.js **22.19.0 or newer**. Install the `0.2.0-alpha2` preview package with its optional engines:
+Requires Node.js **22.19.0 or newer**. Once the candidate is published, install `0.2.0-alpha3` with its optional engines. Before publication, prepare and qualify local packages using the [build guide](docs/building.md):
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha2
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha3
 ```
 
 The package installs the `dsoffice` command. From a local installation:
@@ -57,6 +57,8 @@ Supply absolute paths in caller-owned private directories; the output must not a
 
 The `@deepseek-ai/libreoffice-kit/editor` entry opens one native process per DOCX, XLSX, or PPTX document. Applications supply document bytes and their own interface, explicitly enable edits, render document tiles or Impress playback, and save original-format snapshots. Closing a document waits for its process and private files to be cleaned up. See the [editor API](packages/entry/README.md#native-editor) for ownership, pixel formats, and optional shared-surface transport.
 
+On macOS and Windows, `openDocument({ renderBackend: "graphite", ... })` lets Skia draw through native Dawn/WebGPU into SDK shared textures. The default `"raster"` backend keeps CPU drawing; failures do not select another backend. The Node adapter and desktop native engines use alpha3, while WASM retains alpha2. Shared-image receivers still release frames after display completion, and switching to CPU rendering requires explicitly opening a new document process.
+
 ## Font control
 
 - **Use available fonts.** The API discovers conventional system/user font directories, or indexes the roots supplied through `fontDirectories`. Custom roots replace the default list. `fontkit` reads font metadata and glyph coverage; selected files are passed to the engine as original font bytes.
@@ -80,7 +82,7 @@ The [Node package manifest](packages/entry/package.json) declares the compatible
 | `@deepseek-ai/libreoffice-kit-win32-x64` | Native helper for Windows x64; requires the Microsoft Visual C++ v14 x64 Redistributable. |
 | `@deepseek-ai/libreoffice-kit-wasm` | Shared Node WASM engine for Linux. |
 
-Other native directories are development recipes, not additional released targets. The shared WASM package declares Linux as its npm OS, with no CPU or libc restriction; that declaration alone does not certify every Linux host. Native and WASM engines perform layout and PDF serialization on the CPU.
+Other native directories are development recipes, not additional released targets. The shared WASM package declares Linux as its npm OS, with no CPU or libc restriction; that declaration alone does not certify every Linux host. Document layout and PDF serialization remain on the CPU; desktop native editors can select Graphite for GPU drawing.
 
 npm installs only the matching native package on macOS/Windows ARM64 or x64, and WASM on Linux. macOS and Windows require their native package and never fall back to WASM. Linux uses WASM unless an explicitly installed development native package supports its glibc version. A missing required engine or a corrupt installed engine rejects `createConverter` with `unavailable`; conversion failures do not switch engines.
 

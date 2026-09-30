@@ -122,3 +122,23 @@ test('packaged native and WASM recipes resolve their exported pin without Git me
   writeFileSync(join(repo, 'core-source.json'), JSON.stringify({ ...pin, revision: 'invalid' }));
   assert.throws(() => readCoreSource(repo), /full commit/);
 });
+
+test('native patch resumption compares the final overlapping patch result without changing the index', async t => {
+  const { hasNativePatchSet } = await import('../engine/native/core-patches.mjs');
+  const { repo, core } = fixture(t);
+  const patches = join(repo, 'engine/native/patches');
+  mkdirSync(patches, { recursive: true });
+  writeFileSync(join(core, 'source.cxx'), 'first patch\n');
+  writeFileSync(join(patches, '0001-first.patch'), run('git', ['diff'], { cwd: core }));
+  git(core, ['add', 'source.cxx']);
+  writeFileSync(join(core, 'source.cxx'), 'second patch\n');
+  writeFileSync(join(patches, '0002-second.patch'), run('git', ['diff'], { cwd: core }));
+  const index = readFileSync(join(core, '.git/index'));
+  assert.equal(hasNativePatchSet(core, repo), true);
+  assert.deepEqual(readFileSync(join(core, '.git/index')), index);
+  writeFileSync(join(core, 'source.cxx'), 'first patch\n');
+  assert.equal(hasNativePatchSet(core, repo), false);
+  writeFileSync(join(core, 'source.cxx'), 'local edit\n');
+  assert.equal(hasNativePatchSet(core, repo), false);
+  assert.deepEqual(readFileSync(join(core, '.git/index')), index);
+});

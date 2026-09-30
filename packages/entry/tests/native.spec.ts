@@ -138,6 +138,11 @@ describe('native helper environment', () => {
     })
   })
 
+  it('forwards the explicit Graphite and document-load diagnostics switches', () => {
+    expect(nativeEnvironment('/profile', '/program', { OFFICE_GRAPHITE_DIAGNOSTICS: '1' }).OFFICE_GRAPHITE_DIAGNOSTICS).toBe('1')
+    expect(nativeEnvironment('/profile', '/program', { OFFICE_LOAD_DIAGNOSTICS: '1' }).OFFICE_LOAD_DIAGNOSTICS).toBe('1')
+  })
+
   it('Linux helpers search only the selected package directory before system libraries', () => {
     const programDirectory = '/installed kit/program'
     const source = { PATH: '/usr/bin', LD_LIBRARY_PATH: '/outside:/other', LD_PRELOAD: '/outside/injected.so' }

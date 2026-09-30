@@ -54,7 +54,10 @@ try {
     const url = 'file:///' + raw.replaceAll('\\', '/').split('/').map((part, i) => i === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join('/');
     corpus.push({ index, unc, length: raw.length, url, raw });
   }
-  const input = corpus.map(test => `${test.url}\t${test.raw}`).join('\n') + '\n';
+  // Different files have identical bytes; the reference must identify the file,
+  // rather than accepting another successful read with the same marker.
+  const negative = `${corpus[0].url}\t${corpus[1].raw}`;
+  const input = corpus.map(test => `${test.url}\t${test.raw}`).join('\n') + '\n' + negative + '\n';
   const child = execFile(process.argv[2], [], { windowsHide: true, timeout: 180_000, maxBuffer: 32 * 1024 * 1024 }, () => {});
   const completion = new Promise((resolve, reject) => {
     let stdout = '', stderr = '';
@@ -65,6 +68,7 @@ try {
   });
   child.stdin.end(input);
   const lines = (await completion).trimEnd().split(/\r?\n/);
+  assert.deepEqual(lines.pop().split('\t').slice(0, 4), ['0', '0', '0', '1'], 'Different files with identical contents must have different identities');
   assert.equal(lines.length, corpus.length);
   const failures = [];
   lines.forEach((line, index) => {
@@ -74,7 +78,7 @@ try {
     }
   });
   const uncCount = corpus.filter(test => test.unc).length;
-  const receipt = { seed, count: corpus.length, drive: corpus.length - uncCount, unc: uncCount, minLength: Math.min(...corpus.map(test => test.length)), maxLength: Math.max(...corpus.map(test => test.length)), failures };
+  const receipt = { seed, count: corpus.length, drive: corpus.length - uncCount, unc: uncCount, differentFileNegativeControl: true, minLength: Math.min(...corpus.map(test => test.length)), maxLength: Math.max(...corpus.map(test => test.length)), failures };
   await writeFile(process.argv[3], JSON.stringify(receipt, null, 2) + '\n');
   console.log(JSON.stringify({ ...receipt, failures: failures.length }));
   process.exitCode = failures.length ? 1 : 0;

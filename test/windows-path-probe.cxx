@@ -48,10 +48,25 @@ int main()
         std::wstring actual;
         if (output) actual.assign(reinterpret_cast<const wchar_t*>(output->buffer), output->length);
         auto expected = full(original);
-        bool equal = !expected.empty() && _wcsicmp(full(actual).c_str(), expected.c_str()) == 0;
         HANDLE file = CreateFileW(actual.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         DWORD openError = file == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+        // SAL may expand 8.3 aliases. Compare the actual file with Win32's
+        // normalized reference using file identity, independent of its spelling.
+        auto referencePath = expected.starts_with(L"\\\\")
+            ? L"\\\\?\\UNC\\" + expected.substr(2) : L"\\\\?\\" + expected;
+        HANDLE reference = expected.empty() ? INVALID_HANDLE_VALUE
+            : CreateFileW(referencePath.c_str(), FILE_READ_ATTRIBUTES,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        BY_HANDLE_FILE_INFORMATION actualInfo{}, referenceInfo{};
+        bool equal = file != INVALID_HANDLE_VALUE && reference != INVALID_HANDLE_VALUE
+            && GetFileInformationByHandle(file, &actualInfo)
+            && GetFileInformationByHandle(reference, &referenceInfo)
+            && actualInfo.dwVolumeSerialNumber == referenceInfo.dwVolumeSerialNumber
+            && actualInfo.nFileIndexHigh == referenceInfo.nFileIndexHigh
+            && actualInfo.nFileIndexLow == referenceInfo.nFileIndexLow;
+        if (reference != INVALID_HANDLE_VALUE) CloseHandle(reference);
         char marker[8] = {};
         DWORD read = 0;
         bool content = file != INVALID_HANDLE_VALUE && ReadFile(file, marker, 7, &read, nullptr)

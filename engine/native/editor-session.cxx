@@ -18,6 +18,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -30,11 +31,57 @@
 #include <vector>
 #include "editor-pixels.hxx"
 #include "dsh_render.h"
+#ifdef SK_GRAPHITE
+#include "dsh_webgpu.h"
+#include <skia/dsh_graphite.hxx>
+#endif
 #include <cmath>
 #include <map>
 #include <set>
 #include <functional>
 
+#ifdef SK_GRAPHITE
+extern "C" void dsh_native_paint_graphite(LibreOfficeKitDocument*, WGPUTexture, int, int, int, int, int, int);
+extern "C" int dsh_native_slideshow_graphite(void*, WGPUTexture, int*);
+namespace { DshWebGPUContext* graphiteContext = nullptr; }
+extern "C" void dsh_native_graphite_initialize(unsigned long long cacheBytes)
+{
+    if (graphiteContext) throw std::runtime_error("Graphite is already initialized");
+    char error[512]{};
+    DshWebGPUObjects objects{};
+    WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
+    descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+    descriptor.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason, WGPUStringView, void*, void*) {
+        office_graphite::deviceLost();
+    };
+    auto* context = dsh_webgpu_create_context(&descriptor, &objects, error, sizeof(error));
+    if (!context) throw std::runtime_error(error);
+    try { office_graphite::initialize(objects.instance, objects.device, objects.queue, static_cast<size_t>(cacheBytes)); }
+    catch (...) { dsh_webgpu_destroy_context(context); throw; }
+    graphiteContext = context;
+}
+extern "C" void dsh_native_graphite_shutdown()
+{
+    office_graphite::shutdown();
+    dsh_webgpu_destroy_context(graphiteContext);
+    graphiteContext = nullptr;
+}
+#else
+using WGPUTexture = void*;
+extern "C" void dsh_native_graphite_initialize(unsigned long long)
+{
+    throw std::runtime_error("Graphite requires a macOS or Windows engine");
+}
+extern "C" void dsh_native_graphite_shutdown() {}
+void dsh_native_paint_graphite(LibreOfficeKitDocument*, WGPUTexture, int, int, int, int, int, int)
+{
+    throw std::runtime_error("Graphite is unavailable in this engine");
+}
+int dsh_native_slideshow_graphite(void*, WGPUTexture, int*)
+{
+    throw std::runtime_error("Graphite is unavailable in this engine");
+}
+#endif
 extern "C" void* dsh_native_slideshow_create(LibreOfficeKitDocument*, int, int, int);
 extern "C" void dsh_native_slideshow_destroy(void*);
 extern "C" void dsh_native_slideshow_control(void*, int, int);
@@ -46,6 +93,14 @@ extern "C" int dsh_native_slideshow_state(void*, int*);
 extern "C" void dsh_native_slideshow_frame_rate(void*, int);
 
 namespace {
+void diagnosticStage(const char* stage)
+{
+    const char* flag = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
+    if (!flag || std::strcmp(flag, "1") != 0) return;
+    std::fprintf(stderr, "officeLoad %s\n", stage);
+    std::fflush(stderr);
+}
+
 constexpr size_t MaxControlBytes = 1024 * 1024;
 constexpr size_t MaxQueuedBytes = 8 * MaxControlBytes;
 class ModificationListener final : public cppu::WeakImplHelper<css::util::XModifyListener> {
@@ -160,6 +215,9 @@ void settle(State& state, LibreOfficeKitDocument* document, FILE* output)
         "{\"idleID\":{\"type\":\"string\",\"value\":\"editor-barrier\"}}", false);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (!state.idle) {
+#ifdef SK_GRAPHITE
+        office_graphite::retireLostDevice();
+#endif
         if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("Editor command did not reach idle");
         SolarMutexGuard guard;
         if (!Application::Reschedule(true)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -237,7 +295,9 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
     // A fatal protocol error may leave stdin open. The isolated helper exits
     // after VCL cleanup; this reader retains only its shared queue until then.
     std::thread(readRequests, state).detach();
+    diagnosticStage("editor-initialize-begin");
     document->pClass->initializeForRendering(document, "{}");
+    diagnosticStage("editor-initialize-ready");
     document->pClass->registerCallback(document, callback, state.get());
     document->pClass->setViewReadOnly(document, document->pClass->getView(document), !writable);
     const auto stop = [&] {
@@ -251,11 +311,16 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
     try {
         if (document->pClass->getDocumentType(document) == LOK_DOCTYPE_TEXT)
             document->pClass->postUnoCommand(document, ".uno:PrintLayout", nullptr, false);
+        diagnosticStage("editor-first-idle-begin");
         settle(*state, document, output);
+        diagnosticStage("editor-first-idle-ready");
         tools::JsonWriter ready;
         ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("nativeRenderProtocol", DSH_RENDER_PROTOCOL_VERSION); info(document, ready); send(output, ready);
         modifications->suppressed = false;
         for (;;) {
+#ifdef SK_GRAPHITE
+            office_graphite::retireLostDevice();
+#endif
             if (render) {
                 try { render->pump(); }
                 catch (const std::exception&) { /* The generic receiver reports failure; stdio stays available for detach and save. */ }
@@ -284,7 +349,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
             if (request.empty()) {
                 SolarMutexGuard guard;
                 if (streamDue()) {
-                    dsh_render_surface* surface = nullptr;
+                    RenderConnection::Frame* surface = nullptr;
                     try {
                         const int width = render->width(), height = render->height();
                         if (width > 4096 || height > 4096 || static_cast<size_t>(width) * height * 4 > maxOutputBytes)
@@ -294,8 +359,13 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                         }
                         surface = render->tryAcquire(width, height);
                         if (surface) {
-                            std::vector<unsigned char> pixels(static_cast<size_t>(width) * height * 4);
-                            int part = 0; dsh_native_slideshow_frame_bgra(player.get(), pixels.data(), &part);
+                            std::vector<unsigned char> pixels;
+                            int part = 0;
+                            if (surface->texture()) dsh_native_slideshow_graphite(player.get(), surface->texture(), &part);
+                            else {
+                                pixels.resize(static_cast<size_t>(width) * height * 4);
+                                dsh_native_slideshow_frame_bgra(player.get(), pixels.data(), &part);
+                            }
                             boost::property_tree::ptree metadata;
                             streamGeneration = render->generation(); metadata.put("generation", streamGeneration); metadata.put("requestId", streamId);
                             render->submit(surface, pixels, width, height, metadata); surface = nullptr; reportPresentation();
@@ -326,6 +396,14 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
             reply.put("kind", "reply"); reply.put("id", id);
             std::vector<unsigned char> pixels;
             try {
+#ifdef SK_GRAPHITE
+                if (graphiteContext && !office_graphite::healthy()
+                    && operation != "save" && operation != "info" && operation != "selection"
+                    && operation != "values" && operation != "inputBarrier"
+                    && operation != "detachSurfaceTransport" && operation != "close"
+                    && !(operation == "presentation" && value.get<std::string>("action", "") == "stop"))
+                    throw std::runtime_error("Graphite device lost; export the document and retry in a raster process");
+#endif
                 const std::vector<std::string> readOperations { "info", "paint", "viewport", "part", "selection", "values", "close", "mouse", "presentation", "attachSurfaceTransport", "detachSurfaceTransport", "paintSurface", "presentationSurface", "inputBarrier" };
                 const std::vector<std::string> readCommands { ".uno:SelectAll", ".uno:GoToStartOfDoc", ".uno:GoToEndOfDoc", ".uno:GoToCell", ".uno:Copy" };
                 const int keyCode = operation == "key" ? bounded(value, "key", 0, 65535) & 4095 : 0;
@@ -356,10 +434,14 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                     const auto& metadata = value.get_child("surface");
                     auto surface = render->acquire(width, height);
                     try {
-                        pixels.resize(static_cast<size_t>(width) * height * 4);
+                        if (!surface->texture()) pixels.resize(static_cast<size_t>(width) * height * 4);
                         if (presentation) {
                             int part = 0;
-                            reply.put("ended", dsh_native_slideshow_frame_bgra(player.get(), pixels.data(), &part) != 0); reply.put("part", part);
+                            reply.put("ended", (surface->texture() ? dsh_native_slideshow_graphite(player.get(), surface->texture(), &part)
+                                : dsh_native_slideshow_frame_bgra(player.get(), pixels.data(), &part)) != 0); reply.put("part", part);
+                        } else if (surface->texture()) {
+                            dsh_native_paint_graphite(document, surface->texture(), width, height,
+                                bounded(value, "x", 0, INT_MAX), bounded(value, "y", 0, INT_MAX), bounded(value, "width", 1, INT_MAX), bounded(value, "height", 1, INT_MAX));
                         } else {
                             document->pClass->paintTile(document, pixels.data(), width, height,
                                 bounded(value, "x", 0, INT_MAX), bounded(value, "y", 0, INT_MAX), bounded(value, "width", 1, INT_MAX), bounded(value, "height", 1, INT_MAX));
@@ -426,8 +508,11 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                 } else if (operation == "paste") {
                     const auto mime = value.get<std::string>("mime"), text = value.get<std::string>("text");
                     if (mime != "text/plain;charset=utf-8" && mime != "text/html") throw std::runtime_error("Unsupported editor paste type");
+                    diagnosticStage("paste-begin");
                     if (!document->pClass->paste(document, mime.c_str(), text.data(), text.size())) throw std::runtime_error("Editor paste failed");
+                    diagnosticStage("paste-returned");
                     settle(*state, document, output);
+                    diagnosticStage("paste-idle-ready");
                 } else if (operation == "key") {
                     const int key = bounded(value, "key", 0, 65535);
                     document->pClass->postKeyEvent(document, bounded(value, "type", 0, 1), bounded(value, "character", 0, 0x10ffff), keyCode == 1281 ? keyCode : key);
@@ -438,8 +523,11 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                     settle(*state, document, output);
                 } else if (operation == "composition") {
                     const auto text = value.get<std::string>("text");
+                    diagnosticStage("composition-begin");
                     document->pClass->postWindowExtTextInputEvent(document, 0, bounded(value, "type", 0, 2), text.c_str());
+                    diagnosticStage("composition-returned");
                     settle(*state, document, output);
+                    diagnosticStage("composition-idle-ready");
                 } else if (operation == "viewport") {
                     const int zoom = bounded(value, "pixelSize", 1, 65536), twips = bounded(value, "twipSize", 1, 1000000);
                     if (render) render->viewport(bounded(value, "x", 0, INT_MAX), bounded(value, "y", 0, INT_MAX), zoom, twips);

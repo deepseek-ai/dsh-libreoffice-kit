@@ -21,6 +21,10 @@ export type { EditorArguments, EditorCommand, EditorEvent, EditorInfo, EditorInp
 export interface OpenDocumentOptions {
   readonly bytes: Uint8Array
   readonly format: OfficeFormat
+  /** Select before native document initialization. Raster is the default for pixel consumers. */
+  readonly renderBackend?: 'graphite' | 'raster'
+  /** Combined Graphite context/recorder cache budget; excludes live GPU resources and display textures. Default 128 MiB. */
+  readonly graphiteCacheBytes?: number
   /** Only literal true permits input, content commands, and snapshots. Default is read-only. */
   readonly writable?: boolean
   /** Cancels the whole document lifetime; call close() to await filesystem cleanup. */
@@ -134,6 +138,10 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
   const options = resolveOptions(request.options)
   if (!(request.bytes instanceof Uint8Array) || request.bytes.byteLength < 1 || request.bytes.byteLength > options.maxInputBytes)
     throw new RangeError('Editor input exceeds maxInputBytes or is empty.')
+  const renderBackend = request.renderBackend ?? 'raster'
+  const graphiteCacheBytes = request.graphiteCacheBytes ?? 128 * 1024 * 1024
+  if (!Number.isSafeInteger(graphiteCacheBytes) || graphiteCacheBytes < 2) throw new RangeError('Graphite cache budget must be an integer of at least two bytes.')
+  if (renderBackend !== 'graphite' && renderBackend !== 'raster') throw new TypeError('Unsupported native render backend.')
   const source = Buffer.from(request.bytes)
   const writable = request.writable === true
   const lifetime = new AbortController()
@@ -157,7 +165,7 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
     prepared = await prepareNativeEngine(engine, profile)
     const selected = prepared.engine
     transport = new EditorTransport(selected.executable, ['--operation', 'edit', '--program-directory', selected.programDirectory,
-      '--input-path', input, '--scratch-directory', scratch, '--profile-directory', profile, '--writable', String(writable),
+      '--render-backend', renderBackend, '--graphite-cache-bytes', String(graphiteCacheBytes), '--input-path', input, '--scratch-directory', scratch, '--profile-directory', profile, '--writable', String(writable),
       '--max-output-bytes', String(options.maxOutputBytes), '--max-image-resolution', String(options.maxImageResolution),
       ...fonts.files.flatMap(path => ['--font-file', path])], nativeEnvironment(profile, selected.programDirectory), options.timeoutMs,
       Math.min(options.maxOutputBytes, 4096 * 4096 * 4), signal, Math.max(1024 * 1024, options.maxOutputBytes))

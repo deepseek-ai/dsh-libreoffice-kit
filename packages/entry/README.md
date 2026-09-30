@@ -6,14 +6,14 @@ Convert, recalculate, and directly render local Office documents with prebuilt L
 
 Binary `.doc`, `.xls`, and `.ppt` inputs must be OLE compound documents, such as Office 97–2003 files. Renamed RTF/HTML and `.wps` inputs are unsupported. `missingFonts` is empty for binary inputs because their font tables are interpreted by LibreOffice rather than the OOXML inspector.
 
-The Node API version is independent of its platform engine versions. The 0.2.0-alpha2 preview uses macOS, Windows and WASM engines 0.2.0-alpha2. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions.
+The Node API version is independent of its platform engine versions. The 0.2.0-alpha3 candidate uses macOS and Windows engines 0.2.0-alpha3 and retains the unchanged WASM engine 0.2.0-alpha2. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions.
 
 ## Installation and usage
 
-Install with Node.js 22.19.0 or newer:
+Use Node.js 22.19.0 or newer. This command applies after alpha3 is published; unpublished candidates must be built and qualified from source first:
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha2
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha3
 ```
 
 npm installs the matching native engine on macOS/Windows ARM64 or x64, and the shared WASM engine on Linux. macOS and Windows require their native package; a missing or invalid package rejects `createConverter` with `unavailable`, without switching to WASM. Linux uses WASM unless a compatible development native package was installed explicitly. Conversion failures never switch engines.
@@ -66,6 +66,12 @@ The caller authorizes input access and owns private input/output directories; pa
 
 `@deepseek-ai/libreoffice-kit/editor` opens a persistent DOCX, XLSX, or PPTX document with `openDocument()`. The caller owns authorization, input bytes, rendering, and saved snapshots; `close()` joins the native process. Editing requires `writable: true`. The editor does not expose a browser document model or LibreOffice desktop windows.
 
+`renderBackend: "graphite"` initializes a native Dawn device before loading the document. Shared rendering binds each final document or slideshow output device directly to a borrowed SDK texture; document layout and selection callbacks retain their existing semantics. The default `"raster"` backend keeps CPU rendering. `graphiteCacheBytes` defaults to 128 MiB, divided between the Graphite context and recorder caches; live/inflight allocations and SDK display textures are outside this cache budget. Backend creation failures reject opening; shared rendering failures do not select another backend or close the document. The owner may export the current in-memory document and explicitly open a raster replacement.
+
+When migrating from 0.1.3 to the 0.2.0 preview, update the Node adapter and its exact platform engines together; engines from 0.1.3 cannot serve the new editor startup options. Existing conversion and CPU editor calls keep their behavior when `renderBackend` is omitted. Opt into `graphite` when opening a desktop document and retain the same shared receiver attachment, input ordering and release responsibilities. Changing backends requires a new process: export the current in-memory snapshot, open its replacement with `renderBackend: "raster"` before closing the old editor, and restore the view in the owner. The snapshot preserves document content, not the old undo/redo stack or running slideshow state. If export or replacement initialization fails, retain the old editor and its unsaved document.
+
+Devices without a usable Graphite backend reject initialization; Linux development native engines support raster only. Borrowed WebGPU objects remain in the native document process; no device is passed through Node or a browser. Dawn manages GPU submission and completion, while the native SDK manages shared access across processes, frame credits, and consumer release. Submitting a WebGPU queue alone does not mean a display consumer has finished using an image.
+
 Opening requires editor protocol 4 and native-render protocol 1 from the installed engine. A missing or incompatible protocol rejects initialization without selecting another engine.
 
 `getSelection()` returns plain text or HTML for the active selection. Native JSON replies use `maxOutputBytes` with a 1 MiB minimum; a reply exceeding that budget rejects the operation while keeping the document open. Escape cancels selection even with modifiers and does not open native command popups.
@@ -76,7 +82,7 @@ Opening requires editor protocol 4 and native-render protocol 1 from the install
 
 `input()` and `dispatch()` submit ordered input and whitelisted editing commands. `exportSnapshot()` returns original-format bytes with their format and revision; the caller saves them. Opening copies the input bytes, and editing or exporting never overwrites the caller's source. Read-only documents reject mutations and snapshot export. An abort signal ends the document lifetime; call `close()` to await cleanup even after an operation fails.
 
-Desktop applications that need shared images can bind a trusted native receiver to `processId`, then use `attachSurfaceTransport()`, `renderSurface()`, or `presentationSurface()`. Replies carry correlation fields while the separate SDK transports the image; the receiver releases each frame after its display consumer finishes. `waitForInput()` orders commands or exports after the requested input sequence. `detachSurfaceTransport()` retains the document so the caller can explicitly switch to RGBA output. In alpha2, Office still renders into CPU buffers; Windows uploads those pixels to the shared texture.
+Desktop applications that need shared images can bind a trusted native receiver to `processId`, then use `attachSurfaceTransport()`, `renderSurface()`, or `presentationSurface()`. Replies carry correlation fields while the separate SDK transports the image; the receiver releases each frame after its display consumer finishes. `waitForInput()` orders commands or exports after the requested input sequence. `detachSurfaceTransport()` retains the document. A healthy device can still serve RGBA requests, but detaching does not change the backend and Graphite pixel requests require readback. Raster still renders into CPU buffers, which Windows uploads to the shared texture. Graphite shared output skips final-target CPU readback; document features may still need internal bitmap reads or asset uploads.
 
 ## Engines, fonts, and runtime behavior
 

@@ -1,0 +1,248 @@
+/** Qualify actual editor shared targets; GPU readback occurs only in this observer. */
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, copyFile, readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { graphiteWriterFixture } from '../test/graphite-fixtures.mjs';
+import { slideshowFixture } from '../test/native-editor-fixtures.mjs';
+import { EditorTransport } from '../packages/entry/src/editor-transport.ts';
+import { nativeEnvironment } from '../packages/entry/src/native.ts';
+import { observeGraphiteOutput, assertDirectGraphiteOutput, verifyGraphiteCase } from './graphite-output-diagnostics.mjs';
+import { buildGraphiteObserver } from './build-graphite-observer.mjs';
+const root = fileURLToPath(new URL('..', import.meta.url));
+assert(['darwin', 'win32'].includes(process.platform), 'Shared-frame observation requires macOS or Windows hardware.');
+assert.equal(process.argv.length, 6, 'Usage: node --import tsx/esm scripts/verify-graphite-shared.mjs <sdk-root> <native-package> <output-parent> <node-include>');
+const dsh = resolve(process.argv[2]), runtime = resolve(process.argv[3]);
+const manifest = JSON.parse(await readFile(runtime + '/prebuilds.json', 'utf8'));
+assert.equal(manifest.platform, `${process.platform}-${process.arch}`);
+const { createReceiver, createBudget } = await import(pathToFileURL(resolve(dsh, 'index.mjs')));
+const parent = resolve(process.argv[4]);
+await mkdir(parent, { recursive: true });
+const out = await mkdtemp(parent + '/graphite-shared-');
+const addon = buildGraphiteObserver(dsh, out + '/inspect.node', process.argv[5]);
+const { inspect } = createRequire(import.meta.url)(addon);
+const digest = b => createHash('sha256').update(b).digest('hex');
+const cases = [], outputDiagnostics = [];
+const budget = createBudget(64 * 1024 * 1024);
+for (const [kind, ext] of [['writer', 'docx'], ['calc', 'xlsx'], ['impress', 'pptx'], ['slideshow', 'pptx']]) {
+    const dir = out + '/' + kind;
+    await mkdir(dir);
+    await mkdir(dir + '/profile');
+    if (kind === 'slideshow')
+        await writeFile(dir + '/input.' + ext, slideshowFixture());
+    else if (kind === 'writer')
+        await writeFile(dir + '/input.' + ext, graphiteWriterFixture());
+    else
+        await copyFile(root + '/test/fixtures/color-blocks.' + ext, dir + '/input.' + ext);
+    const frames = [], events = [], held = new Map();
+    let transport, receiver, reference;
+    const finishDiagnostics = observeGraphiteOutput();
+    const program = resolve(runtime, manifest.engine.programDirectory);
+    await verifyGraphiteCase(async () => {
+        transport = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', 'graphite', '--graphite-cache-bytes', '134217728', '--program-directory', program, '--input-path', dir + '/input.' + ext, '--scratch-directory', dir, '--profile-directory', dir + '/profile', '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], { ...nativeEnvironment(dir + '/profile', program), OFFICE_GRAPHITE_DIAGNOSTICS: '1' }, 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024);
+        transport.onEvent(event => events.push(event));
+        const ready = (await transport.opened()).control;
+        receiver = createReceiver({ budget, maxFrames: 2, maxBytes: 16 * 1024 * 1024 }, event => { if (event.type === 'frame') {
+            const pixels = inspect(event.handle, event.width, event.height);
+            frames.push({ event, pixels });
+            held.set(event.frameId, { event, hash: digest(pixels) });
+        }
+        else
+            events.push(event); });
+        receiver.bindProducer(transport.processId);
+        await transport.request({ op: 'attachSurfaceTransport', endpoint: receiver.endpoint });
+        receiver.send(JSON.stringify({ type: 'viewport', requestId: 'viewport', viewport: { version: 1, width: 960, height: 640, deviceScaleFactor: 1, visible: true } }));
+        const deadline = Date.now() + 10000;
+        while (!events.some(e => e.type === 'message' && JSON.parse(e.text).type === 'viewport-applied')) {
+            if (Date.now() > deadline)
+                throw new Error('viewport deadline');
+            await new Promise(r => setTimeout(r, 10));
+        }
+        if (kind === 'slideshow') {
+            let sequence = 0;
+            const frame = async () => {
+                for (const [id, entry] of held) {
+                    assert.equal(digest(inspect(entry.event.handle, entry.event.width, entry.event.height)), entry.hash);
+                    receiver.release(id);
+                    held.delete(id);
+                }
+                const requestId = 'slide-' + (++sequence);
+                await transport.request({ op: 'presentationSurface', surface: { requestId, generation: 1 } });
+                const until = Date.now() + 10000;
+                while (!frames.length || JSON.parse(frames.at(-1).event.metadata).requestId !== requestId) {
+                    if (Date.now() > until)
+                        throw new Error('slideshow frame deadline');
+                    await new Promise(r => setTimeout(r, 5));
+                }
+                const current = frames.at(-1), { width, height } = current.event;
+                const offset = (Math.floor(height / 4) * width + Math.floor(width / 2)) * 4;
+                return { width, height, pixel: [...current.pixels.subarray(offset, offset + 4)], pixels: current.pixels };
+            };
+            await transport.request({ op: 'presentation', action: 'start', part: 0, pixelWidth: 640, pixelHeight: 360 });
+            const before = await frame();
+            assert(before.pixel.slice(0, 3).every(channel => channel > 240));
+            await transport.request({ op: 'presentation', action: 'next' });
+            let middle;
+            const until = Date.now() + 5000;
+            do {
+                const next = await frame();
+                if (next.pixel[2] >= 60 && next.pixel[2] <= 200) {
+                    middle = next;
+                    break;
+                }
+                await new Promise(r => setTimeout(r, 10));
+            } while (Date.now() < until);
+            assert(middle, 'Shared Graphite slideshow must render intermediate fade pixels');
+            await transport.request({ op: 'presentation', action: 'pause', paused: true });
+            const paused = await frame();
+            await transport.request({ op: 'presentation', action: 'resize', pixelWidth: 1280, pixelHeight: 720 });
+            const resized = await frame();
+            assert(Math.abs(paused.pixel[2] - resized.pixel[2]) <= 8 && resized.pixel[0] > 240, 'Paused animation survives direct target resize');
+            await writeFile(dir + '/paused-resized.bgra', resized.pixels);
+            await transport.request({ op: 'presentation', action: 'pause', paused: false });
+            await transport.request({ op: 'presentation', action: 'resize', pixelWidth: 960, pixelHeight: 540 });
+            let endpoint;
+            do {
+                endpoint = await frame();
+                if (endpoint.pixel[2] < 20)
+                    break;
+                await new Promise(r => setTimeout(r, 10));
+            } while (Date.now() < until);
+            assert(endpoint.pixel[2] < 20 && endpoint.pixel[0] > 240, 'Fade reaches blue endpoint');
+            await transport.request({ op: 'presentation', action: 'stop' });
+            cases.push({ kind, case: 'direct-fade-pause-resize-resume', frames: sequence, before: before.pixel, middle: middle.pixel, paused: paused.pixel, resized: resized.pixel, endpoint: endpoint.pixel, passed: true });
+            console.log(kind, 'passed');
+            return;
+        }
+        await mkdir(dir + '/raster-profile');
+        await copyFile(dir + '/input.' + ext, dir + '/raster-input.' + ext);
+        reference = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', 'raster', '--program-directory', program, '--input-path', dir + '/raster-input.' + ext, '--scratch-directory', dir, '--profile-directory', dir + '/raster-profile', '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], nativeEnvironment(dir + '/raster-profile', program), 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024);
+        const rasterGeometry = (await reference.opened()).control;
+        assert.equal(rasterGeometry.width, ready.width);
+        assert.equal(rasterGeometry.height, ready.height);
+        const w = Math.min(ready.width, 14400), h = Math.min(ready.height, 9600);
+        for (const [n, x, y, pw, ph] of [['full', 0, 0, 960, 640], ['offset', 300, 240, 640, 480], ['dpr2', 0, 0, 1920, 1280]]) {
+            for (const [id, entry] of held) {
+                assert.equal(digest(inspect(entry.event.handle, entry.event.width, entry.event.height)), entry.hash);
+                receiver.release(id);
+                held.delete(id);
+            }
+            const request = { x, y, width: w, height: h, pixelWidth: pw, pixelHeight: ph };
+            await transport.request({ op: 'viewport', x, y, width: w, height: h, pixelSize: pw, twipSize: w });
+            const start = performance.now();
+            await transport.request({ ...request, op: 'paintSurface', surface: { requestId: n, generation: 1 } });
+            const deadline = Date.now() + 10000;
+            while (frames.length === 0 || JSON.parse(frames.at(-1).event.metadata).requestId !== n) {
+                if (Date.now() > deadline)
+                    throw new Error('frame deadline');
+                await new Promise(r => setTimeout(r, 5));
+            }
+            const frame = frames.at(-1);
+            const cpu = await transport.request({ ...request, op: 'paint' });
+            const rgba = Buffer.from(cpu.pixels);
+            for (let i = 0; i < rgba.length; i += 4)
+                [rgba[i], rgba[i + 2]] = [rgba[i + 2], rgba[i]];
+            await reference.request({ op: 'viewport', x, y, width: w, height: h, pixelSize: pw, twipSize: w });
+            const raster = Buffer.from((await reference.request({ ...request, op: 'paint' })).pixels);
+            for (let i = 0; i < raster.length; i += 4)
+                [raster[i], raster[i + 2]] = [raster[i + 2], raster[i]];
+            let differentPixels = 0, absoluteDifference = 0, maxDifference = 0;
+            for (let i = 0; i < raster.length; i += 4) {
+                let different = false;
+                for (let c = 0; c < 4; c++) {
+                    const delta = Math.abs(raster[i + c] - frame.pixels[i + c]);
+                    absoluteDifference += delta;
+                    maxDifference = Math.max(delta, maxDifference);
+                    different ||= delta !== 0;
+                }
+                differentPixels += Number(different);
+            }
+            await writeFile(dir + '/' + n + '-raster.bgra', raster);
+            const comparison = { differentPixels, meanAbsoluteChannelDifference: absoluteDifference / raster.length, maxDifference };
+            if (kind === 'writer' && n === 'full') {
+                let opaque = 0, translucent = 0;
+                for (let i = 0; i < frame.pixels.length; i += 4) {
+                    const [b, g, r, a] = frame.pixels.subarray(i, i + 4);
+                    if (g > r + 40 && g > b + 40 && a === 255) {
+                        if (r < 10 && b < 10)
+                            opaque++;
+                        if (r > 100 && b > 100)
+                            translucent++;
+                    }
+                }
+                assert(opaque > 1000 && translucent > 1000, 'Opaque and alpha-blended bitmap checks must both be visible');
+                cases.push({ kind, case: 'translucent-bitmap', opaquePixels: opaque, translucentPixels: translucent });
+            }
+            assert.equal(digest(frame.pixels), digest(rgba), kind + ' ' + n + ' shared vs CPU');
+            await writeFile(dir + '/' + n + '.bgra', frame.pixels);
+            cases.push({ kind, case: n, frameId: frame.event.frameId, width: pw, height: ph, elapsedMs: performance.now() - start, sharedGraphitePaintTileExact: true, rasterComparison: comparison });
+        }
+        await reference.close();
+        reference = undefined;
+        const marker = 'Graphite shared edit 123';
+        if (kind === 'writer') {
+            await transport.request({ op: 'command', command: '.uno:SelectAll' });
+            const selected = (await transport.request({ op: 'selection', mime: 'text/plain;charset=utf-8' })).control.text;
+            assert(selected.includes('RED'));
+            assert(events.some(event => event.kind === 'callback' && event.type === 2 && event.payload));
+            await transport.request({ op: 'command', command: '.uno:GoToEndOfDoc' });
+            await transport.request({ op: 'paste', mime: 'text/plain;charset=utf-8', text: marker });
+        }
+        else if (kind === 'calc') {
+            await transport.request({ op: 'command', command: '.uno:GoToCell', arguments: JSON.stringify({ ToPoint: { type: 'string', value: 'A1:B4' } }) });
+            const selected = (await transport.request({ op: 'selection', mime: 'text/plain;charset=utf-8' })).control.text;
+            assert(selected.includes('RED'));
+            assert(events.some(event => event.kind === 'callback' && [2, 42].includes(event.type) && event.payload));
+            await transport.request({ op: 'command', command: '.uno:GoToCell', arguments: JSON.stringify({ ToPoint: { type: 'string', value: 'A10' } }) });
+            await transport.request({ op: 'paste', mime: 'text/plain;charset=utf-8', text: marker });
+        }
+        else {
+            for (const type of [0, 1])
+                await transport.request({ op: 'mouse', type, x: 1500, y: 1500, count: 1, buttons: 1, modifiers: 0 });
+            assert(events.some(event => event.kind === 'callback' && event.type === 6 && event.payload.includes('handles')));
+            await transport.request({ op: 'command', command: '.uno:DuplicatePage' });
+        }
+        const edited = (await transport.request({ op: 'info' })).control;
+        assert(edited.revision > 0);
+        await transport.request({ op: 'save', path: dir + '/saved.' + ext, url: pathToFileURL(dir + '/saved.' + ext).href, format: ext });
+        assert((await readFile(dir + '/saved.' + ext)).length > 0);
+        const reopenedProfile = dir + '/reopened-profile';
+        await mkdir(reopenedProfile);
+        const reopened = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', 'raster', '--program-directory', program, '--input-path', dir + '/saved.' + ext, '--scratch-directory', dir, '--profile-directory', reopenedProfile, '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], nativeEnvironment(reopenedProfile, program), 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024);
+        try {
+            const geometry = (await reopened.opened()).control;
+            if (kind === 'impress')
+                assert.equal(geometry.parts.length, ready.parts.length + 1);
+            else {
+                await reopened.request({ op: 'command', command: kind === 'writer' ? '.uno:SelectAll' : '.uno:GoToCell', ...(kind === 'calc' ? { arguments: JSON.stringify({ ToPoint: { type: 'string', value: 'A10' } }) } : {}) });
+                if (kind === 'writer')
+                    for (let repeat = 0; repeat < 2; repeat++)
+                        await reopened.request({ op: 'command', command: '.uno:SelectAll' });
+                const selected = (await reopened.request({ op: 'selection', mime: 'text/plain;charset=utf-8' })).control.text;
+                assert(selected.includes(marker), 'Raster replacement must reopen the latest edited snapshot');
+            }
+        }
+        finally {
+            await reopened.close();
+        }
+        cases.push({ kind, case: 'selection-edit-save-reopen', revision: edited.revision, passed: true });
+        await writeFile(dir + '/events.json', JSON.stringify(events, null, 2));
+        console.log(kind, 'passed');
+    }, async () => {
+        if (receiver) {
+            for (const [id] of held)
+                receiver.release(id);
+            await receiver.close();
+        }
+        await reference?.close();
+        await transport?.close();
+        const samples = finishDiagnostics();
+        await writeFile(dir + '/output-diagnostics.json', JSON.stringify(samples, null, 2) + '\n');
+        assertDirectGraphiteOutput(samples);
+        outputDiagnostics.push({ kind, samples });
+    });
+}
+await writeFile(out + '/results.json', JSON.stringify({ platform: manifest.platform, engineSha256: digest(await readFile(resolve(runtime, manifest.engine.executable))), qualification: manifest.qualification ?? 'staged engine package', cases, outputDiagnostics }, null, 2) + '\n');
+console.log(out);

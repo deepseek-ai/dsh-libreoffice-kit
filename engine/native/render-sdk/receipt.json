@@ -3,10 +3,15 @@
   "version": "0.1.0",
   "protocolVersion": 1,
   "files": {
-    "dsh_render.h": "732f21dbc912b976a5bf06a1566d3ff6af7de0d166ee8c9fbb4c0714bddb0a1e",
-    "transport.h": "08a462065dde95d3576f4ec6a7a41333640b9198544faababd28c3b6360ce443",
-    "transport.cxx": "d620b21f1f92e01aeb1c90955d29ab0b078290a2b3e66d388bbb372107a10175",
-    "producer.cxx": "48ed35d252df677a38b60b7ade4e23b2bbf427b7ff6d798031a57b75f42556b7",
-    "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+    "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+    "CMakeLists.txt": "8b50317bc0af93b98420643817d631c7d02f97d8c5e511804f89dfcab7174543",
+    "webgpu-dependencies.json": "99fd5b4763f3621ffe72290ca5ddaa9c26f8d2404b54c9158f20f6fd29a403c2",
+    "scripts/build-webgpu.mjs": "8d25ba4c568e07be2b4541e5c730847d3ebe40dfcf25100c24f858a912d59fde",
+    "include/dsh_render.h": "1e067b66e6f46b1f46d60c4936ae0849afefef877f4e341d8fa521f1101c3da4",
+    "include/dsh_webgpu.h": "788be1a55c0fe6940e14a5c92092efe7b5fa58ed0915abe5369b871c42100b84",
+    "src/transport.h": "08a462065dde95d3576f4ec6a7a41333640b9198544faababd28c3b6360ce443",
+    "src/transport.cc": "d620b21f1f92e01aeb1c90955d29ab0b078290a2b3e66d388bbb372107a10175",
+    "src/producer.cc": "8b4055bfd2c40a453aefdddfd45d0c0dce579fe88f5a3bac088f0b9fca3b3e1a",
+    "src/webgpu.cc": "3568acf80a64559a93a3bbccf14932cdee2fb1e3c742ff8ab32dd91df5910b9f"
   }
 }
