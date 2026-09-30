@@ -245,9 +245,10 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         env:
-          GITHUB_SHA: ${{ steps.source.outputs.commit }}
+          QUALIFIED_SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
           LIBREOFFICE_RENDER_ARTIFACTS: ${{ runner.temp }}/render-artifacts
         run: |
+          export GITHUB_SHA="$QUALIFIED_SOURCE_COMMIT"
           if [ "$RUNNER_OS" = Linux ]; then
             pnpm exec node scripts/verify-release-host.mjs .release/candidate --wasm-only
           else
@@ -257,9 +258,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          GITHUB_SHA: ${{ steps.source.outputs.commit }}
+          QUALIFIED_SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
           LIBREOFFICE_RENDER_ARTIFACTS: ${{ runner.temp }}/render-artifacts
         run: |
+          $env:GITHUB_SHA = $env:QUALIFIED_SOURCE_COMMIT
           # Git Bash tar treats drive-qualified archive paths as remote hosts.
           $env:PATH = "$env:SystemRoot\System32;$env:PATH"
           pnpm exec node scripts/verify-release-host.mjs .release/candidate
