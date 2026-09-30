@@ -9,7 +9,7 @@ import test from 'node:test';
 import { npmFixture } from './archive-fixture.mjs';
 import { packEngineArchive } from '../scripts/engine-archive.mjs';
 import { prepareNpmRelease } from '../scripts/prepare-npm-release.mjs';
-import { engineVersion, enginePrefix, kitManifest, releaseTag, releaseTargets, sourceRepository, tarballName } from '../scripts/platform-matrix.mjs';
+import { engineVersion, enginePrefix, kitManifest, releaseTag, releaseTargets, tarballName } from '../scripts/platform-matrix.mjs';
 import { sha256 } from '../scripts/verify-artifacts.mjs';
 import { downloadRegistryArchive, npmRegistry, npmVersionState, publishNpmPackages, publishNpmRelease, validateDistTag, validateNpmPublication } from '../scripts/publish-npm-release.mjs';
 
@@ -25,7 +25,7 @@ function fixture(t, changeManifest = manifest => manifest) {
   const packages = platforms.map((platform, index) => {
     const version = engineVersion(platform);
     const manifest = changeManifest({ name: `${enginePrefix}-${platform}`, version, publishConfig: { access: 'public' },
-      repository: { type: 'git', url: `git+https://github.com/${sourceRepository}.git` } }, index);
+      repository: adapterManifest.repository }, index);
     const gzip = join(directory, tarballName(manifest));
     writeFileSync(gzip, npmFixture(manifest, { 'package/bin/worker': 'fixture engine' }));
     const record = { name: manifest.name, version, platform, ...packEngineArchive(gzip, directory, manifest) };
@@ -116,7 +116,7 @@ test('npm validation rejects private archives, alternate registries and an unrel
   for (const [change, message] of [
     [manifest => ({ ...manifest, private: true }), /permit public publication/],
     [manifest => ({ ...manifest, publishConfig: { access: 'public', registry: 'https://example.com/' } }), /unexpected publication registry/],
-    [manifest => ({ ...manifest, repository: 'https://github.com/example/another' }), /match the source repository/],
+    [manifest => ({ ...manifest, repository: 'https://github.com/example/another' }), /match the public package repository/],
   ]) {
     const { directory, destination, env } = fixture(t, (manifest, index) => index === 0 ? change(manifest) : manifest);
     await assert.rejects(validateNpmPublication(directory, destination, env), message);

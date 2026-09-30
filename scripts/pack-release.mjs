@@ -8,23 +8,11 @@ import { isMain, kitDirectory, readJson, releaseTargets, root, tarballName } fro
 import { packDependencies } from './pack-dependencies.mjs';
 import { packEngineArchive } from './engine-archive.mjs';
 
-/** Resolve npm's repository identity from the workflow environment, or retain local source metadata. */
-export function workflowRepositoryUrl(env = process.env) {
-  const repository = env.GITHUB_REPOSITORY;
-  if (repository === undefined && env.GITHUB_ACTIONS !== 'true') return undefined;
-  assert(repository !== undefined && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repository), 'GITHUB_REPOSITORY must identify the workflow owner/repository');
-  const server = new URL(env.GITHUB_SERVER_URL ?? 'https://github.com');
-  assert(server.protocol === 'https:' && server.pathname === '/' && !server.search && !server.hash
-    && !server.username && !server.password, 'GITHUB_SERVER_URL must be an HTTPS origin');
-  return `git+${server.origin}/${repository}.git`;
-}
-
-/** Copy declared payloads and project workflow metadata without modifying the source package. */
-export function stagePackage(dir, destination, manifest, repositoryUrl) {
+/** Copy declared payloads and package metadata without modifying the source package. */
+export function stagePackage(dir, destination, manifest) {
   mkdirSync(destination);
   for (const file of manifest.files) cpSync(join(dir, file), join(destination, file), { recursive: true });
-  const packed = repositoryUrl === undefined ? manifest : { ...manifest, repository: { ...manifest.repository, url: repositoryUrl } };
-  writeFileSync(join(destination, 'package.json'), `${JSON.stringify(packed, null, 2)}\n`);
+  writeFileSync(join(destination, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 /**
@@ -35,7 +23,6 @@ export function stagePackage(dir, destination, manifest, repositoryUrl) {
  * @returns the release manifest written to `release.json`.
  */
 export function packRelease(destination, platforms, repo = root) {
-  const repositoryUrl = workflowRepositoryUrl();
   const checked = verifyRelease({ repo, platforms });
   mkdirSync(destination, { recursive: true });
   assert(readdirSync(destination).length === 0, 'Pack destination must be empty; existing artifacts are never overwritten');
@@ -45,12 +32,7 @@ export function packRelease(destination, platforms, repo = root) {
     for (const platform of platforms) {
       const dir = join(repo, 'packages', platform);
       const manifest = readJson(join(dir, 'package.json'));
-      let packDirectory = dir;
-      if (repositoryUrl !== undefined) {
-        packDirectory = join(work, platform);
-        stagePackage(dir, packDirectory, manifest, repositoryUrl);
-      }
-      npm(['pack', '--json', '--ignore-scripts', '--pack-destination', work], packDirectory, work);
+      npm(['pack', '--json', '--ignore-scripts', '--pack-destination', work], dir, work);
       const gzip = join(work, tarballName(manifest));
       packages.push({ name: manifest.name, version: manifest.version, platform, ...packEngineArchive(gzip, destination, manifest) });
       rmSync(gzip);

@@ -9,7 +9,7 @@ import { materializeEngineArchive, packEngineArchive } from './engine-archive.mj
 import { auditBytes, auditNpmArchive, visitTar } from './publication-privacy.mjs';
 import { packDependencies } from './pack-dependencies.mjs';
 import { npm } from './pack-utils.mjs';
-import { stagePackage, workflowRepositoryUrl } from './pack-release.mjs';
+import { stagePackage } from './pack-release.mjs';
 import { verifyPreparedEngine } from './prepare-artifacts.mjs';
 import { assert, sha256 } from './verify-artifacts.mjs';
 import { engineVersion, isMain, kitDirectory, kitManifest, readJson, releaseTargets, root, tarballName } from './platform-matrix.mjs';
@@ -99,7 +99,7 @@ export function assemblePrebuiltRelease(input, destination, preparedPlatforms = 
         verifyPreparedEngine(platform, directory);
         const manifest = readJson(join(directory, 'package.json'));
         const staged = join(work, platform);
-        stagePackage(directory, staged, manifest, workflowRepositoryUrl());
+        stagePackage(directory, staged, manifest);
         npm(['pack', '--json', '--ignore-scripts', '--pack-destination', work], staged, work);
         const gzip = join(work, tarballName(manifest));
         verifyPromotedRecipe(gzip);

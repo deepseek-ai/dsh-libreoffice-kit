@@ -7,7 +7,7 @@ import { enginePrefix, kitDirectory, kitManifest, kitNativeTargets, packageMatri
 import { engineVersion } from '../scripts/platform-matrix.mjs';
 import { regularFile, safePath, verifyEngineMetadata, verifyEnginePackage, verifyNativeHeader, verifyNativeImage, verifyNoInstallHooks } from '../scripts/verify-artifacts.mjs';
 import { engineFamilyVersion, verifyKitMetadata, verifyKitPackage } from '../scripts/verify-kit.mjs';
-import { packRelease, stagePackage, workflowRepositoryUrl } from '../scripts/pack-release.mjs';
+import { packRelease, stagePackage } from '../scripts/pack-release.mjs';
 import { npm, run } from '../scripts/pack-utils.mjs';
 import { verifyRelease } from '../scripts/verify-release.mjs';
 import { configureFlags, nativeBuildOptions, verifyConfigureInput } from '../engine/native/configure.mjs';
@@ -128,45 +128,31 @@ test('adapter engine declarations reject unknown native packages and mismatched 
   assert.throws(() => verifyKitMetadata(requiredWasm, true), /must be optional/);
 });
 
-test('workflow repository identity requires a repository and an HTTPS origin', () => {
-  assert.equal(workflowRepositoryUrl({}), undefined);
-  assert.equal(workflowRepositoryUrl({ GITHUB_REPOSITORY: 'fixture-owner/kit' }), 'git+https://github.com/fixture-owner/kit.git');
-  assert.equal(workflowRepositoryUrl({ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'fixture-owner/kit', GITHUB_SERVER_URL: 'https://github.example.com' }),
-    'git+https://github.example.com/fixture-owner/kit.git');
-  for (const repository of [undefined, '', 'owner/repo/extra', 'owner repo/repo']) {
-    assert.throws(() => workflowRepositoryUrl({ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: repository }), /GITHUB_REPOSITORY/);
-  }
-  for (const server of ['http://github.example.com', 'https://github.example.com/path', 'https://user:pass@github.example.com',
-    'https://github.example.com?query', 'https://github.example.com#fragment']) {
-    assert.throws(() => workflowRepositoryUrl({ GITHUB_REPOSITORY: 'owner/repo', GITHUB_SERVER_URL: server }), /HTTPS origin/);
-  }
-});
-
-test('staged engine tarballs carry workflow identity without changing source bytes or executable modes', (t) => {
+test('staged engine tarballs preserve public package metadata without changing source bytes or executable modes', (t) => {
   const work = scratch(t);
   for (const name of [`${enginePrefix}-fixture`]) {
     const dir = join(work, 'engine');
     mkdirSync(join(dir, 'src'), { recursive: true });
     for (const file of ['src/index.js', 'README.md', 'LICENSE', 'NOTICE']) writeFileSync(join(dir, file), 'fixture\n');
     chmodSync(join(dir, 'src/index.js'), 0o755);
-    const manifest = { name, version: '1.0.0', files: ['src/'], repository: { type: 'git', url: 'git+https://github.com/public-owner/source.git', directory: 'native/libreoffice/packages/fixture' } };
+    const manifest = { name, version: '1.0.0', files: ['src/'], homepage: 'https://github.com/public-owner/source', repository: { type: 'git', url: 'git+https://github.com/public-owner/source.git', directory: 'native/libreoffice/packages/fixture' } };
     const source = `${JSON.stringify(manifest)}\n`;
     writeFileSync(join(dir, 'package.json'), source);
     const staged = `${dir}-staged`;
-    const repositoryUrl = workflowRepositoryUrl({ GITHUB_REPOSITORY: 'workflow-owner/release' });
-    stagePackage(dir, staged, manifest, repositoryUrl);
+    stagePackage(dir, staged, manifest);
     assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), source);
     assert.equal(manifest.repository.url, 'git+https://github.com/public-owner/source.git');
-    assert.deepEqual(readJson(join(staged, 'package.json')).repository, { ...manifest.repository, url: repositoryUrl });
+    assert.deepEqual(readJson(join(staged, 'package.json')).repository, manifest.repository);
     assert.deepEqual(readFileSync(join(staged, 'src/index.js')), readFileSync(join(dir, 'src/index.js')));
     if (process.platform !== 'win32') assert.equal(statSync(join(staged, 'src/index.js')).mode & 0o777, 0o755);
     const [packed] = JSON.parse(npm(['pack', '--json', '--ignore-scripts', '--pack-destination', work], staged, work));
     const archived = JSON.parse(run('tar', ['-xOf', join(work, packed.filename), 'package/package.json']));
-    assert.deepEqual(archived.repository, { ...manifest.repository, url: repositoryUrl });
+    assert.deepEqual(archived.repository, manifest.repository);
+    assert.equal(archived.homepage, manifest.homepage);
     assert.ok(packed.files.some(file => file.path === 'src/index.js'));
     if (process.platform !== 'win32') assert.equal(packed.files.find(file => file.path === 'src/index.js').mode, 0o755);
     const local = `${dir}-local`;
-    stagePackage(dir, local, manifest, undefined);
+    stagePackage(dir, local, manifest);
     assert.deepEqual(readJson(join(local, 'package.json')), manifest);
   }
 });

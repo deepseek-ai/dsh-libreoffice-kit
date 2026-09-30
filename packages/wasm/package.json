@@ -8,9 +8,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/deepseek-harness/libreoffice-kit.git",
+    "url": "https://github.com/deepseek-ai/dsh-libreoffice-kit",
     "directory": "packages/wasm"
   },
+  "homepage": "https://github.com/deepseek-ai/dsh-libreoffice-kit",
   "publishConfig": {
     "access": "public"
   },

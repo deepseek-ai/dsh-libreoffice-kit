@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { validatePublication } from './release-publish.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
-import { isMain, kitManifest, readJson, sourceRepository, tarballName } from './platform-matrix.mjs';
+import { isMain, kitManifest, readJson, tarballName } from './platform-matrix.mjs';
 import { assert, sha256 } from './verify-artifacts.mjs';
 
 export const npmRegistry = 'https://registry.npmjs.org/';
@@ -78,7 +78,7 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
     assert((manifest.private === undefined || manifest.private === false) && manifest.publishConfig?.access === 'public', 'npm archive manifest must permit public publication');
     assert(manifest.publishConfig?.registry === undefined || manifest.publishConfig.registry === npmRegistry
       || manifest.publishConfig.registry === npmRegistry.slice(0, -1), 'npm archive names an unexpected publication registry');
-    assert(repositoryUrl(manifest.repository) === `https://github.com/${sourceRepository}`, 'npm archive repository must match the source repository');
+    assert(repositoryUrl(manifest.repository) === repositoryUrl(adapter.repository), 'npm archive repository must match the public package repository');
     packages.push({ ...identity, path: file, integrity: digest.integrity,
       ...(engine ? { engineInstall: { bytes: engine.install.bytes, sha256: engine.install.sha256 } } : {}) });
   }
