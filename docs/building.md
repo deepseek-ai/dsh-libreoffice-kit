@@ -43,6 +43,18 @@ Build the adapter with `pnpm build:adapter`. Engine-backed tests additionally ne
 `LIBREOFFICE_RUNTIME_ENTRY` pointing to the built adapter and an installed matching
 engine. A metadata declaration alone does not qualify an engine.
 
+The installed CLI corpus covers every conversion output, recalculation with stale
+formula caches, RTL and hidden worksheets, direct Office/PDF rendering, malformed
+files, literal paths, resource limits, and recovery after rejected selections.
+Run `node --test test/runtime-cli-fuzz.test.mjs` with `LIBREOFFICE_RUNTIME_ENTRY`
+and `LIBREOFFICE_RUNTIME_EXPECT_BACKEND` set; `LIBREOFFICE_FUZZ_SEEDS` selects
+the number of deterministic seeds (two by default). Every offline release-host
+qualification runs the same corpus, including RTL input, against the exact
+installed adapter and engine. Source CI also runs it when the matching engine is
+published; an unpublished engine must pass uploaded-candidate qualification before
+publication. Product-host checks can reuse `runCliFuzz` with the shipped shell
+provider as the command executor.
+
 Windows qualification includes Office image content at a display scale above 100%.
 The headless worker initializes VCL in a DPI-unaware thread context so fixed-size
 LOK tiles retain 96-DPI coordinates independently of desktop scaling. Check both
