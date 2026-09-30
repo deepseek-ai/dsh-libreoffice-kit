@@ -1,5 +1,5 @@
 /** Per-render native helper process ownership and bounded result transport. */
-import { spawn } from 'node:child_process'
+import { spawnNative } from './native-process.ts'
 import { copyFile, mkdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -110,11 +110,12 @@ export async function runNative(engine: NativeEngine, options: ResolvedOptions, 
   return withNativeEngine(engine, profile, async engine => {
     signal.throwIfAborted()
     const env = nativeEnvironment(profile, engine.programDirectory)
-    const child = spawn(engine.executable, ['--program-directory', engine.programDirectory, '--input-path', input,
+    const child = spawnNative(engine.executable, ['--program-directory', engine.programDirectory, '--input-path', input,
       '--output-path', output, '--profile-directory', profile, '--max-output-bytes', String(options.maxOutputBytes),
       '--max-image-resolution', String(options.maxImageResolution), '--format', operation.format, '--recalculate', String(operation.recalculate),
       ...(operation.sheet === undefined ? [] : ['--sheet', operation.sheet]), ...fonts.flatMap(path => ['--font-file', path])],
-    { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env })
+    env)
+    child.stdin.end()
     let stdout = ''
     let stderr = ''
     let failure: Error | undefined

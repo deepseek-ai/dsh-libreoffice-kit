@@ -1,0 +1,57 @@
+import { once } from 'node:events'
+import { expect, it } from 'vitest'
+import { spawnNative } from '../src/native-process.ts'
+
+it('drains Unicode output and preserves arguments before reporting close', async () => {
+  const args = ['', 'space and 中文', 'quote"', 'trailing\\', '%PATH%']
+  const child = spawnNative(process.execPath, ['-e',
+    "process.stdin.setEncoding('utf8');let input='';process.stdin.on('data',s=>input+=s);process.stdin.on('end',()=>{process.stdout.write(JSON.stringify({args:process.argv.slice(1),input}));process.stderr.write('诊断'.repeat(80000));process.exitCode=7})",
+    ...args], process.env)
+  let output = '', errors = ''
+  child.stdout.setEncoding('utf8').on('data', chunk => { output += chunk })
+  child.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk })
+  const closed = once(child, 'close')
+  child.stdin.end('输入\n')
+  expect(await closed).toEqual([7, null])
+  expect(JSON.parse(output)).toEqual({ args, input: '输入\n' })
+  expect(errors).toBe('诊断'.repeat(80000))
+  expect(child.stdout.destroyed).toBe(true)
+  expect(child.stderr.destroyed).toBe(true)
+})
+
+it('runs more simultaneous bidirectional helpers than the default libuv thread pool', async () => {
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    const child = spawnNative(process.execPath, ['-e',
+      "require('node:fs').stat(process.execPath,e=>{if(e)throw e;process.stdout.write('ready');process.stdin.once('data',()=>process.exit(0))})"], process.env)
+    child.stderr.resume()
+    const closed = once(child, 'close')
+    try {
+      const [ready] = await once(child.stdout, 'data')
+      expect(ready.toString()).toBe('ready')
+      child.stdin.end('done')
+      expect(await closed).toEqual([0, null])
+    } finally { if (child.exitCode === null) child.kill('SIGKILL'); await closed }
+  }))
+})
+
+it('settles missing executable failures and releases all pipes', async () => {
+  const child = spawnNative(process.execPath + '.missing', [], process.env)
+  let failure: Error | undefined
+  child.on('error', error => { failure = error })
+  child.stdout.resume(); child.stderr.resume()
+  await new Promise<void>(resolve => child.once('close', () => resolve()))
+  expect(failure).toMatchObject({ code: 'ENOENT' })
+  expect(child.stdout.destroyed).toBe(true)
+  expect(child.stderr.destroyed).toBe(true)
+})
+
+it('closes pipes after killing an initialized helper', async () => {
+  const child = spawnNative(process.execPath, ['-e', "process.stdout.write('ready');setInterval(()=>{},1000)"], process.env)
+  child.stderr.resume()
+  const closed = once(child, 'close')
+  try {
+    await once(child.stdout, 'data')
+    expect(child.kill('SIGKILL')).toBe(true)
+    expect((await closed)[1]).toBe('SIGKILL')
+  } finally { if (child.exitCode === null) child.kill('SIGKILL'); await closed }
+})

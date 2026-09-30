@@ -2,4 +2,5 @@ packages:
   - packages/*
 allowBuilds:
   esbuild: true
+  koffi: true
 pnpmfile: .pnpmfile.mjs
