@@ -55,3 +55,24 @@ it('closes pipes after killing an initialized helper', async () => {
     expect((await closed)[1]).toBe('SIGKILL')
   } finally { if (child.exitCode === null) child.kill('SIGKILL'); await closed }
 })
+
+it('closes after a protocol reader pauses stdout and rejects the response', async () => {
+  const child = spawnNative(process.execPath, ['-e', "process.stdout.write('ready');setInterval(()=>{},1000)"], process.env)
+  child.stderr.resume()
+  const closed = once(child, 'close')
+  try {
+    await once(child.stdout, 'data')
+    child.stdout.pause()
+    child.kill('SIGKILL')
+    await Promise.race([closed, new Promise<void>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Paused protocol reader prevented cleanup')), 2000)
+      void closed.then(() => clearTimeout(timer))
+    })])
+    expect(child.stdout.destroyed).toBe(true)
+    expect(child.stderr.destroyed).toBe(true)
+  } finally {
+    child.stdout.resume(); child.stderr.resume()
+    if (child.exitCode === null) child.kill('SIGKILL')
+    await closed
+  }
+})

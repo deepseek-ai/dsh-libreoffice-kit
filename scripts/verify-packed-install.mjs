@@ -75,6 +75,7 @@ export function verifyPackedInstall(directory, options = {}) {
     cpSync(join(root, 'test/runtime-embedded-pdf-fixture.mjs'), join(consumer, 'runtime-embedded-pdf-fixture.mjs'));
     mkdirSync(join(consumer, 'test'));
     mkdirSync(join(consumer, 'scripts'));
+    cpSync(join(root, 'test/runtime-worksheet.mjs'), join(consumer, 'test/runtime-worksheet.mjs'));
     cpSync(join(root, 'test/runtime-render-content.mjs'), join(consumer, 'test/runtime-render-content.mjs'));
     cpSync(join(root, 'scripts/rendering-evidence.mjs'), join(consumer, 'scripts/rendering-evidence.mjs'));
     // The zero-dependency PNG decoder is qualification tooling, outside the released package.
@@ -103,6 +104,7 @@ export function verifyPackedInstall(directory, options = {}) {
     assert(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].every(format => result.formats?.[format]?.backend === result.backend && result.formats[format].pdfBytes > 100),
       'Installed conversion must include DOC, DOCX, XLS, XLSX, PPT, and PPTX PDFs');
     assert(result.embeddedGraphics?.pdfInEmf === true, 'Installed conversion must preserve embedded PDF graphics');
+    assert(result.missingWorksheet?.backend === expectedBackend && result.missingWorksheet.cliRejected.length === 3 && result.missingWorksheet.recovered.length === 4, 'Installed worksheet rejection and recovery checks must pass');
     assertRenderingEvidence(result.rendering, expectedBackend);
     assertRenderingEvidence(result.cliRendering, expectedBackend);
     if (keep) {
@@ -113,6 +115,7 @@ export function verifyPackedInstall(directory, options = {}) {
       rmSync(join(consumer, 'scripts'), { recursive: true });
       rmSync(join(consumer, 'rendering'), { recursive: true });
       rmSync(join(consumer, 'cli-rendering'), { recursive: true });
+      rmSync(join(consumer, 'missing-worksheet'), { recursive: true });
       rmSync(join(consumer, 'font-cache-rendering'), { recursive: true });
       rmSync(join(consumer, 'node_modules/pngjs'), { recursive: true });
       try { renameSync(consumer, keep); }

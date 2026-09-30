@@ -11,6 +11,8 @@ import { linkedDocumentParts } from './runtime-linked-fixture.mjs';
 import { embeddedPdfDocumentParts } from './runtime-embedded-pdf-fixture.mjs';
 import { renderOfficeCliContent, renderOfficeContent, verifyFontCacheContent } from './test/runtime-render-content.mjs';
 
+import { verifyMissingWorksheet } from './test/runtime-worksheet.mjs';
+
 const parts = {
   '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
   '_rels/.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
@@ -33,6 +35,7 @@ try {
     ? execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', 'node_modules\\.bin\\dsoffice.cmd capabilities --json'], { encoding: 'utf8', timeout: 30_000 })
     : execFileSync('./node_modules/.bin/dsoffice', ['capabilities', '--json'], { encoding: 'utf8', timeout: 30_000 });
   assert.equal(JSON.parse(capabilities).runtime.backend, process.argv[2]);
+  const missingWorksheet = await verifyMissingWorksheet(converter, createRequire(import.meta.url).resolve('@deepseek-ai/libreoffice-kit/cli'), resolve('missing-worksheet'), process.argv[2]);
   const rasterChecks = {};
   const rasterErrors = [];
   for (const [name, render] of [
@@ -86,7 +89,7 @@ try {
   await converter.render({ inputPath: externalInput, outputPath: externalOutput });
   assert.equal((await readFile(externalOutput)).subarray(0, 5).toString('ascii'), '%PDF-');
   assert.equal(requests, 0, 'Document conversion fetched an external HTTP image');
-  await writeFile(resolve('smoke-result.json'), `${JSON.stringify({ backend: result.backend, pdfBytes: pdf.length, missingFonts: result.missingFonts, externalRequests: requests, formats, rendering, cliRendering, fontCacheContent, embeddedGraphics })}\n`);
+  await writeFile(resolve('smoke-result.json'), `${JSON.stringify({ backend: result.backend, pdfBytes: pdf.length, missingFonts: result.missingFonts, externalRequests: requests, formats, rendering, cliRendering, fontCacheContent, missingWorksheet, embeddedGraphics })}\n`);
 } finally {
   await converter.dispose();
   if (server.listening) {

@@ -189,3 +189,22 @@ it('uses the normal process transport on POSIX', () => {
   expect(system.spawn).toHaveBeenCalledWith('helper', ['arg'], { stdio: 'pipe', windowsHide: true, env: { TEST: 'value' } })
   expect(system.createPipe).not.toHaveBeenCalled()
 })
+
+it('drains paused protocol streams after process exit and releases every descriptor', async () => {
+  const { child, failures, closed } = observe()
+  child.stdout.pause(); child.stderr.pause()
+  processChild.emit('close', null, 'SIGKILL')
+  try {
+    await Promise.race([closed, new Promise<void>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Paused pipes did not close')), 1000)
+      void closed.then(() => clearTimeout(timer))
+    })])
+    expect(failures).toEqual([])
+    expect(handles.size).toBe(0)
+    expect(child.stdout.destroyed).toBe(true)
+    expect(child.stderr.destroyed).toBe(true)
+  } finally {
+    child.stdout.resume(); child.stderr.resume()
+    await closed
+  }
+})

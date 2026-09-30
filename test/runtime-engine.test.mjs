@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { documentFixture, officeFuzzFixture } from './runtime-fixture.mjs';
 import { renderOfficeCliContent, renderOfficeContent, verifyFontCacheContent } from './runtime-render-content.mjs';
 
+import { verifyMissingWorksheet } from './runtime-worksheet.mjs';
+
 const enabled = process.env.LIBREOFFICE_RUNTIME_ENTRY;
 test('real engine paints visible DOCX, XLSX, and PPTX content with the expected colors', { skip: !enabled, timeout: 240_000 }, async () => {
   const { createConverter } = await import(pathToFileURL(enabled).href);
@@ -115,5 +117,16 @@ test('real engine converts a deterministic generated DOCX, PPTX, and XLSX corpus
         assert.ok(output.length > 100);
       }
     }
+  } finally { await converter.dispose(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('real engine and CLI reject a missing worksheet and reopen, recalculate, render, and convert afterwards', { skip: !enabled, timeout: 360_000 }, async () => {
+  const { createConverter } = await import(pathToFileURL(enabled).href);
+  const root = await mkdtemp(join(tmpdir(), 'libreoffice-missing-sheet-'));
+  const converter = await createConverter({ timeoutMs: 90_000 });
+  try {
+    const missingWorksheet = await verifyMissingWorksheet(converter, join(dirname(enabled), 'cli.js'), join(root, 'worksheet'),
+      process.env.LIBREOFFICE_RUNTIME_EXPECT_BACKEND ?? converter.backend);
+    console.log(JSON.stringify({ missingWorksheet }));
   } finally { await converter.dispose(); await rm(root, { recursive: true, force: true }); }
 });

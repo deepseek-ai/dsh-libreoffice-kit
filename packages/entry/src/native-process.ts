@@ -110,6 +110,8 @@ export function spawnNative(executable: string, args: string[], env: NodeJS.Proc
   child.once('error', cause => { failure ??= cause })
   child.once('close', (code, signal) => {
     stdin.destroy()
+    output.readable.resume()
+    error.readable.resume()
     void drained.then(() => {
       if (failure !== undefined) helper.emit('error', failure)
       helper.emit('close', code, signal)

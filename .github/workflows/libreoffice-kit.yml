@@ -154,6 +154,52 @@ jobs:
           path: .release/npm-public
           if-no-files-found: error
 
+  worksheet-runtime:
+    name: Worksheet rejection / ${{ matrix.runner }}
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            backend: native
+          - runner: windows-2022
+            backend: native
+          - runner: ubuntu-24.04
+            backend: wasm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: libreoffice-kit-npm-candidate
+          path: .release/npm-public
+      - name: Install the candidate with its published engine
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { appendFileSync, mkdtempSync, readdirSync } from 'node:fs';
+          import { join, resolve } from 'node:path';
+          import { npmCli, run } from './scripts/pack-utils.mjs';
+          const directory = resolve('.release/npm-public');
+          const archives = readdirSync(directory).filter(file => file.endsWith('.tgz'));
+          assert.equal(archives.length, 1);
+          const consumer = mkdtempSync(join(process.env.RUNNER_TEMP, 'worksheet-consumer-'));
+          run(process.execPath, [npmCli(), 'install', '--prefix', consumer, '--ignore-scripts', '--no-audit', '--no-fund', join(directory, archives[0])], { timeout: 300_000 });
+          appendFileSync(process.env.GITHUB_ENV, `LIBREOFFICE_RUNTIME_ENTRY=${join(consumer, 'node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')}\n`);
+          NODE
+      - name: Reject missing sheets and verify workbook recovery
+        env:
+          LIBREOFFICE_RUNTIME_EXPECT_BACKEND: ${{ matrix.backend }}
+        run: node --test --test-name-pattern="missing worksheet" test/runtime-engine.test.mjs
+
   candidate-runtime:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.candidate_tag != ''
     name: Uploaded candidate / ${{ matrix.runner }}
