@@ -7,7 +7,7 @@ import { dirname, isAbsolute, resolve, relative, sep, join } from 'node:path'
 const require = createRequire(import.meta.url)
 
 /** Node API release version returned by runtime discovery. */
-export const ENGINE_VERSION = '0.1.3'
+export const ENGINE_VERSION = '0.1.4'
 
 /** Exact compatible engine versions; unchanged platforms retain their published packages. */
 export const ENGINE_VERSIONS: Readonly<Record<string, string>> = Object.freeze({

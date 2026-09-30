@@ -1,6 +1,6 @@
 /** Direct native LibreOfficeKit/PDFium rasterization through one operation-owned helper. */
 import { createHash } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { spawnNative } from './native-process.ts'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { join, resolve } from 'node:path'
@@ -94,11 +94,11 @@ export async function renderImagesWithNative(request: {
   await prepareNativeFontProfile(profile, substitutions)
   return withNativeEngine<RenderImagesResult>(engine, profile, async engine => {
     signal.throwIfAborted()
-    const child = spawn(engine.executable, ['--operation', 'render-images', '--program-directory', engine.programDirectory,
+    const child = spawnNative(engine.executable, ['--operation', 'render-images', '--program-directory', engine.programDirectory,
       '--input-path', inputPath, '--scratch-directory', scratch, '--profile-directory', profile,
       '--max-output-bytes', String(options.maxOutputBytes), '--max-image-resolution', String(options.maxImageResolution),
       ...fonts.flatMap(path => ['--font-file', path])],
-    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: nativeEnvironment(profile, engine.programDirectory) })
+    nativeEnvironment(profile, engine.programDirectory))
     const lines: string[] = []
     const waiters: ((line: string) => void)[] = []
     const output = createInterface({ input: child.stdout })

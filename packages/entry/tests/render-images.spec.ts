@@ -12,6 +12,7 @@ vi.mock('../src/engine.ts', () => ({ ENGINE_VERSION: 'test', resolveEngine: asyn
 vi.mock('node:worker_threads', () => ({ Worker: class extends EventEmitter {
   stdout = new PassThrough(); stderr = new PassThrough()
   snapshot: boolean
+  work: Promise<void> = Promise.resolve()
   constructor(entry: URL, options: { workerData: WorkerRequest }) {
     super()
     this.snapshot = entry.pathname.endsWith('/font-snapshot-worker.js')
@@ -19,19 +20,19 @@ vi.mock('node:worker_threads', () => ({ Worker: class extends EventEmitter {
       queueMicrotask(() => this.emit('message', { ok: true, snapshot: { faces: [], records: [], generation: 'empty' } }))
       return
     }
-    state.started?.()
-    state.started = undefined
     const data = options.workerData
     if (!('kind' in data.operation)) throw new Error('Wrong worker operation')
     const operation = data.operation
-    setTimeout(() => { void (async () => {
+    this.work = Promise.resolve().then(async () => {
       await writeFile(join(operation.outputDir, 'page-0001.png'), 'partially written image')
+      state.started?.()
+      state.started = undefined
       if (state.behavior === 'hang') return
       if (state.behavior === 'fail') this.emit('message', { ok: false, code: 'failed', error: 'render failed' })
       else this.emit('message', { ok: true, images: { schemaVersion: 1, backend: 'wasm', rasterEngine: 'pdfium', source: 'saved', images: [], inputPath: operation.inputPath } })
-    })() }, 5)
+    })
   }
-  async terminate() { await new Promise(resolve => setTimeout(resolve, 5)); if (!this.snapshot) state.terminated = true; return 0 }
+  async terminate() { await this.work; if (!this.snapshot) state.terminated = true; return 0 }
 } }))
 const roots: string[] = []
 afterEach(async () => { state.behavior = 'ok'; state.terminated = false; for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
@@ -49,7 +50,7 @@ it('returns and persists one manifest after worker exit', async () => {
   } finally { await converter.dispose() }
 })
 it.each(['fail', 'hang'])('removes the complete owned partial directory after %s and worker termination', async (behavior) => {
-  const request = await fixture(), converter = await createConverter({ timeoutMs: 40, fontDirectories: [] })
+  const request = await fixture(), converter = await createConverter({ ...(behavior === 'hang' ? { timeoutMs: 40 } : {}), fontDirectories: [] })
   state.behavior = behavior
   try {
     await expect(converter.renderImages(request)).rejects.toThrow(behavior === 'hang' ? /timed out/ : /render failed/)
