@@ -7,13 +7,16 @@ import { spawnNative } from '../src/native-process.ts'
 // processes, arguments, throughput and cancellation remain in native-process.spec.ts.
 const system = vi.hoisted(() => ({
   createPipe: vi.fn(), closeHandle: vi.fn(), peek: vi.fn(), lastError: vi.fn(),
+  convertSecurityDescriptor: vi.fn(), localFree: vi.fn(), struct: vi.fn(),
   openFd: vi.fn(), closeFd: vi.fn(), read: vi.fn(), writeStream: vi.fn(), spawn: vi.fn(),
 }))
-vi.mock('node:module', () => ({ createRequire: () => () => ({ load: () => ({ func: (signature: string) => {
+vi.mock('node:module', () => ({ createRequire: () => () => ({ struct: system.struct, load: () => ({ func: (signature: string) => {
   if (signature.includes('CreatePipe')) return system.createPipe
   if (signature.includes('CloseHandle')) return system.closeHandle
+  if (signature.includes('LocalFree')) return system.localFree
   if (signature.includes('PeekNamedPipe')) return system.peek
   if (signature.includes('GetLastError')) return system.lastError
+  if (signature.includes('ConvertStringSecurityDescriptorToSecurityDescriptorW')) return system.convertSecurityDescriptor
   if (signature.includes('uv_open_osfhandle')) return system.openFd
   throw new Error(`Unexpected ABI: ${signature}`)
 } }) }) }))
@@ -33,6 +36,9 @@ beforeEach(() => {
     return 1
   })
   system.openFd.mockImplementation(handle => handle)
+  system.struct.mockReturnValue({ size: 24 })
+  system.convertSecurityDescriptor.mockImplementation((_sddl, _revision, descriptor) => { descriptor[0] = 99; return 1 })
+  system.localFree.mockReturnValue(null)
   system.closeHandle.mockImplementation(handle => { expect(handles.delete(handle)).toBe(true); return 1 })
   system.closeFd.mockImplementation(handle => { expect(handles.delete(handle)).toBe(true) })
   system.lastError.mockReturnValue(109)
@@ -60,6 +66,26 @@ it.each([1, 2, 3])('releases owned descriptors when pipe %i cannot be created', 
   await new Promise<void>(resolve => setImmediate(resolve))
   expect(handles.size).toBe(0)
   expect(system.spawn).not.toHaveBeenCalled()
+  expect(system.localFree).toHaveBeenCalledTimes(pipe)
+})
+
+it('grants only anonymous pipe read/write access for restricted Windows tokens', async () => {
+  const { child, closed } = observe()
+  expect(system.convertSecurityDescriptor).toHaveBeenCalledWith(Buffer.from('D:(A;;GRGW;;;WD)\0', 'utf16le'), 1, expect.any(Array), null)
+  for (const [, , attributes] of system.createPipe.mock.calls) {
+    expect(attributes).toEqual({ nLength: 24, lpSecurityDescriptor: 99, bInheritHandle: 0 })
+  }
+  expect(system.localFree).toHaveBeenCalledTimes(3)
+  processChild.emit('close', 0, null)
+  child.stdout.resume(); child.stderr.resume()
+  await closed
+})
+
+it('refuses a pipe when its security descriptor cannot be constructed', () => {
+  system.convertSecurityDescriptor.mockReturnValue(0)
+  expect(() => spawnNative('helper', [], {})).toThrow('Pipe security descriptor failed: 109')
+  expect(system.createPipe).not.toHaveBeenCalled()
+  expect(system.localFree).not.toHaveBeenCalled()
 })
 
 it.each([1, 2])('closes both handles when descriptor conversion %i fails', async descriptor => {
