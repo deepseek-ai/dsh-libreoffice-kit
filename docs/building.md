@@ -43,6 +43,13 @@ Build the adapter with `pnpm build:adapter`. Engine-backed tests additionally ne
 `LIBREOFFICE_RUNTIME_ENTRY` pointing to the built adapter and an installed matching
 engine. A metadata declaration alone does not qualify an engine.
 
+Windows qualification includes Office image content at a display scale above 100%.
+The headless worker initializes VCL in a DPI-unaware thread context so fixed-size
+LOK tiles retain 96-DPI coordinates independently of desktop scaling. Check both
+colored fixture regions and their positions with `test/runtime-engine.test.mjs`;
+nonempty PNG output alone does not detect enlarged, clipped content. The worker's
+restricted token, process protocol, and requested output DPI remain unchanged.
+
 Use the workspace's `release:pack`, `release:verify-packed-install`, and
 `release:audit` commands on prepared candidate directories. Check each declared
 engine on a matching host, using the exact bytes that will be distributed. Preserve

@@ -264,7 +264,10 @@ jobs:
           $env:GITHUB_SHA = $env:QUALIFIED_SOURCE_COMMIT
           # Git Bash tar treats drive-qualified archive paths as remote hosts.
           $env:PATH = "$env:SystemRoot\System32;$env:PATH"
-          pnpm exec node scripts/verify-release-host.mjs .release/candidate
+          # The uploaded adapter is already packed; keep this PATH when launching Node.
+          node -e "const cp = require('node:child_process'); console.log(cp.execFileSync('where.exe', ['tar'], {encoding:'utf8'})); console.log(cp.execFileSync('tar', ['--version'], {encoding:'utf8'}));"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-release-host.mjs .release/candidate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
