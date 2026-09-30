@@ -33,6 +33,10 @@ const pathApi = require('node:path')
 const args = process.argv.slice(2)
 const value = name => args[args.indexOf(name) + 1]
 const pdf = value('--input-path').endsWith('.pdf')
+fs.writeFileSync(pathApi.join(value('--scratch-directory'), 'environment.json'), JSON.stringify({
+  printers: process.env.SAL_DISABLE_PRINTERLIST,
+  defaultPrinter: process.env.SAL_DISABLE_DEFAULTPRINTER,
+}))
 console.log(JSON.stringify(pdf
   ? { ok: true, kind: 'ready', documentType: 'pdf', tileMode: 0, pages: [{ width: 150, height: 150 }] }
   : { ok: true, kind: 'ready', documentType: 'text', tileMode: 0, writerRectangles: '0,0,150,150' }))
@@ -54,6 +58,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   expect(result).toMatchObject({ backend: 'native', rasterEngine: documentType === 'pdf' ? 'pdfium' : 'libreoffice',
     pageCount: 1, images: [{ index: 1, width: 10, height: 10 }] })
   expect((await readFile(result.images[0]!.path)).subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  expect(JSON.parse(await readFile(join(scratch, 'environment.json'), 'utf8')))
+    .toEqual({ printers: '1', defaultPrinter: '1' })
 })
 
 

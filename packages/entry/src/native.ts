@@ -51,6 +51,7 @@ export async function prepareNativeFontProfile(profile: string, substitutions: r
 }
 
 /**
+ * Native conversion and rendering disable printer discovery to avoid driver UI and network waits.
  * Linux searches the verified program directory; ambient loader overrides and credentials are excluded.
  * @param profile - Conversion-owned profile directory the helper treats as home.
  * @param programDirectory - Verified engine program directory.
@@ -66,7 +67,10 @@ export function nativeEnvironment(profile: string, programDirectory: string, sou
     if (value !== undefined) env[key] = value
   }
   if (platform === 'linux') env.LD_LIBRARY_PATH = programDirectory
-  return Object.assign(env, { HOME: profile, USERPROFILE: profile, TMPDIR: profile, TMP: profile, TEMP: profile })
+  return Object.assign(env, {
+    HOME: profile, USERPROFILE: profile, TMPDIR: profile, TMP: profile, TEMP: profile,
+    SAL_DISABLE_PRINTERLIST: '1', SAL_DISABLE_DEFAULTPRINTER: '1',
+  })
 }
 
 /**
