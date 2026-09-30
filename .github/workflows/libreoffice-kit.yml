@@ -242,6 +242,7 @@ jobs:
           $process = Start-Process $installer -ArgumentList '/install', '/quiet', '/norestart' -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -notin @(0, 1638, 3010)) { throw "ARM64 VC runtime install failed: $($process.ExitCode)" }
       - name: Qualify the exact installed adapter and engine offline
+        if: runner.os != 'Windows'
         shell: bash
         env:
           GITHUB_SHA: ${{ steps.source.outputs.commit }}
@@ -252,6 +253,17 @@ jobs:
           else
             pnpm exec node scripts/verify-release-host.mjs .release/candidate
           fi
+      - name: Qualify the exact installed Windows adapter and engine offline
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GITHUB_SHA: ${{ steps.source.outputs.commit }}
+          LIBREOFFICE_RENDER_ARTIFACTS: ${{ runner.temp }}/render-artifacts
+        run: |
+          # Git Bash tar treats drive-qualified archive paths as remote hosts.
+          $env:PATH = "$env:SystemRoot\System32;$env:PATH"
+          pnpm exec node scripts/verify-release-host.mjs .release/candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
