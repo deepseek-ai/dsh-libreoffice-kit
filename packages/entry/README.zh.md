@@ -52,7 +52,7 @@ npm exec -- dsoffice recalculate --input budget.xlsx --output recalculated.xlsx
 
 转换 worker 以空的 `execArgv` 运行包内发布的 JavaScript；`--input-type=module` 之类的调用方启动参数不会被继承。
 
-Windows 原生 helper 使用匿名标准输入输出管道，继承调用方的令牌和 Job 限制。helper 等待命令时，管道轮询不会占用 libuv 工作线程。取消会等待进程退出和管道关闭；此传输方式不授予额外的文件系统或网络权限。
+Windows 的转换、图像渲染和持久编辑 helper 使用匿名标准输入输出管道，继承调用方的令牌和 Job 限制。管道保持二进制像素帧完整，helper 等待命令时的轮询不会占用 libuv 工作线程。关闭会等待进程退出并读完输出，取消后亦然；此传输方式不授予额外的文件系统或网络权限。
 
 Windows 上，引擎可执行文件或程序目录路径达到 260 个字符时，在私有操作目录中使用 helper 临时副本和指向已安装资源的 junction。转换、图像渲染和编辑均保留这些路径直到子进程退出，包括启动失败时；随后清理 junction。渲染器若在返回协议响应前退出，会携带退出状态和捕获的诊断信息拒绝操作。
 

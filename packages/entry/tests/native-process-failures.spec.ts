@@ -21,7 +21,7 @@ vi.mock('node:fs', () => ({ closeSync: system.closeFd, readSync: system.read, cr
 vi.mock('node:child_process', () => ({ spawn: system.spawn }))
 
 let handles: Set<number>
-let processChild: EventEmitter & { exitCode: number | null; signalCode: NodeJS.Signals | null; kill: ReturnType<typeof vi.fn> }
+let processChild: EventEmitter & { pid: number | undefined; exitCode: number | null; signalCode: NodeJS.Signals | null; kill: ReturnType<typeof vi.fn> }
 let input: Writable
 beforeEach(() => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
@@ -40,7 +40,7 @@ beforeEach(() => {
   input = new Writable({ write(_chunk, _encoding, callback) { callback() },
     destroy(error, callback) { system.closeFd(2); callback(error) } })
   system.writeStream.mockReturnValue(input)
-  processChild = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, kill: vi.fn(() => true) })
+  processChild = Object.assign(new EventEmitter(), { pid: 4321 as number | undefined, exitCode: null, signalCode: null, kill: vi.fn(() => true) })
   system.spawn.mockReturnValue(processChild)
 })
 afterEach(() => { vi.restoreAllMocks(); vi.resetAllMocks() })
@@ -81,6 +81,9 @@ it('inherits descriptors and reports process state only after EOF drains', async
   expect(system.spawn).toHaveBeenCalledWith('verified-helper', ['literal argument'],
     { stdio: [1, 4, 6], windowsHide: true, env: { TEST: 'value' } })
   expect(child.exitCode).toBeNull(); expect(child.signalCode).toBeNull()
+  expect(child.pid).toBe(processChild.pid)
+  processChild.pid = undefined
+  expect(child.pid).toBeUndefined()
   expect(child.kill('SIGTERM')).toBe(true)
   expect(processChild.kill).toHaveBeenCalledWith('SIGTERM')
   processChild.exitCode = 7; processChild.signalCode = 'SIGTERM'

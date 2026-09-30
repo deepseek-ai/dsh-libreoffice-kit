@@ -52,7 +52,7 @@ npm exec -- dsoffice recalculate --input budget.xlsx --output recalculated.xlsx
 
 Conversion workers run the package's shipped JavaScript with an empty `execArgv`; consumer launch flags such as `--input-type=module` are not inherited.
 
-Windows native helpers use anonymous stdio pipes and inherit the caller's token and Job restrictions. Pipe polling does not occupy libuv worker threads while a helper waits for commands. Cancellation waits for process exit and pipe closure; this transport does not grant additional filesystem or network access.
+Windows conversion, image-rendering, and persistent editing helpers use anonymous stdio pipes and inherit the caller's token and Job restrictions. The pipes preserve binary pixel frames, and polling does not occupy libuv worker threads while a helper waits for commands. Closure waits for process exit and output drainage, including after cancellation; this transport does not grant additional filesystem or network access.
 
 On Windows, an engine executable or program path of 260 or more characters uses a temporary helper copy and a junction to the installed resources inside the private operation directory. Resources stay in their installation. Conversion, image rendering, and editing retain the helper paths until the child closes, including during startup failure; cleanup then unlinks the junction. A renderer that exits before returning a protocol response rejects with its exit status and captured diagnostics.
 

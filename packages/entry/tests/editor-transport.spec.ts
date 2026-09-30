@@ -4,13 +4,13 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EditorFrameReader, encodeEditorRequest } from '../src/editor-protocol.ts'
 
-const processFixture = vi.hoisted(() => ({ spawn: vi.fn() }))
-vi.mock('node:child_process', () => ({ spawn: processFixture.spawn }))
+const processFixture = vi.hoisted(() => ({ spawnNative: vi.fn() }))
+vi.mock('../src/native-process.ts', () => ({ spawnNative: processFixture.spawnNative }))
 import { EditorTransport } from '../src/editor-transport.ts'
 
 function fixture(timeout = 1000) {
   const child = Object.assign(new EventEmitter(), { pid: 4321 as number | undefined, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() })
-  processFixture.spawn.mockReturnValue(child)
+  processFixture.spawnNative.mockReturnValue(child)
   const controller = new AbortController()
   const transport = new EditorTransport('/engine', [], {}, timeout, 16, controller.signal)
   const send = (record: object) => child.stdout.write(encodeEditorRequest(record))

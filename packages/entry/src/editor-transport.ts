@@ -1,13 +1,13 @@
 /** Owns one isolated native process and settles every request on cancellation, timeout, or exit. */
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EditorFrameReader, encodeEditorRequest, type EditorFrame } from './editor-protocol.ts'
 import type { EditorEvent } from './editor-types.ts'
+import { spawnNative, type NativeChild } from './native-process.ts'
 
 interface Pending { resolve: (frame: EditorFrame) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
 
 /** Process-private request multiplexer; the public editor serializes operations before submitting. */
 export class EditorTransport {
-  private readonly child: ChildProcessWithoutNullStreams
+  private readonly child: NativeChild
   private readonly pending = new Map<number, Pending>()
   private readonly ready = Promise.withResolvers<EditorFrame>()
   private readonly exited = Promise.withResolvers<void>()
@@ -22,7 +22,7 @@ export class EditorTransport {
   constructor(executable: string, args: string[], env: Record<string, string>,
     private readonly timeoutMs: number, maxPixelBytes: number, private readonly signal: AbortSignal, maxControlBytes = 1024 * 1024) {
     signal.throwIfAborted()
-    this.child = spawn(executable, args, { env, stdio: 'pipe', windowsHide: true })
+    this.child = spawnNative(executable, args, env)
     const reader = new EditorFrameReader(maxPixelBytes, frame => this.receive(frame), maxControlBytes)
     this.child.stdout.on('data', (chunk: Buffer) => {
       try { reader.push(chunk) } catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))) }
