@@ -93,7 +93,7 @@ function fixture(t, platform = 'darwin-arm64') {
   put('licenses/MPL.txt', 'MPL-2.0 fixture');
   prebuild.licenses = [{ component: 'LibreOffice', spdx: 'MPL-2.0', path: 'licenses/MPL.txt' }];
   const wasm = platform === 'wasm';
-  const files = ['engine/build-identity.mjs', ...(wasm
+  const files = ['engine/build-identity.mjs', 'engine/ui-resource-policy.mjs', ...(wasm
     ? ['engine/core-source.mjs', ...['source.json', 'source.mjs', 'autogen.input', 'lok.cxx', 'build.mjs', 'stage.mjs', 'slim.mjs', ...readdirSync(join(root, 'engine/wasm-source/patches')).map(file => `patches/${file}`)].map(file => `engine/wasm-source/${file}`)]
     : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles()])];
   for (const file of files) put(`sources/${file}`, readFileSync(join(root, file)));
@@ -200,4 +200,11 @@ for (const platform of ['wasm', 'darwin-arm64']) test(`${platform} version-only 
   writeFileSync(join(f.repo, platform === 'wasm' ? 'engine/wasm-source/lok.cxx' : 'engine/native/worker.cxx'), 'changed source');
   assert.throws(() => reversionEngine(platform, f.directory, '0.0.1-2', f.repo), /source differs/);
   assert.equal(readJson(join(f.directory, 'package.json')).version, '0.0.1-2');
+});
+
+for (const platform of ['wasm', 'darwin-arm64']) test(`${platform} prepared engines reject an obsolete UI resource policy`, t => {
+  const f = fixture(t, platform);
+  assert.equal(verifyPreparedEngine(platform, f.directory, f.repo).platform, platform);
+  writeFileSync(join(f.repo, 'engine/ui-resource-policy.mjs'), 'changed required layouts');
+  assert.throws(() => verifyPreparedEngine(platform, f.directory, f.repo), /source differs: engine\/ui-resource-policy/);
 });

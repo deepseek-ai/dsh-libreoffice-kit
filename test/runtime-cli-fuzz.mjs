@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PNG } from 'pngjs';
 import { officeFuzzFixture } from './runtime-fixture.mjs';
 const { unzipSync, zipSync, strFromU8, strToU8 } = createRequire(new URL('../packages/entry/package.json', import.meta.url))('fflate');
@@ -59,7 +59,7 @@ async function verifyFile(path, format) {
 }
 
 /** Execute all CLI commands against valid, malformed, bounded, and rejected selections with reproducible inputs. */
-export async function runCliFuzz({ execute, directory, seeds = 12, backend, record = () => {} }) {
+export async function runCliFuzz({ execute, directory, seeds = 12, backend, version, record = () => {} }) {
   assert.ok(Number.isSafeInteger(seeds) && seeds > 0, 'seeds must be a positive integer');
   await mkdir(directory, { recursive: true });
   let count = 0, invocations = 0, limits = [];
@@ -86,11 +86,13 @@ export async function runCliFuzz({ execute, directory, seeds = 12, backend, reco
     assert.equal(result.code, 0); assert.equal(result.timedOut, false);
     const data = JSON.parse(result.stdout);
     assert.equal(data.runtime.backend, backend);
+    if (version !== undefined) assert.equal(data.runtime.version, version);
     assert.ok(data.conversions.length >= 3);
     assert.equal(data.recalculation.preservesFormulas, true);
     limits = data.options.limits;
     assert.ok(limits.length >= 9);
   });
+  assert.equal(failures.length, 0, `CLI capabilities failed: ${JSON.stringify(failures)}`);
   for (let seed = 0; seed < seeds; seed++) {
     const root = join(directory, `seed-${seed} 空格 & 'quoted'`);
     await mkdir(root);
@@ -258,15 +260,16 @@ export async function runCliFuzz({ execute, directory, seeds = 12, backend, reco
     });
     await check(`${seed}/source-preserved`, async () => assert.deepEqual(await readFile(input), Buffer.from(book.bytes)));
   }
-  const result = { schemaVersion: 1, platform: process.platform, arch: process.arch, backend, seeds, count, invocations, failures };
+  const result = { schemaVersion: 1, platform: process.platform, arch: process.arch, backend, version, seeds, count, invocations, failures };
   await writeFile(join(directory, 'fuzz-result.json'), `${JSON.stringify(result, null, 2)}\n`);
   assert.equal(failures.length, 0, `CLI fuzz failures: ${JSON.stringify(failures)}`);
   return result;
 }
 
 /** Run the seeded corpus through the installed CLI in bounded child processes. */
-export function runInstalledCliFuzz(cli, directory, backend, seeds = 2) {
-  return runCliFuzz({ directory, seeds, backend,
+export async function runInstalledCliFuzz(cli, directory, backend, seeds = 2) {
+  const { version } = JSON.parse(await readFile(join(dirname(cli), '../package.json'), 'utf8'));
+  return runCliFuzz({ directory, seeds, backend, version,
     execute: args => new Promise(resolve => {
       execFile(process.execPath, [cli, ...args],
         { encoding: 'utf8', timeout: 100_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024,
