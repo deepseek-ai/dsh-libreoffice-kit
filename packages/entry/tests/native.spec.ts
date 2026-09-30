@@ -135,6 +135,7 @@ describe('native helper environment', () => {
       'darwin')).toEqual({
       PATH: '/usr/bin', LANG: 'en_US.UTF-8', HOME: '/private/profile', USERPROFILE: '/private/profile',
       TMPDIR: '/private/profile', TMP: '/private/profile', TEMP: '/private/profile',
+      SAL_DISABLE_PRINTERLIST: '1', SAL_DISABLE_DEFAULTPRINTER: '1',
     })
   })
 
@@ -155,6 +156,20 @@ describe('native helper environment', () => {
 
 describe('native helper transport', () => {
   const options = resolveOptions({ fontDirectories: [], timeoutMs: 30_000 })
+
+  it('disables printer discovery in the conversion process', async () => {
+    await withTemporaryDirectory(async root => {
+      const output = join(root, 'environment.json')
+      const { engine, profile } = await helperEngine(root, `${readArguments}
+require('node:fs').writeFileSync(args['--output-path'], JSON.stringify({
+  printers: process.env.SAL_DISABLE_PRINTERLIST,
+  defaultPrinter: process.env.SAL_DISABLE_DEFAULTPRINTER,
+}));
+console.log(JSON.stringify({ ok: true }));\n`)
+      await runNative(engine, options, join(root, 'input.docx'), output, profile, [], [], new AbortController().signal)
+      expect(JSON.parse(await readFile(output, 'utf8'))).toEqual({ printers: '1', defaultPrinter: '1' })
+    })
+  })
 
   it('runs the helper with bounded arguments and waits for its response', async () => {
     await withTemporaryDirectory(async (root) => {
