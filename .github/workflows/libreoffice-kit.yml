@@ -254,16 +254,35 @@ jobs:
           else
             pnpm exec node scripts/verify-release-host.mjs .release/candidate
           fi
+      - name: Install XZ-capable archive tools on Windows x64
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+        id: archive-tools
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          install: tar xz
       - name: Qualify the exact installed Windows adapter and engine offline
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           QUALIFIED_SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
           LIBREOFFICE_RENDER_ARTIFACTS: ${{ runner.temp }}/render-artifacts
+          ARCHIVE_TOOLS_ROOT: ${{ steps.archive-tools.outputs.msys2-location }}
         run: |
           $env:GITHUB_SHA = $env:QUALIFIED_SOURCE_COMMIT
           # Git Bash tar treats drive-qualified archive paths as remote hosts.
           $env:PATH = "$env:SystemRoot\System32;$env:PATH"
+          # Older Windows bsdtar builds lack built-in XZ support. GNU tar needs
+          # an installed xz and --force-local for drive-qualified archive paths.
+          if ((tar --version) -notmatch 'liblzma') {
+            if (!$env:ARCHIVE_TOOLS_ROOT) { throw 'XZ-capable archive tools are required' }
+            $archiveTools = Join-Path $env:ARCHIVE_TOOLS_ROOT 'usr/bin'
+            foreach ($tool in @('tar.exe', 'xz.exe')) {
+              if (!(Test-Path (Join-Path $archiveTools $tool))) { throw "Missing archive tool: $tool" }
+            }
+            $env:PATH = "$archiveTools;$env:PATH"
+            $env:TAR_OPTIONS = '--force-local'
+          }
           # The uploaded adapter is already packed; keep this PATH when launching Node.
           node -e "const cp = require('node:child_process'); console.log(cp.execFileSync('where.exe', ['tar'], {encoding:'utf8'})); console.log(cp.execFileSync('tar', ['--version'], {encoding:'utf8'}));"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
