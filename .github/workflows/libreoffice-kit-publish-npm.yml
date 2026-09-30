@@ -1,10 +1,10 @@
-# Stage the public adapter archive already tested with its published platform engines.
+# Publish only the manually built, qualified bytes already attached to a source release.
 name: LibreOffice Kit stage npm
 on:
   workflow_dispatch:
     inputs:
-      candidate_run_id:
-        description: Successful LibreOffice Kit checks run for the current master commit
+      release_tag:
+        description: GitHub Release tag containing the complete qualified engine family
         type: string
         required: true
       dist_tag:
@@ -14,37 +14,36 @@ on:
         default: auto
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: libreoffice-kit-npm-publication
   cancel-in-progress: false
 jobs:
   publish:
     if: github.ref == 'refs/heads/master'
-    name: Stage the qualified Node adapter for npm approval
+    name: Stage the uploaded engine family for npm approval
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment: npm-publish
     permissions:
       contents: read
-      actions: read
       id-token: write
     steps:
-      - name: Authenticate the successful public candidate
+      - name: Verify the release tag belongs to master
         id: candidate
         uses: actions/github-script@v7
         env:
-          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         with:
           script: |
-            const id = process.env.CANDIDATE_RUN_ID;
-            if (!/^[1-9][0-9]*$/.test(id)) throw new Error('A numeric candidate run id is required');
-            const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(id) });
-            if (run.conclusion !== 'success' || run.head_branch !== 'master' || run.head_sha !== context.sha
-              || !['push', 'workflow_dispatch'].includes(run.event)
-              || run.head_repository?.full_name !== `${context.repo.owner}/${context.repo.repo}`
-              || run.path !== '.github/workflows/libreoffice-kit.yml') throw new Error('Candidate must be a successful check of this master commit');
-            core.setOutput('source-commit', run.head_sha);
+            const tag = process.env.RELEASE_TAG;
+            if (!/^libreoffice-kit-v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error('An exact Kit release tag is required');
+            const { data: release } = await github.rest.repos.getReleaseByTag({ ...context.repo, tag });
+            if (release.draft || release.tag_name !== tag) throw new Error('A published source release is required');
+            const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: `refs/tags/${tag}` });
+            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({ ...context.repo, basehead: `${commit.sha}...${context.sha}` });
+            if (!['ahead', 'identical'].includes(comparison.status)) throw new Error('Release source must belong to this master history');
+            core.setOutput('source-commit', commit.sha);
+            core.setOutput('release-id', String(release.id));
       - uses: actions/checkout@v6
         with:
           ref: ${{ steps.candidate.outputs.source-commit }}
@@ -54,40 +53,67 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: libreoffice-kit-npm-candidate
-          path: .release/npm-public
-          run-id: ${{ inputs.candidate_run_id }}
-          github-token: ${{ github.token }}
-      - name: Install the staging-capable npm CLI
-        run: npm install --global npm@11.19.0 --ignore-scripts
-      - name: Audit the archive, verify OIDC and stage the tested bytes
+      - name: Download the uploaded archives and qualification receipts
         env:
-          NPM_DIST_TAG: ${{ inputs.dist_tag }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_ID: ${{ steps.candidate.outputs.release-id }}
+        run: |
+          mkdir -p .release/candidate
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > .release/github-release.json
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir .release/candidate \
+            --pattern 'deepseek-ai-libreoffice-kit*.tar.xz' --pattern 'deepseek-ai-libreoffice-kit*.tgz' \
+            --pattern release.json --pattern verification.json
+      - name: Verify GitHub asset digests and prepare the qualified npm archives
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_ID: ${{ steps.candidate.outputs.release-id }}
           QUALIFIED_SOURCE_COMMIT: ${{ steps.candidate.outputs.source-commit }}
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
           import { createHash } from 'node:crypto';
-          import { resolve } from 'node:path';
-          import { auditNpmArchive } from './scripts/publication-privacy.mjs';
-          import { verifyKitMetadata } from './scripts/verify-kit.mjs';
-          import { verifyNpmOidc } from './scripts/verify-npm-oidc.mjs';
-          import { publishNpmPackages } from './scripts/publish-npm-release.mjs';
-          const candidate = JSON.parse(readFileSync('.release/npm-public/candidate.json', 'utf8'));
-          assert(candidate.sourceCommit === process.env.QUALIFIED_SOURCE_COMMIT, 'Candidate source mismatch');
-          assert(/^deepseek-ai-libreoffice-kit-[0-9A-Za-z.+-]+\.tgz$/.test(candidate.file), 'Invalid adapter archive name');
-          const path = resolve('.release/npm-public', candidate.file), bytes = readFileSync(path);
-          assert(createHash('sha256').update(bytes).digest('hex') === candidate.sha256, 'Candidate archive checksum mismatch');
-          const { manifest } = auditNpmArchive(path);
-          verifyKitMetadata(manifest, true);
-          assert(manifest.version === candidate.version, 'Candidate version mismatch');
-          const tag = process.env.NPM_DIST_TAG === 'auto' ? (manifest.version.includes('-') ? 'next' : 'latest') : process.env.NPM_DIST_TAG;
-          await verifyNpmOidc({ packages: [manifest.name] });
-          const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-          console.log(JSON.stringify(await publishNpmPackages({ version: manifest.version, packages: [{
-            name: manifest.name, version: manifest.version, path, integrity,
-          }] }, { tag })));
+          import { createReadStream, readdirSync, readFileSync, statSync } from 'node:fs';
+          import { prepareNpmRelease } from './scripts/prepare-npm-release.mjs';
+          const release = JSON.parse(readFileSync('.release/github-release.json', 'utf8'));
+          assert(String(release.id) === process.env.RELEASE_ID && release.tag_name === process.env.RELEASE_TAG && !release.draft, 'Release identity changed');
+          for (const file of readdirSync('.release/candidate')) {
+            assert(/^[0-9A-Za-z._-]+$/.test(file), 'Unsafe release asset name');
+            const matches = release.assets.filter(asset => asset.name === file);
+            assert(matches.length === 1, 'Missing or duplicate GitHub asset');
+            const path = `.release/candidate/${file}`, info = statSync(path);
+            assert(info.isFile() && info.size === matches[0].size, 'GitHub asset size mismatch');
+            const hash = createHash('sha256');
+            for await (const bytes of createReadStream(path)) hash.update(bytes);
+            assert(matches[0].digest === `sha256:${hash.digest('hex')}`, 'GitHub asset digest mismatch');
+          }
+          const env = { ...process.env, GITHUB_REF: `refs/tags/${process.env.RELEASE_TAG}`, GITHUB_SHA: process.env.QUALIFIED_SOURCE_COMMIT };
+          console.log(JSON.stringify(prepareNpmRelease('.release/candidate', '.release/npm-public', env)));
           NODE
+      - name: Install the staging-capable npm CLI
+        run: npm install --global npm@11.19.0 --ignore-scripts
+      - name: Verify OIDC and stage the uploaded family
+        env:
+          NPM_DIST_TAG: ${{ inputs.dist_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          QUALIFIED_SOURCE_COMMIT: ${{ steps.candidate.outputs.source-commit }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+          import { verifyNpmOidc } from './scripts/verify-npm-oidc.mjs';
+          import { publishNpmRelease } from './scripts/publish-npm-release.mjs';
+          const publication = JSON.parse(readFileSync('.release/npm-public/npm-publication.json', 'utf8'));
+          await verifyNpmOidc({ packages: publication.packages.map(record => record.name) });
+          const version = JSON.parse(readFileSync('.release/candidate/release.json', 'utf8')).version;
+          const tag = process.env.NPM_DIST_TAG === 'auto' ? (version.includes('-') ? 'next' : 'latest') : process.env.NPM_DIST_TAG;
+          const env = { ...process.env, GITHUB_REF: `refs/tags/${process.env.RELEASE_TAG}`, GITHUB_SHA: process.env.QUALIFIED_SOURCE_COMMIT };
+          const result = await publishNpmRelease('.release/candidate', '.release/npm-public', { tag, env });
+          writeFileSync('.release/npm-stage.json', JSON.stringify(result, null, 2));
+          console.log(JSON.stringify(result));
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Staged ${result.staged} package(s); skipped ${result.skippedPublished} identical published package(s). Review and approve staged packages on npm.\n`);
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libreoffice-kit-npm-stage-receipts
+          path: .release/npm-stage.json
+          if-no-files-found: error

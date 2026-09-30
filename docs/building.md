@@ -54,3 +54,33 @@ credentials supplied by the release operator. Keep credentials, personal paths,
 private documents, and machine-specific measurement results outside the source tree
 and release payloads. The repository does not include deployment-specific runner
 provisioning or account-specific dispatch rules.
+
+## Upload manually built candidates and stage npm packages
+
+Build Windows x64 and ARM64 on a Windows x64 host, and macOS ARM64 and x64 on an
+Apple Silicon host. Pass `--cross` for each non-host architecture and keep their
+build directories separate. Build WASM on a Linux host with the pinned Emscripten
+SDK. Cross-compilation still requires runtime qualification on the target
+architecture; compilation alone is not a conversion or rendering result.
+
+Collect the staged engines with `scripts/archive-engine.mjs` and
+`scripts/restore-artifacts.mjs`, then pack one complete candidate with
+`pnpm release:pack <candidate-directory>`. Pack the built Node adapter into the
+same candidate directory. Run `scripts/verify-release-host.mjs` on each matching
+host (with `--wasm-only` for Linux), using the candidate's source commit as
+`GITHUB_SHA`. `scripts/collect-release-evidence.mjs` joins the receipts only when
+every host tested the same candidate and adapter bytes.
+
+Create the matching `libreoffice-kit-v<version>` source tag on a commit in
+`master`. With `GITHUB_REF` naming that tag and `GITHUB_SHA` naming its commit,
+run `pnpm release:publish <candidate-directory> --validate-only` before uploading,
+then `pnpm release:publish <candidate-directory> --publish` to attach the
+archives, checksums and qualification records to GitHub Releases. Publication
+audits the packages for credentials and private machine paths.
+
+Dispatch **LibreOffice Kit stage npm** on `master` with that `release_tag` and
+the desired `dist_tag`. The workflow checks the tag's ancestry and each GitHub
+asset digest, revalidates the complete family's runtime receipts, derives npm
+archives from the uploaded installation bytes, and stages them through npm OIDC.
+It uploads the staging receipts as an Actions artifact. A maintainer must approve
+the staged packages on npm before the versions become available to consumers.
