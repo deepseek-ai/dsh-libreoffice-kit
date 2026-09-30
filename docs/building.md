@@ -36,6 +36,28 @@ Automated Core compilation requires more than four vCPUs on every platform and
 at least sixteen on Windows. `scripts/verify-core-build-resources.mjs` checks
 capacity; choose a suitable runner without relying on a particular vendor or host.
 
+### Native printer policy
+
+The native-only `0069-native-virtual-printers.patch` keeps VCL's printer queue
+list empty, returns no system default printer, and ignores printer-list refreshes.
+`Printer` constructors retain their existing virtual-device fallback, including
+font and page metrics. The patch removes these discovery calls from Core rather
+than depending on `SAL_DISABLE_PRINTERLIST` or `SAL_DISABLE_DEFAULTPRINTER`.
+It does not change the upstream submodule or the separate WASM patch set.
+
+`node --test test/native-printer-policy.test.mjs` applies the shipped patch to
+pinned Core excerpts and compiles the resulting functions against a SAL backend
+that rejects system-printer access. The unpatched functions are negative controls,
+including a refresh with both environment workarounds enabled. This test requires
+`c++` on macOS/Linux or an MSVC developer environment on Windows; source CI supplies
+the compiler on all three platforms. It does not replace full Core compilation or
+document-layout qualification of rebuilt engines.
+
+Rebuild and qualify native packages with both printer environment variables absent
+before relying on this behavior in a release. Cover default and saved printer
+settings, fresh process starts, PDF export, and Writer/Calc/Impress image rendering.
+Keep adapter-level workarounds while compatible older engines still need them.
+
 ## Validate and package
 
 Run `pnpm verify:metadata`, `pnpm test`, and `pnpm test:packaging` for source checks.
