@@ -46,6 +46,33 @@ function pagedFixture(extension, seed) {
 }
 
 async function absent(path) { await assert.rejects(stat(path), { code: 'ENOENT' }); }
+
+/** Check column placement and the upright F glyph independently of the engine's font rasterizer. */
+export function assertSheetOrientation(bytes, rtl, singleColumn = false) {
+  const { width, height, data } = PNG.sync.read(bytes);
+  const red = [], blue = [], glyphs = Array.from({ length: singleColumn ? 1 : 2 }, () => []);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = (y * width + x) * 4, [r, g, b, a] = data.subarray(i, i + 4);
+    if (a < 240) continue;
+    if (r > 160 && g < 100 && b < 100) red.push(x);
+    if (r < 100 && g > 80 && g < 160 && b > 160) blue.push(x);
+    if (Math.max(r, g, b) < 80) glyphs[singleColumn ? 0 : x < width / 2 ? 0 : 1].push(x);
+  }
+  assert.ok(blue.length > 100, 'Column B blue fill is missing');
+  if (singleColumn) assert.equal(red.length, 0, 'Column B crop includes column A');
+  else {
+    assert.ok(red.length > 100, 'Column A red fill is missing');
+    const mean = values => values.reduce((sum, x) => sum + x, 0) / values.length;
+    assert.equal(mean(red) > mean(blue), rtl, 'Worksheet columns have the wrong visual direction');
+  }
+  for (const xs of glyphs) {
+    assert.ok(xs.length > 10, 'F glyph is missing');
+    const middle = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const left = xs.filter(x => x < middle).length, right = xs.filter(x => x > middle).length;
+    assert.ok(left > right * 1.2, 'F glyph is horizontally mirrored');
+  }
+}
+
 async function verifyFile(path, format) {
   const bytes = await readFile(path);
   assert.ok(bytes.length > 0, `${format} output must not be empty`);
@@ -97,6 +124,20 @@ export async function runCliFuzz({ execute, directory, seeds = 12, backend, vers
     const root = join(directory, `seed-${seed} 空格 & 'quoted'`);
     await mkdir(root);
     const book = workbookFuzzFixture(seed);
+    await check(`${seed}/xlsx/pixel-orientation`, async () => {
+      const files = unzipSync(await readFile(new URL('./fixtures/color-blocks.xlsx', import.meta.url)));
+      files['xl/worksheets/sheet1.xml'] = strToU8(strFromU8(files['xl/worksheets/sheet1.xml'])
+        .replace('showGridLines="0"', `showGridLines="0" rightToLeft="${seed % 2}"`)
+        .replace('<t>RED</t>', '<t>F</t>').replace('<t>BLUE</t>', '<t>F</t>'));
+      const input = join(root, 'orientation.xlsx');
+      await writeFile(input, zipSync(files, { level: seed % 3 }));
+      for (const range of ['A1:B1', 'B1']) {
+        const result = await invoke(['render', '--input', input, '--output-dir', join(root, `orientation-${range.replace(':', '-')}`),
+          '--sheet', 'Render', '--range', range, '--dpi', String([72, 96, 144][seed % 3])]);
+        assert.equal(result.images.length, 1);
+        assertSheetOrientation(await readFile(result.images[0].path), Boolean(seed % 2), range === 'B1');
+      }
+    });
     for (const extension of ['docx', 'xlsx', 'pptx']) {
       const input = join(root, `input.${extension}`);
       await writeFile(input, extension === 'xlsx' ? book.bytes : pagedFixture(extension, seed));

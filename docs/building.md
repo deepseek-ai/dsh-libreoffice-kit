@@ -46,6 +46,8 @@ engine. A metadata declaration alone does not qualify an engine.
 The installed CLI corpus covers every conversion output, recalculation with stale
 formula caches, RTL and hidden worksheets, direct Office/PDF rendering, malformed
 files, literal paths, resource limits, and recovery after rejected selections.
+RTL pixel checks verify column placement and readable asymmetric glyphs at three
+DPIs, including crops starting beyond column A.
 Run `node --test test/runtime-cli-fuzz.test.mjs` with `LIBREOFFICE_RUNTIME_ENTRY`
 and `LIBREOFFICE_RUNTIME_EXPECT_BACKEND` set; `LIBREOFFICE_FUZZ_SEEDS` selects
 the number of deterministic seeds (two by default). Every offline release-host
