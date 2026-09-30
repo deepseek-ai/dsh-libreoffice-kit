@@ -57,6 +57,8 @@ jobs:
       - name: Install GNU make for prefix-map tests
         if: runner.os == 'macOS'
         run: brew install make
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - run: pnpm verify:metadata
       - run: pnpm test
