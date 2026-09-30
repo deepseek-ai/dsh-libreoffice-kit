@@ -261,9 +261,16 @@ export async function runCliFuzz({ execute, directory, seeds = 12, backend, vers
     await check(`${seed}/fonts/explicit-options`, async () => {
       const output = join(root, 'font-options.pdf'), fonts = join(root, 'empty-fonts');
       await mkdir(fonts);
-      await invoke(['convert', '--input', join(root, 'input.docx'), '--output', output,
+      const args = ['convert', '--input', join(root, 'input.docx'), '--output', output,
         '--font-directory', fonts, '--initial-font-family', 'Fuzz Absent Font', '--font-fallbacks', JSON.stringify([['Fuzz Absent Font', 'Arial']]),
-        '--max-font-files', '2', '--max-font-file-bytes', '1024', '--max-loaded-font-bytes', '2048', '--max-image-resolution', '72']);
+        '--max-font-files', '2', '--max-font-file-bytes', '1024', '--max-loaded-font-bytes', '2048', '--max-image-resolution', '72'];
+      if (backend === 'wasm') {
+        const error = await invoke(args, 1, /No usable fonts/);
+        assert.equal(error.code, 'unavailable');
+        await absent(output);
+        return;
+      }
+      await invoke(args);
       await verifyFile(output, 'pdf');
     });
     for (const [label, extra] of [
