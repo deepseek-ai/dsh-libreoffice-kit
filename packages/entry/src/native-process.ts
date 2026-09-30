@@ -17,10 +17,12 @@ export interface NativeChild extends EventEmitter {
   kill(signal: NodeJS.Signals): boolean
 }
 
+let pipeAttributes: ReturnType<typeof Koffi['struct']> | undefined
+
 function windowsPipes() {
   const koffi: typeof Koffi = createRequire(import.meta.url)('koffi')
   const kernel = koffi.load('kernel32.dll'), advapi = koffi.load('advapi32.dll'), node = koffi.load(null)
-  const attributes = koffi.struct('KIT_SECURITY_ATTRIBUTES', { nLength: 'uint32', lpSecurityDescriptor: 'void *', bInheritHandle: 'int' })
+  const attributes = pipeAttributes ??= koffi.struct('KIT_SECURITY_ATTRIBUTES', { nLength: 'uint32', lpSecurityDescriptor: 'void *', bInheritHandle: 'int' })
   const createPipe = kernel.func('int __stdcall CreatePipe(_Out_ void **read, _Out_ void **write, KIT_SECURITY_ATTRIBUTES *attributes, uint32 size)')
   const closeHandle = kernel.func('int __stdcall CloseHandle(void *handle)')
   const localFree = kernel.func('void * __stdcall LocalFree(void *memory)')
