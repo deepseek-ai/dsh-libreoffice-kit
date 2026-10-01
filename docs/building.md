@@ -74,9 +74,11 @@ Run `node --test test/runtime-cli-fuzz.test.mjs` with `LIBREOFFICE_RUNTIME_ENTRY
 and `LIBREOFFICE_RUNTIME_EXPECT_BACKEND` set; `LIBREOFFICE_FUZZ_SEEDS` selects
 the number of deterministic seeds (two by default). Every offline release-host
 qualification runs the same corpus, including RTL input, against the exact
-installed adapter and engine. Source CI also runs it when the matching engine is
-published; an unpublished engine must pass uploaded-candidate qualification before
-publication. Product-host checks can reuse `runCliFuzz` with the shipped shell
+installed adapter and engine. Source CI also runs the corpus and checks visible
+DOCX, XLSX, and PPTX pixels through the installed Node API and CLI when the matching
+engine is published. It uploads the render inputs, images, and manifests. An
+unpublished engine must pass uploaded-candidate qualification before publication.
+Product-host checks can reuse `runCliFuzz` with the shipped shell
 provider as the command executor.
 
 Windows qualification includes Office image content at a display scale above 100%.
