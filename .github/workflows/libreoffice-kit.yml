@@ -157,7 +157,7 @@ jobs:
           if-no-files-found: error
 
   worksheet-runtime:
-    name: Installed CLI fuzz / ${{ matrix.runner }}
+    name: Installed runtime checks / ${{ matrix.runner }}
     needs: candidate
     strategy:
       fail-fast: false
@@ -218,11 +218,24 @@ jobs:
         env:
           LIBREOFFICE_RUNTIME_EXPECT_BACKEND: ${{ matrix.backend }}
         run: node --test --test-name-pattern="missing worksheet" test/runtime-engine.test.mjs
+      - name: Check installed Office page content through the Node API and CLI
+        if: steps.engine.outputs.published == 'true'
+        env:
+          LIBREOFFICE_RUNTIME_EXPECT_BACKEND: ${{ matrix.backend }}
+          LIBREOFFICE_RENDER_ARTIFACTS: ${{ runner.temp }}/installed-render-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node --test --test-name-pattern="real (engine|CLI) paints visible" test/runtime-engine.test.mjs
       - name: Fuzz conversion, recalculation, rendering, and rejected CLI inputs
         if: steps.engine.outputs.published == 'true'
         env:
           LIBREOFFICE_RUNTIME_EXPECT_BACKEND: ${{ matrix.backend }}
         run: node --test test/runtime-cli-fuzz.test.mjs
+      - name: Upload installed Office content evidence
+        if: always() && steps.engine.outputs.published == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-render-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/installed-render-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
 
   candidate-runtime:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.candidate_tag != ''
