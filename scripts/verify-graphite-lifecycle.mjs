@@ -18,11 +18,19 @@ const manifest = JSON.parse(await readFile(resolve(runtime, 'prebuilds.json'), '
 assert.equal(manifest.platform, `${process.platform}-${process.arch}`);
 const { inspect } = buildGraphiteObserver(sdk, output, nodeInclude);
 const { createBudget, createReceiver } = await import(pathToFileURL(resolve(sdk, 'index.mjs')));
-const budget = createBudget(2 * 960 * 640 * 4);
+const displayAdapter = process.env.DSH_RENDER_DISPLAY_ADAPTER ?? null;
+assert(process.platform !== 'win32' || displayAdapter, 'Set DSH_RENDER_DISPLAY_ADAPTER to the observed Windows GPU LUID');
+const frameBytes = 960 * 640 * 4;
+// Each Windows relay may hold one source, one target and two staging textures.
+const viewBytes = frameBytes * (process.platform === 'win32' ? 4 : 1);
+const sharedBudgetBytes = 2 * viewBytes;
+const budget = createBudget(sharedBudgetBytes);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+let callbackFailure;
 const waitFor = async (predicate, name) => {
   const deadline = Date.now() + 10000;
   while (!predicate()) {
+    if (callbackFailure) throw callbackFailure;
     if (Date.now() >= deadline) throw new Error(`${name} timed out`);
     await new Promise(resolve => setTimeout(resolve, 5));
   }
@@ -38,14 +46,22 @@ try {
     const transport = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', 'graphite', '--program-directory', program, '--input-path', input, '--scratch-directory', directory, '--profile-directory', profile, '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], nativeEnvironment(profile, program), 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024);
     const frames = [], controls = [], failures = [];
     transport.onEvent(event => { if (event.kind === 'failure') failures.push(event.error.message); });
-    const session = { kind, transport, frames, failures, held: new Map(), receiver: undefined };
+    const session = { kind, transport, frames, failures, held: new Map(), observations: [], receiver: undefined };
     sessions.push(session);
     const geometry = (await transport.opened()).control;
-    const receiver = createReceiver({ budget, maxFrames: 1, maxBytes: 960 * 640 * 4 }, event => {
+    const receiver = createReceiver({ budget, maxFrames: 1, maxBytes: viewBytes, displayAdapter, readbackTimeoutMs: 10000 }, event => {
       if (event.type === 'frame') {
-        const hash = digest(inspect(event.handle, event.width, event.height));
-        frames.push({ event, hash });
-        session.held.set(event.frameId, { event, hash });
+        session.observations.push({ frameId: event.frameId, deliveryId: event.deliveryId,
+          adapterId: event.adapterId, presentationAdapterId: event.presentationAdapterId, displayAdapter, transport: event.transport });
+        try {
+          assert.equal(event.transport, 'shared-texture');
+          const hash = digest(inspect(event.handle, event.width, event.height));
+          frames.push({ event, hash });
+          session.held.set(event.deliveryId, { event, hash });
+        } catch (error) {
+          callbackFailure ??= error;
+          receiver.release(event.deliveryId);
+        }
       } else controls.push(event);
     });
     session.receiver = receiver;
@@ -90,7 +106,7 @@ try {
   release(sessions[1]);
   await sessions[1].paint('peer-exited');
   await waitFor(() => sessions[1].frames.length === 3, 'surviving producer frame');
-  await writeFile(resolve(output, 'results.json'), JSON.stringify({ platform: manifest.platform, engineSha256: digest(await readFile(resolve(runtime, manifest.engine.executable))), independentProcesses: true, sharedBudgetBytes: 2 * 960 * 640 * 4, retainedFrameBackpressure: true, duplicateReleaseRejected: true, retainedFrameAfterProducerDeath: true, peerContinuesRendering: true, processes: sessions.map(session => ({ kind: session.kind, pid: session.transport.processId, frames: session.frames.length })) }, null, 2) + '\n');
+  await writeFile(resolve(output, 'results.json'), JSON.stringify({ platform: manifest.platform, engineSha256: digest(await readFile(resolve(runtime, manifest.engine.executable))), independentProcesses: true, sharedBudgetBytes, retainedFrameBackpressure: true, duplicateReleaseRejected: true, retainedFrameAfterProducerDeath: true, peerContinuesRendering: true, processes: sessions.map(session => ({ kind: session.kind, pid: session.transport.processId, frames: session.frames.length })) }, null, 2) + '\n');
   console.log(output);
 } finally {
   for (const session of sessions) {
@@ -100,4 +116,5 @@ try {
     }
     await session.transport.close();
   }
+  await writeFile(resolve(output, 'frame-observations.json'), JSON.stringify({ sessions: sessions.map(session => ({ kind: session.kind, frames: session.observations })), callbackFailure: callbackFailure?.message }, null, 2) + '\n');
 }

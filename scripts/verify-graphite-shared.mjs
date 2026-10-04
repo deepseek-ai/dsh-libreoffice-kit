@@ -55,7 +55,8 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
         transport.onEvent(event => events.push(event));
         const ready = (await transport.opened()).control;
         receiver = createReceiver({ budget, maxFrames: 2, maxBytes, displayAdapter, readbackTimeoutMs: 10000 }, event => { if (event.type === 'frame') {
-            frameObservations.push({ frameId: event.frameId, adapterId: event.adapterId, displayAdapter, transport: event.transport });
+            frameObservations.push({ frameId: event.frameId, deliveryId: event.deliveryId,
+                adapterId: event.adapterId, presentationAdapterId: event.presentationAdapterId, displayAdapter, transport: event.transport });
             try {
                 assert.equal(event.transport, 'shared-texture', `Producer ${event.adapterId}; display ${displayAdapter}`);
                 const receivedAtMs = performance.now();
@@ -64,22 +65,22 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
                     latestStream = { event, pixels };
                     const offset = (Math.floor(event.height / 4) * event.width + Math.floor(event.width / 2)) * 4;
                     const pixel = [...pixels.subarray(offset, offset + 4)];
-                    streamFrames.push({ frameId: event.frameId, receivedAtMs, readbackMs: performance.now() - receivedAtMs,
+                    streamFrames.push({ frameId: event.frameId, deliveryId: event.deliveryId, receivedAtMs, readbackMs: performance.now() - receivedAtMs,
                         pixel, metadata: JSON.parse(event.metadata) });
                     if (pauseOnIntermediate && pixel[2] >= 60 && pixel[2] <= 200) {
                         pauseOnIntermediate = false;
                         pauseRequest = transport.request({ op: 'presentation', action: 'pause', paused: true })
                             .catch(error => { callbackFailure ??= error; });
                     }
-                    receiver.release(event.frameId);
+                    receiver.release(event.deliveryId);
                 } else {
                     frames.push({ event, pixels });
-                    held.set(event.frameId, { event, hash: digest(pixels) });
+                    held.set(event.deliveryId, { event, hash: digest(pixels) });
                 }
             }
             catch (error) {
                 callbackFailure ??= error;
-                receiver.release(event.frameId);
+                receiver.release(event.deliveryId);
             }
         }
         else
