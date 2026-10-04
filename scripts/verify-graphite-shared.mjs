@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, copyFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { graphiteWriterFixture } from '../test/graphite-fixtures.mjs';
 import { slideshowFixture } from '../test/native-editor-fixtures.mjs';
@@ -13,20 +12,26 @@ import { observeGraphiteOutput, assertDirectGraphiteOutput, verifyGraphiteCase }
 import { buildGraphiteObserver } from './build-graphite-observer.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 assert(['darwin', 'win32'].includes(process.platform), 'Shared-frame observation requires macOS or Windows hardware.');
-assert.equal(process.argv.length, 6, 'Usage: node --import tsx/esm scripts/verify-graphite-shared.mjs <sdk-root> <native-package> <output-parent> <node-include>');
+assert(process.argv.length >= 6 && process.argv.length <= 7, 'Usage: node --import tsx/esm scripts/verify-graphite-shared.mjs <sdk-root> <native-package> <output-parent> <node-include> [case]');
 const dsh = resolve(process.argv[2]), runtime = resolve(process.argv[3]);
 const manifest = JSON.parse(await readFile(runtime + '/prebuilds.json', 'utf8'));
 assert.equal(manifest.platform, `${process.platform}-${process.arch}`);
 const { createReceiver, createBudget } = await import(pathToFileURL(resolve(dsh, 'index.mjs')));
+const displayAdapter = process.env.DSH_RENDER_DISPLAY_ADAPTER ?? null;
+assert(process.platform !== 'win32' || displayAdapter, 'Set DSH_RENDER_DISPLAY_ADAPTER to the observed Windows GPU LUID');
 const parent = resolve(process.argv[4]);
 await mkdir(parent, { recursive: true });
 const out = await mkdtemp(parent + '/graphite-shared-');
-const addon = buildGraphiteObserver(dsh, out + '/inspect.node', process.argv[5]);
-const { inspect } = createRequire(import.meta.url)(addon);
+const { inspect } = buildGraphiteObserver(dsh, out, process.argv[5]);
 const digest = b => createHash('sha256').update(b).digest('hex');
+const engineSha256 = digest(await readFile(resolve(runtime, manifest.engine.executable)));
 const cases = [], outputDiagnostics = [];
-const budget = createBudget(64 * 1024 * 1024);
-for (const [kind, ext] of [['writer', 'docx'], ['calc', 'xlsx'], ['impress', 'pptx'], ['slideshow', 'pptx']]) {
+const maxBytes = 64 * 1024 * 1024;
+const budget = createBudget(maxBytes);
+const fixtures = [['writer', 'docx'], ['calc', 'xlsx'], ['impress', 'pptx'], ['slideshow', 'pptx']];
+const selectedCase = process.argv[6];
+assert(!selectedCase || fixtures.some(([kind]) => kind === selectedCase), 'Unknown Graphite fixture case');
+for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === selectedCase)) {
     const dir = out + '/' + kind;
     await mkdir(dir);
     await mkdir(dir + '/profile');
@@ -36,18 +41,46 @@ for (const [kind, ext] of [['writer', 'docx'], ['calc', 'xlsx'], ['impress', 'pp
         await writeFile(dir + '/input.' + ext, graphiteWriterFixture());
     else
         await copyFile(root + '/test/fixtures/color-blocks.' + ext, dir + '/input.' + ext);
-    const frames = [], events = [], held = new Map();
-    let transport, receiver, reference;
+    const frames = [], events = [], held = new Map(), frameObservations = [];
+    const streamFrames = [];
+    let streaming = false, latestStream;
+    let pauseOnIntermediate = false, pauseRequest;
+    let transport, receiver, reference, callbackFailure;
+    const recordResult = error => writeFile(dir + '/result.json', JSON.stringify({ kind, passed: !error,
+        engineSha256, cases: cases.filter(value => value.kind === kind), error: error?.message }, null, 2) + '\n');
     const finishDiagnostics = observeGraphiteOutput();
     const program = resolve(runtime, manifest.engine.programDirectory);
     await verifyGraphiteCase(async () => {
         transport = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', 'graphite', '--graphite-cache-bytes', '134217728', '--program-directory', program, '--input-path', dir + '/input.' + ext, '--scratch-directory', dir, '--profile-directory', dir + '/profile', '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], { ...nativeEnvironment(dir + '/profile', program), OFFICE_GRAPHITE_DIAGNOSTICS: '1' }, 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024);
         transport.onEvent(event => events.push(event));
         const ready = (await transport.opened()).control;
-        receiver = createReceiver({ budget, maxFrames: 2, maxBytes: 16 * 1024 * 1024 }, event => { if (event.type === 'frame') {
-            const pixels = inspect(event.handle, event.width, event.height);
-            frames.push({ event, pixels });
-            held.set(event.frameId, { event, hash: digest(pixels) });
+        receiver = createReceiver({ budget, maxFrames: 2, maxBytes, displayAdapter, readbackTimeoutMs: 10000 }, event => { if (event.type === 'frame') {
+            frameObservations.push({ frameId: event.frameId, adapterId: event.adapterId, displayAdapter, transport: event.transport });
+            try {
+                assert.equal(event.transport, 'shared-texture', `Producer ${event.adapterId}; display ${displayAdapter}`);
+                const receivedAtMs = performance.now();
+                const pixels = inspect(event.handle, event.width, event.height);
+                if (streaming) {
+                    latestStream = { event, pixels };
+                    const offset = (Math.floor(event.height / 4) * event.width + Math.floor(event.width / 2)) * 4;
+                    const pixel = [...pixels.subarray(offset, offset + 4)];
+                    streamFrames.push({ frameId: event.frameId, receivedAtMs, readbackMs: performance.now() - receivedAtMs,
+                        pixel, metadata: JSON.parse(event.metadata) });
+                    if (pauseOnIntermediate && pixel[2] >= 60 && pixel[2] <= 200) {
+                        pauseOnIntermediate = false;
+                        pauseRequest = transport.request({ op: 'presentation', action: 'pause', paused: true })
+                            .catch(error => { callbackFailure ??= error; });
+                    }
+                    receiver.release(event.frameId);
+                } else {
+                    frames.push({ event, pixels });
+                    held.set(event.frameId, { event, hash: digest(pixels) });
+                }
+            }
+            catch (error) {
+                callbackFailure ??= error;
+                receiver.release(event.frameId);
+            }
         }
         else
             events.push(event); });
@@ -111,8 +144,88 @@ for (const [kind, ext] of [['writer', 'docx'], ['calc', 'xlsx'], ['impress', 'pp
                 await new Promise(r => setTimeout(r, 10));
             } while (Date.now() < until);
             assert(endpoint.pixel[2] < 20 && endpoint.pixel[0] > 240, 'Fade reaches blue endpoint');
+            for (const [id] of held) receiver.release(id);
+            held.clear();
+            streaming = true;
+            const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+            const waitUntil = async (condition, label) => {
+                const deadline = performance.now() + 5000;
+                while (!condition()) {
+                    if (callbackFailure) throw callbackFailure;
+                    assert(performance.now() < deadline, label);
+                    await wait(5);
+                }
+            };
+            const idle = async label => {
+                await wait(200);
+                const before = streamFrames.length, started = performance.now();
+                await wait(10000);
+                assert.equal(streamFrames.length, before, label + ' must not publish while static');
+                return { label, elapsedMs: performance.now() - started, publishedFrames: streamFrames.length - before };
+            };
+            const currentPixel = () => {
+                const { width, height } = latestStream.event;
+                const offset = (Math.floor(height / 4) * width + Math.floor(width / 2)) * 4;
+                return [...latestStream.pixels.subarray(offset, offset + 4)];
+            };
+            const stream = enabled => transport.request({ op: 'presentation', action: 'stream', enabled, requestId: 'idle-stream', generation: 1, frameRate: 60 });
+            await transport.request({ op: 'presentation', action: 'goto', part: 0 });
+            await stream(true);
+            await waitUntil(() => latestStream, 'Stream must publish its first static frame');
+            assert(currentPixel().slice(0, 3).every(channel => channel > 240));
+            const idleIntervals = [await idle('before-click')];
+            const inputAt = performance.now(), initialCount = streamFrames.length;
+            pauseOnIntermediate = true;
+            await transport.request({ op: 'presentation', action: 'next' });
+            await waitUntil(() => streamFrames.length > initialCount, 'Input must wake the stream');
+            const firstInputFrameMs = streamFrames[initialCount].receivedAtMs - inputAt;
+            await waitUntil(() => pauseRequest, 'Stream must include intermediate animation pixels');
+            await pauseRequest;
+            if (callbackFailure) throw callbackFailure;
+            assert(streamFrames.slice(initialCount).some(frame => frame.pixel[2] >= 60 && frame.pixel[2] <= 200));
+            const pausedStreamPixel = currentPixel();
+            assert(pausedStreamPixel[2] > 20 && pausedStreamPixel[2] < 235, 'Stream pause must retain an intermediate animation state');
+            idleIntervals.push(await idle('paused'));
+            assert.deepEqual(currentPixel(), pausedStreamPixel, 'Paused stream pixels must remain unchanged');
+            const resumeCount = streamFrames.length;
+            await transport.request({ op: 'presentation', action: 'pause', paused: false });
+            await waitUntil(() => streamFrames.length > resumeCount && currentPixel()[2] < 20 && currentPixel()[0] > 240, 'Stream must publish its final animation frame');
+            idleIntervals.push(await idle('animation-complete'));
+            assert.deepEqual(currentPixel(), [255, 0, 0, 255], 'The retained final frame must contain the exact blue endpoint');
+            await stream(false);
+            const restartCount = streamFrames.length;
+            await stream(true);
+            await waitUntil(() => streamFrames.length > restartCount, 'Restarting a static stream must force its first frame');
+            await stream(false);
+            const explicitCount = frames.length;
+            streaming = false;
+            await frame();
+            await frame();
+            assert.equal(frames.length, explicitCount + 2, 'Explicit frame requests remain unconditional after streaming');
+            for (const [id] of held) receiver.release(id);
+            held.clear();
+            await transport.request({ op: 'presentation', action: 'goto', part: 0 });
+            for (const requestId of ['held-first', 'held-second']) {
+                await transport.request({ op: 'presentationSurface', surface: { requestId, generation: 1 } });
+                await waitUntil(() => [...held.values()].some(frame => JSON.parse(frame.event.metadata).requestId === requestId), 'Retained frame must arrive');
+            }
+            assert.equal(held.size, 2);
+            await stream(true);
+            await transport.request({ op: 'presentation', action: 'next' });
+            await wait(1800);
+            const retained = [...held.values()];
+            for (const { event, hash } of retained)
+                assert.equal(digest(inspect(event.handle, event.width, event.height)), hash, 'Retained image must remain unchanged while animation advances');
+            latestStream = undefined;
+            streaming = true;
+            for (const [id] of held) receiver.release(id);
+            held.clear();
+            await waitUntil(() => latestStream && currentPixel()[2] < 20 && currentPixel()[0] > 240, 'Releasing retained frames must deliver the pending final animation state');
+            assert.deepEqual(currentPixel(), [255, 0, 0, 255]);
+            await stream(false);
             await transport.request({ op: 'presentation', action: 'stop' });
             cases.push({ kind, case: 'direct-fade-pause-resize-resume', frames: sequence, before: before.pixel, middle: middle.pixel, paused: paused.pixel, resized: resized.pixel, endpoint: endpoint.pixel, passed: true });
+            cases.push({ kind, case: 'stream-idle-final-frame-restart', idleIntervals, firstInputFrameMs, pausedStreamPixel, retainedFrameCount: retained.length, streamFrames, passed: true });
             console.log(kind, 'passed');
             return;
         }
@@ -238,11 +351,12 @@ for (const [kind, ext] of [['writer', 'docx'], ['calc', 'xlsx'], ['impress', 'pp
         }
         await reference?.close();
         await transport?.close();
+        await writeFile(dir + '/frame-observations.json', JSON.stringify({ frames: frameObservations, streamFrames, callbackFailure: callbackFailure?.message }, null, 2) + '\n');
         const samples = finishDiagnostics();
         await writeFile(dir + '/output-diagnostics.json', JSON.stringify(samples, null, 2) + '\n');
         assertDirectGraphiteOutput(samples);
         outputDiagnostics.push({ kind, samples });
-    });
+    }).then(() => recordResult(), async error => { await recordResult(error); throw error; });
 }
-await writeFile(out + '/results.json', JSON.stringify({ platform: manifest.platform, engineSha256: digest(await readFile(resolve(runtime, manifest.engine.executable))), qualification: manifest.qualification ?? 'staged engine package', cases, outputDiagnostics }, null, 2) + '\n');
+await writeFile(out + '/results.json', JSON.stringify({ platform: manifest.platform, engineSha256, qualification: manifest.qualification ?? 'staged engine package', cases, outputDiagnostics }, null, 2) + '\n');
 console.log(out);

@@ -43,6 +43,7 @@
 #ifdef SK_GRAPHITE
 extern "C" void dsh_native_paint_graphite(LibreOfficeKitDocument*, WGPUTexture, int, int, int, int, int, int);
 extern "C" int dsh_native_slideshow_graphite(void*, WGPUTexture, int*);
+extern "C" void dsh_native_slideshow_draw_graphite(void*, WGPUTexture);
 namespace { DshWebGPUContext* graphiteContext = nullptr; }
 extern "C" void dsh_native_graphite_initialize(unsigned long long cacheBytes)
 {
@@ -81,6 +82,10 @@ int dsh_native_slideshow_graphite(void*, WGPUTexture, int*)
 {
     throw std::runtime_error("Graphite is unavailable in this engine");
 }
+void dsh_native_slideshow_draw_graphite(void*, WGPUTexture)
+{
+    throw std::runtime_error("Graphite is unavailable in this engine");
+}
 #endif
 extern "C" void* dsh_native_slideshow_create(LibreOfficeKitDocument*, int, int, int);
 extern "C" void dsh_native_slideshow_destroy(void*);
@@ -91,6 +96,8 @@ extern "C" int dsh_native_slideshow_frame_bgra(void*, unsigned char*, int*);
 extern "C" double dsh_native_slideshow_delay(void*);
 extern "C" int dsh_native_slideshow_state(void*, int*);
 extern "C" void dsh_native_slideshow_frame_rate(void*, int);
+extern "C" bool dsh_native_slideshow_prepare(void*, bool);
+extern "C" void dsh_native_slideshow_draw_bgra(void*, unsigned char*);
 
 namespace {
 void diagnosticStage(const char* stage)
@@ -280,6 +287,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
     std::unique_ptr<void, decltype(&dsh_native_slideshow_destroy)> player(nullptr, dsh_native_slideshow_destroy);
     int slideWidth = 0, slideHeight = 0;
     std::string streamId;
+    bool streamFrameRequired = false;
     uint64_t streamGeneration = 0;
     auto nextStreamFrame = std::chrono::steady_clock::time_point::max();
     std::unique_ptr<RenderConnection> render;
@@ -357,22 +365,24 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                         if (slideWidth != width || slideHeight != height) {
                             dsh_native_slideshow_resize(player.get(), width, height); slideWidth = width; slideHeight = height;
                         }
-                        surface = render->tryAcquire(width, height);
+                        const bool changed = dsh_native_slideshow_prepare(player.get(), streamFrameRequired || streamGeneration != render->generation());
+                        const double delay = dsh_native_slideshow_delay(player.get());
+                        nextStreamFrame = delay < 0 ? std::chrono::steady_clock::time_point::max()
+                            : std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(delay));
+                        if (changed) surface = render->tryAcquire(width, height);
                         if (surface) {
                             std::vector<unsigned char> pixels;
-                            int part = 0;
-                            if (surface->texture()) dsh_native_slideshow_graphite(player.get(), surface->texture(), &part);
+                            if (surface->texture()) dsh_native_slideshow_draw_graphite(player.get(), surface->texture());
                             else {
                                 pixels.resize(static_cast<size_t>(width) * height * 4);
-                                dsh_native_slideshow_frame_bgra(player.get(), pixels.data(), &part);
+                                dsh_native_slideshow_draw_bgra(player.get(), pixels.data());
                             }
                             boost::property_tree::ptree metadata;
                             streamGeneration = render->generation(); metadata.put("generation", streamGeneration); metadata.put("requestId", streamId);
-                            render->submit(surface, pixels, width, height, metadata); surface = nullptr; reportPresentation();
-                            const double delay = dsh_native_slideshow_delay(player.get());
-                            nextStreamFrame = delay < 0 ? std::chrono::steady_clock::time_point::max()
-                                : std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(delay));
-                        } else nextStreamFrame = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
+                            render->submit(surface, pixels, width, height, metadata); surface = nullptr;
+                            streamFrameRequired = false;
+                        } else if (changed) nextStreamFrame = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
+                        reportPresentation();
                     } catch (const css::uno::Exception& error) {
                         if (surface) render->discard(surface);
                         streamId.clear();
@@ -479,7 +489,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                                 const auto requestId = value.get<std::string>("requestId");
                                 if (requestId.empty() || requestId.size() > 256) throw std::runtime_error("Invalid native stream request id");
                                 dsh_native_slideshow_frame_rate(player.get(), bounded(value, "frameRate", 1, 240));
-                                streamId = requestId; streamGeneration = generation;
+                                streamId = requestId; streamGeneration = generation; streamFrameRequired = true;
                             } else if (value.get<std::string>("requestId") == streamId) streamId.clear();
                         } else if (action == "frame") {
                             pixels.resize(static_cast<size_t>(slideWidth) * slideHeight * 4);

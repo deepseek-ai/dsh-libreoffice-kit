@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, copyFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EditorTransport } from '../packages/entry/src/editor-transport.ts';
@@ -17,8 +16,7 @@ await mkdir(parent, { recursive: true });
 const output = await mkdtemp(resolve(parent, 'graphite-lifecycle-'));
 const manifest = JSON.parse(await readFile(resolve(runtime, 'prebuilds.json'), 'utf8'));
 assert.equal(manifest.platform, `${process.platform}-${process.arch}`);
-const addon = buildGraphiteObserver(sdk, resolve(output, 'inspect.node'), nodeInclude);
-const { inspect } = createRequire(import.meta.url)(addon);
+const { inspect } = buildGraphiteObserver(sdk, output, nodeInclude);
 const { createBudget, createReceiver } = await import(pathToFileURL(resolve(sdk, 'index.mjs')));
 const budget = createBudget(2 * 960 * 640 * 4);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');

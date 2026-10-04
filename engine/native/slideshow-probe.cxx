@@ -5,9 +5,11 @@
 #include <LibreOfficeKit/LibreOfficeKit.h>
 #include "lib/init.hxx"
 #include <comphelper/processfactory.hxx>
+#include <comphelper/scopeguard.hxx>
 #include <cppuhelper/implbase.hxx>
 #include <com/sun/star/animations/XAnimationNodeSupplier.hpp>
 #include <com/sun/star/awt/XWindow.hpp>
+#include <com/sun/star/beans/XPropertySet.hpp>
 #include <com/sun/star/drawing/XDrawPagesSupplier.hpp>
 #include <com/sun/star/lang/XMultiComponentFactory.hpp>
 #include <com/sun/star/presentation/XSlideShow.hpp>
@@ -87,6 +89,7 @@ struct ComponentOwner {
 struct Player {
     ScopedVclPtrInstance<VirtualDevice> device;
     uno::Reference<rendering::XSpriteCanvas> canvas;
+    uno::Reference<beans::XPropertySet> canvasProperties;
     ComponentOwner canvasOwner;
     uno::Reference<presentation::XSlideShow> show;
     ComponentOwner showOwner;
@@ -109,7 +112,7 @@ struct Player {
     void resize(int w, int h)
     {
         if (view.is()) { show->removeView(view); view.clear(); }
-        canvasOwner.reset(); canvas.clear();
+        canvasOwner.reset(); canvas.clear(); canvasProperties.clear();
         width = w; height = h;
         if (!device->SetOutputSizePixel(Size(width, height))) throw std::runtime_error("Cannot allocate slideshow frame");
         device->SetBackground(Wallpaper(COL_WHITE)); device->Erase();
@@ -120,8 +123,11 @@ struct Player {
         canvas.set(context->getServiceManager()->createInstanceWithArgumentsAndContext(
             u"com.sun.star.rendering.SpriteCanvas.VCL"_ustr, arguments, context), uno::UNO_QUERY_THROW);
         canvasOwner.component.set(canvas, uno::UNO_QUERY_THROW);
+        canvasProperties.set(canvas, uno::UNO_QUERY_THROW);
+        canvasProperties->setPropertyValue(u"LOKDeferredUpdate"_ustr, uno::Any(true));
         view = new OffscreenView(canvas, width, height);
         if (!show->addView(view)) throw std::runtime_error("Cannot attach slideshow view");
+        canvas->updateScreen(true);
     }
     ~Player() { showOwner.reset(); canvasOwner.reset(); }
     void display(int index)
@@ -132,27 +138,43 @@ struct Player {
         uno::Reference<animations::XAnimationNodeSupplier> animation(page, uno::UNO_QUERY_THROW);
         show->displaySlide(page, pages, animation->getAnimationNode(), {});
     }
-    void update()
+    bool advance(bool force = false)
     {
         double timeout = 0;
         bool active = show->update(timeout);
         if (events->delta) { const int delta = events->delta; events->delta = 0; display(part + delta); active = show->update(timeout); }
         nextUpdate = active ? std::max(0.0, timeout) : -1;
         Application::Reschedule(true);
+        if (force) canvas->updateScreen(true);
+        bool pending = false;
+        canvasProperties->getPropertyValue(u"LOKUpdatePending"_ustr) >>= pending;
+        return pending;
+    }
+    void drawPrepared()
+    {
+        canvasProperties->setPropertyValue(u"LOKDeferredUpdate"_ustr, uno::Any(false));
+        comphelper::ScopeGuard defer([&] {
+            canvasProperties->setPropertyValue(u"LOKDeferredUpdate"_ustr, uno::Any(true));
+        });
         if (!canvas->updateScreen(true)) throw std::runtime_error("Offscreen canvas refused to refresh");
     }
 #ifdef SK_GRAPHITE
-    void graphite(WGPUTexture texture)
+    void drawGraphite(WGPUTexture texture)
     {
         office_graphite::Target target(*device, texture);
         device->Erase();
-        update();
+        drawPrepared();
         target.finish();
     }
-#endif
-    void tick(unsigned char* pixels, bool bgra = false)
+    void graphite(WGPUTexture texture)
     {
-        update();
+        advance();
+        drawGraphite(texture);
+    }
+#endif
+    void drawPixels(unsigned char* pixels, bool bgra = false)
+    {
+        drawPrepared();
         const Bitmap bitmap = device->GetBitmap(Point(0, 0), Size(width, height));
         BitmapScopedReadAccess access(bitmap);
         if (!access) throw std::runtime_error("Offscreen canvas has no readable bitmap");
@@ -175,6 +197,11 @@ struct Player {
                 *pixels++ = bgra ? color.GetBlue() : color.GetRed(); *pixels++ = color.GetGreen(); *pixels++ = bgra ? color.GetRed() : color.GetBlue(); *pixels++ = 255;
             }
         }
+    }
+    void tick(unsigned char* pixels, bool bgra = false)
+    {
+        advance();
+        drawPixels(pixels, bgra);
     }
 };
 }
@@ -236,6 +263,20 @@ extern "C" SAL_DLLPUBLIC_EXPORT double dsh_native_slideshow_delay(void* pointer)
     return static_cast<Player*>(pointer)->nextUpdate;
 }
 
+// Prepare retained slideshow state before acquiring a transport surface. A
+// pending canvas update survives a missed credit and includes the final frame.
+extern "C" SAL_DLLPUBLIC_EXPORT bool dsh_native_slideshow_prepare(void* pointer, bool force)
+{
+    SolarMutexGuard guard;
+    return static_cast<Player*>(pointer)->advance(force);
+}
+
+extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_slideshow_draw_bgra(void* pointer, unsigned char* pixels)
+{
+    SolarMutexGuard guard;
+    static_cast<Player*>(pointer)->drawPixels(pixels, true);
+}
+
 extern "C" SAL_DLLPUBLIC_EXPORT int dsh_native_slideshow_frame_bgra(void* pointer, unsigned char* pixels, int* part)
 {
     SolarMutexGuard guard;
@@ -271,6 +312,12 @@ extern "C" SAL_DLLPUBLIC_EXPORT bool dsh_native_probe_slideshow(
 }
 
 #ifdef SK_GRAPHITE
+extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_slideshow_draw_graphite(void* handle, WGPUTexture texture)
+{
+    SolarMutexGuard guard;
+    static_cast<Player*>(handle)->drawGraphite(texture);
+}
+
 extern "C" SAL_DLLPUBLIC_EXPORT int dsh_native_slideshow_graphite(void* handle, WGPUTexture texture, int* part)
 {
     SolarMutexGuard guard;

@@ -88,6 +88,8 @@ Graphite 后端不可用的设备会拒绝初始化；Linux 原生开发引擎�
 
 需要共享图像的桌面应用可通过 `processId` 绑定可信原生接收端，再调用 `attachSurfaceTransport()`、`renderSurface()` 或 `presentationSurface()`。回复只包含关联信息，图像由独立 SDK 传输；接收端在显示消费者完成使用后释放帧。`waitForInput()` 可让命令或导出等待对应输入序号；`detachSurfaceTransport()` 保留文档；设备健康时可继续请求 RGBA 输出，但它不会更换后端，Graphite 的像素请求仍需要回读。raster 后端仍绘制 CPU 缓冲区，Windows 再将其上传到共享纹理；Graphite 共享输出跳过最终目标的 CPU 回读。文档功能仍可能要求内部位图回读或素材上传。
 
+连续放映流仅在幻灯片请求 canvas 更新时申请并提交帧。静止或暂停时保留最后一张图像，不消耗额外帧额度。等待可用额度期间会保留变化，下一次成功提交包含最新状态及动画末帧。启动流或更改视口会强制输出一帧。显式调用 `presentationFrame()` 和 `presentationSurface()` 仍每次返回一帧；文档视图仅在显式请求时绘制。
+
 ## 引擎、字体与运行行为
 
 Node API 通过 `ENGINE_VERSION` 报告其发布版本；`ENGINE_VERSIONS` 独立固定各平台的引擎版本。npm 安装预编译引擎；安装和转换阶段均不会编译 LibreOffice 或额外下载引擎资源。每个引擎包的 `sources/` 和 `licenses/` 保留匹配的源码配方、补丁、构建信息和第三方许可声明。
