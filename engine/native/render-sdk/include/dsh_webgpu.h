@@ -29,13 +29,17 @@ int dsh_webgpu_acquire(DshWebGPUContext* context, dsh_render_client* client,
 /** Borrow the current texture; NULL after publish/discard. Supports RenderAttachment,
  * TextureBinding, CopySrc and CopyDst. Retained texture/views expire at handoff. */
 WGPUTexture dsh_webgpu_texture(DshWebGPUFrame* frame);
-/** Publish submitted GPU writes after completion, consuming texture access even on
- * failure. Submit all recordings and release renderer wrappers before calling.
+/** Publish submitted GPU writes, consuming texture access even on failure.
+ * Windows uses Dawn's keyed-mutex submission and closes shared access without an
+ * explicit completion wait. macOS waits for GPU completion. Submit all recordings
+ * and release renderer wrappers before calling. Dawn queue submission may block
+ * while acquiring a texture still used by another device.
  * Returns 1 on success, 0 on failure; release_frame remains required. */
 int dsh_webgpu_publish(DshWebGPUFrame* frame, uint64_t frame_id,
   const char* metadata_json, char* error, size_t error_size);
-/** Cancel after submitted GPU work finishes. Returns 1 on success, 0 on failure.
- * Unknown completion quarantines the allocation until the client is closed. */
+/** Cancel shared access using the same synchronization as publish.
+ * Returns 1 on success, 0 on failure. Failed handoff or device loss quarantines the
+ * allocation until the client is closed. */
 int dsh_webgpu_discard(DshWebGPUFrame* frame, char* error, size_t error_size);
 /** Dispose the lease; an active lease is cancelled. No context/client call may race. */
 void dsh_webgpu_release_frame(DshWebGPUFrame* frame);

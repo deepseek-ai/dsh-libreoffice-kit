@@ -1,8 +1,10 @@
 #include "transport.h"
+#include "producer-internal.h"
 #include <algorithm>
 #include <cstring>
 #include <vector>
 #include <limits>
+#include <chrono>
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurface.h>
@@ -26,6 +28,7 @@ struct dsh_render_surface {
   ~dsh_render_surface() { if (surface) CFRelease(surface); }
 #else
   ComPtr<ID3D11Texture2D> texture;
+  ComPtr<IDXGIKeyedMutex> keyed_mutex;
   HANDLE handle = nullptr;
   ~dsh_render_surface() { if (handle) CloseHandle(handle); }
 #endif
@@ -56,43 +59,58 @@ void set_number(CFMutableDictionaryRef dictionary, CFStringRef key, int64_t valu
   auto number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &value);
   CFDictionarySetValue(dictionary, key, number); CFRelease(number);
 }
-#else
-bool wait_upload(dsh_render_client* client) {
-  D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0}; ComPtr<ID3D11Query> completion;
-  if (FAILED(client->device->CreateQuery(&desc, &completion))) return false;
-  client->context->End(completion.Get()); client->context->Flush();
-  HRESULT result;
-  while ((result = client->context->GetData(completion.Get(), nullptr, 0, 0)) == S_FALSE) {
-    if (client->stopped) return false;
-    SwitchToThread();
-  }
-  return result == S_OK;
-}
 #endif
 }
 extern "C" {
 dsh_render_client* dsh_render_connect(const char* endpoint_text, char* error, size_t error_size) {
+  return dsh_render_connect_with_device(endpoint_text, nullptr, error, error_size);
+}
+static dsh_render_client* connect_impl(const char* endpoint_text, void* device,
+    const dsh_render_connect_options* options, char* error, size_t error_size) {
   try {
     if (!endpoint_text) throw std::runtime_error("Missing native render endpoint");
     auto endpoint = parse_endpoint(endpoint_text);
     auto client = std::make_unique<dsh_render_client>();
-    client->channel = connect_channel(endpoint);
+    const auto started = std::chrono::steady_clock::now();
+    const auto cancelled = [&] {
+      return options && ((options->cancelled && options->cancelled(options->cancellation_context)) ||
+        std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(options->timeout_ms));
+    };
+    client->channel = connect_channel(endpoint, options ? std::function<bool()>(cancelled) : std::function<bool()>{});
     Packet packet; packet.kind = hello; std::strcpy(packet.token, endpoint.token.c_str());
+#if defined(_WIN32)
+    if (device) {
+      client->device = static_cast<ID3D11Device*>(device);
+      client->device->GetImmediateContext(&client->context);
+    } else if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr, 0, D3D11_SDK_VERSION, &client->device, nullptr, &client->context)))
+      throw std::runtime_error("D3D11 hardware device unavailable");
+    set_text(packet, device_adapter(client->device.Get()).c_str());
+    packet.max_frames = hello_keyed_mutex;
+#else
+    if (device) throw std::runtime_error("IOSurface producer does not accept a graphics device");
+#endif
     if (!client->channel->send(packet)) throw std::runtime_error("Cannot send native render handshake");
     Received received;
     int result;
-    do { result = client->channel->receive(received, 100); } while (result == 0);
+    do {
+      if (cancelled()) throw std::runtime_error("Native render connection cancelled or timed out");
+      result = client->channel->receive(received, 100);
+    } while (result == 0);
     if (result < 0 || received.packet.marker != magic || received.packet.version != DSH_RENDER_PROTOCOL_VERSION || received.packet.kind != ready ||
         !received.packet.max_frames || !received.packet.max_bytes)
       throw std::runtime_error("Native render receiver rejected handshake");
     client->max_frames = received.packet.max_frames; client->max_bytes = received.packet.max_bytes;
-#if defined(_WIN32)
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        nullptr, 0, D3D11_SDK_VERSION, &client->device, nullptr, &client->context)))
-      throw std::runtime_error("D3D11 hardware device unavailable");
-#endif
     return client.release();
   } catch (const std::exception& exception) { copy_error(error, error_size, exception.what()); return nullptr; }
+}
+dsh_render_client* dsh_render_connect_with_device(const char* endpoint, void* device, char* error, size_t error_size) {
+  return connect_impl(endpoint, device, nullptr, error, error_size);
+}
+dsh_render_client* dsh_render_connect_with_options(const char* endpoint,
+    const dsh_render_connect_options* options, char* error, size_t error_size) {
+  if (!options || !options->timeout_ms) { copy_error(error, error_size, "Connection requires a positive timeout"); return nullptr; }
+  return connect_impl(endpoint, options->device, options, error, error_size);
 }
 dsh_render_surface* dsh_render_acquire(dsh_render_client* client, uint32_t width, uint32_t height) {
   if (!client || client->stopped) return nullptr;
@@ -147,8 +165,9 @@ dsh_render_surface* dsh_render_acquire(dsh_render_client* client, uint32_t width
   desc.Width = width; desc.Height = height; desc.MipLevels = 1; desc.ArraySize = 1;
   desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
   desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-  desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED;
+  desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
   if (FAILED(client->device->CreateTexture2D(&desc, nullptr, &surface->texture))) { client->error = "D3D11 shared texture allocation failed"; return nullptr; }
+  if (FAILED(surface->texture.As(&surface->keyed_mutex))) { client->error = "DXGI producer keyed mutex unavailable"; return nullptr; }
   ComPtr<IDXGIResource1> shared;
   if (FAILED(surface->texture.As(&shared)) || FAILED(shared->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &surface->handle))) { client->error = "DXGI shared handle creation failed"; return nullptr; }
   surface->stride = width * 4; surface->bytes = static_cast<uint64_t>(width) * height * 4;
@@ -178,20 +197,39 @@ void* dsh_render_device(dsh_render_client* client) {
   (void)client; return nullptr;
 #endif
 }
-int dsh_render_write_bgra(dsh_render_surface* surface, const void* pixels, size_t stride) {
+void* dsh_render_surface_keyed_mutex(dsh_render_surface* surface) {
+#if defined(_WIN32)
+  return surface && surface->state == dsh_render_surface::acquired ? surface->keyed_mutex.Get() : nullptr;
+#else
+  (void)surface; return nullptr;
+#endif
+}
+static int write_bgra(dsh_render_surface* surface, const void* pixels, size_t stride, uint32_t timeout_ms) {
   if (!surface || !pixels || stride < static_cast<size_t>(surface->width) * 4 || stride > UINT32_MAX) return 0;
   auto client = surface->owner; std::lock_guard<std::mutex> lock(client->pool_mutex);
   if (surface->state != dsh_render_surface::acquired || client->stopped) return 0;
 #if defined(__APPLE__)
+  (void)timeout_ms;
   if (IOSurfaceLock(surface->surface, 0, nullptr) != kIOReturnSuccess) return 0;
   auto target = static_cast<unsigned char*>(IOSurfaceGetBaseAddress(surface->surface));
   for (uint32_t row = 0; row < surface->height; ++row)
     std::memcpy(target + static_cast<size_t>(row) * surface->stride, static_cast<const unsigned char*>(pixels) + static_cast<size_t>(row) * stride, surface->width * 4);
   return IOSurfaceUnlock(surface->surface, 0, nullptr) == kIOReturnSuccess;
 #else
+  const auto acquired = surface->keyed_mutex->AcquireSync(0, timeout_ms);
+  if (acquired != S_OK) { client->error = "Producer write keyed mutex acquisition failed or timed out"; return 0; }
   client->context->UpdateSubresource(surface->texture.Get(), 0, nullptr, pixels, static_cast<UINT>(stride), 0);
-  return wait_upload(client);
+  const auto released = surface->keyed_mutex->ReleaseSync(0);
+  client->context->Flush();
+  if (released != S_OK) { client->error = "Producer write keyed mutex release failed"; return 0; }
+  return 1;
 #endif
+}
+int dsh_render_write_bgra(dsh_render_surface* surface, const void* pixels, size_t stride) {
+  return write_bgra(surface, pixels, stride, 1000);
+}
+int dsh_render_write_bgra_with_timeout(dsh_render_surface* surface, const void* pixels, size_t stride, uint32_t timeout_ms) {
+  return timeout_ms ? write_bgra(surface, pixels, stride, timeout_ms) : 0;
 }
 int dsh_render_submit(dsh_render_client* client, dsh_render_surface* surface, uint64_t frame_id, const char* metadata_json) {
   if (!client || !surface || surface->owner != client || !frame_id || frame_id > 9007199254740991ULL || client->stopped) return 0;
@@ -215,7 +253,8 @@ void dsh_render_discard(dsh_render_client* client, dsh_render_surface* surface) 
   std::lock_guard<std::mutex> lock(client->pool_mutex);
   if (surface->state == dsh_render_surface::acquired) surface->state = dsh_render_surface::available;
 }
-int dsh_render_poll(dsh_render_client* client, uint32_t timeout, dsh_render_event* event) {
+int dsh_render_poll_activity(dsh_render_client* client, uint32_t timeout, dsh_render_event* event, bool* received_packet) {
+  *received_packet = false;
   if (!client || !event) return -1;
   event->kind = 0; event->text[0] = 0;
   {
@@ -227,6 +266,7 @@ int dsh_render_poll(dsh_render_client* client, uint32_t timeout, dsh_render_even
   if (received.resource) release_resource(received.resource);
   if (result < 0 || client->stopped) { event->kind = -1; return -1; }
   if (!result) return 0;
+  *received_packet = true;
   if (received.packet.marker != magic || received.packet.version != DSH_RENDER_PROTOCOL_VERSION) { event->kind = -1; return -1; }
   if (received.packet.kind == release) {
     std::lock_guard<std::mutex> lock(client->pool_mutex);
@@ -247,6 +287,10 @@ int dsh_render_poll(dsh_render_client* client, uint32_t timeout, dsh_render_even
   } else if (received.packet.kind == goodbye) { client->stopped = true; event->kind = -1; return -1; }
   else { event->kind = -1; return -1; }
   return event->kind;
+}
+int dsh_render_poll(dsh_render_client* client, uint32_t timeout, dsh_render_event* event) {
+  bool received;
+  return dsh_render_poll_activity(client, timeout, event, &received);
 }
 int dsh_render_send(dsh_render_client* client, const char* json) {
   if (!client || client->stopped) return 0;

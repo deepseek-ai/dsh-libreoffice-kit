@@ -21,34 +21,68 @@ typedef struct dsh_render_surface dsh_render_surface;
 typedef struct dsh_render_event { int kind; char text[DSH_RENDER_TEXT_CAPACITY]; } dsh_render_event;
 /** Connect to a private receiver. Blocks until the receiver binds this process. */
 dsh_render_client* dsh_render_connect(const char* endpoint, char* error, size_t error_size);
+/** Connect using the application's ID3D11Device on Windows; NULL selects the default
+ * device. The client retains a device reference until close. macOS requires NULL.
+ * Serialize the device's immediate context with all SDK writes.
+ */
+dsh_render_client* dsh_render_connect_with_device(const char* endpoint, void* device, char* error, size_t error_size);
+/** Bounded connection options. cancelled is optional and runs on the connecting
+ * thread; its context must remain alive until connect_with_options returns.
+ */
+typedef struct dsh_render_connect_options {
+  void* device;
+  uint32_t timeout_ms;
+  void* cancellation_context;
+  int (*cancelled)(void*);
+} dsh_render_connect_options;
+/** Connect with a positive timeout and optional cancellation, including PID bind
+ * waiting. Device ownership and platform rules match connect_with_device.
+ */
+dsh_render_client* dsh_render_connect_with_options(const char* endpoint,
+  const dsh_render_connect_options* options, char* error, size_t error_size);
 /** Acquire BGRA8 premultiplied top-left pixels; NULL means allocation pending or no credit; poll reports terminal allocation errors. */
 dsh_render_surface* dsh_render_acquire(dsh_render_client* client, uint32_t width, uint32_t height);
 /** Borrow an IOSurfaceRef (macOS) or ID3D11Texture2D* (Windows) while acquired.
- * Complete GPU writes and release imported objects/views before submit or discard.
+ * Windows external writers acquire/release key 0 around GPU commands (see
+ * surface_keyed_mutex); macOS writers complete GPU writes before submit/discard.
+ * Release imported objects/views before ending the acquisition.
  */
 void* dsh_render_surface_native(dsh_render_surface* surface);
 /** Borrow the Windows shared NT handle while this surface is acquired; NULL on macOS.
- * Do not close the borrowed handle. Imported GPU objects must finish writes and be
- * released before submitting or discarding the acquisition.
+ * Do not close the borrowed handle. External imports must synchronize with key 0
+ * and release access and imported objects before submit/discard.
  */
 void* dsh_render_surface_shared_handle(dsh_render_surface* surface);
 /** Return the ID3D11Device* borrowed until client close, or NULL on macOS.
  * External GPU imports must use the same adapter as this device.
  */
 void* dsh_render_device(dsh_render_client* client);
+/** Borrow the acquired Windows surface's IDXGIKeyedMutex, or NULL on macOS.
+ * acquire itself never locks. External writers acquire key 0 before issuing GPU
+ * commands and release key 0 before submit/discard, without waiting for completion.
+ * SDK write_bgra and engine render own this lock; do not lock around those calls.
+ * Do not release the borrowed COM reference. AcquireSync may block the CPU.
+ */
+void* dsh_render_surface_keyed_mutex(dsh_render_surface* surface);
 /** Copy CPU BGRA rows; return 1 on success, 0 on failure.
- * Windows confirms GPU upload completion before returning success.
+ * Windows acquires key 0 with a 1000 ms timeout and releases it after enqueueing
+ * the upload. Input memory may be reused on return; GPU completion is asynchronous.
  */
 int dsh_render_write_bgra(dsh_render_surface* surface, const void* pixels, size_t stride);
-/** Submit only after GPU writes complete and imported objects/views are released.
+/** CPU upload with a positive keyed-mutex acquisition timeout. Failure leaves completion
+ * uncertain; close the client without discarding or reusing the acquisition.
+ */
+int dsh_render_write_bgra_with_timeout(dsh_render_surface* surface, const void* pixels, size_t stride, uint32_t timeout_ms);
+/** Submit after Windows GPU writes are queued and the writer released key 0;
+ * macOS GPU writes must be complete. Release all imported objects/views first.
  * frame_id must be 1..9007199254740991 and unique among outstanding submissions.
  * Return 1 on submission; the surface cannot be reused until it is reacquired.
  * Return 0 on failure; a valid acquisition stays with the caller for retry or discard.
  */
 int dsh_render_submit(dsh_render_client* client, dsh_render_surface* surface, uint64_t frame_id, const char* metadata_json);
-/** Return an acquired, unsubmitted surface after GPU writes complete and imported
- * objects/views are released. If completion is unknown, terminate the connection
- * instead of discarding; discard makes the surface immediately reusable.
+/** Return an acquired, unsubmitted surface under the same GPU ownership rules as
+ * submit. If releasing GPU access failed, terminate the connection instead of
+ * discarding. The next writer must acquire key 0 even after a discard.
  */
 void dsh_render_discard(dsh_render_client* client, dsh_render_surface* surface);
 /** Poll and apply credits; return event->kind. Only one thread may poll at a time.

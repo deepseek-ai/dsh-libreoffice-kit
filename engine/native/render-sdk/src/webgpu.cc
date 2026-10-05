@@ -24,6 +24,7 @@ struct Context {
   wgpu::Queue queue;
   bool failed = false;
 };
+#if !defined(_WIN32)
 bool completed(Context& context) {
   struct Result { bool called = false; WGPUQueueWorkDoneStatus status{}; };
   auto result = std::make_shared<Result>();
@@ -39,6 +40,7 @@ bool completed(Context& context) {
   return wgpuInstanceWaitAny(context.instance->Get(), 1, &wait, UINT64_MAX) == WGPUWaitStatus_Success
     && result->called && result->status == WGPUQueueWorkDoneStatus_Success;
 }
+#endif
 #if defined(_WIN32)
 LUID adapterId(ID3D11Device* device) {
   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
@@ -148,7 +150,7 @@ extern "C" int dsh_webgpu_acquire(DshWebGPUContext* context, dsh_render_client* 
     source.ioSurface = dsh_render_surface_native(acquired); source.allowStorageBinding = false;
 #else
     wgpu::SharedTextureMemoryDXGISharedHandleDescriptor source{};
-    source.handle = dsh_render_surface_shared_handle(acquired); source.useKeyedMutex = false;
+    source.handle = dsh_render_surface_shared_handle(acquired); source.useKeyedMutex = true;
 #endif
     descriptor.nextInChain = &source;
     frame->memory = context->state->device.ImportSharedTextureMemory(&descriptor);
@@ -178,13 +180,17 @@ bool finish(DshWebGPUFrame* frame, char* error, size_t size) {
   frame->active = false;
   wgpu::SharedTextureMemoryEndAccessState access{};
   const bool ended = frame->memory.EndAccess(frame->texture, &access) == wgpu::Status::Success;
+#if defined(_WIN32)
+  const bool done = true;
+#else
   const bool done = completed(*frame->context);
+#endif
   frame->texture.Destroy(); frame->texture = nullptr; frame->memory = nullptr;
   if (!ended || !done || dawn::native::IsDeviceLost(frame->context->device.Get())) {
     frame->context->failed = true;
     // The native allocation remains acquired until client close; uncertainty cannot return credit.
     frame->surface = nullptr;
-    errorText(error, size, "WebGPU shared-texture completion failed"); return false;
+    errorText(error, size, "WebGPU shared-texture handoff failed"); return false;
   }
   return true;
 }
@@ -195,7 +201,7 @@ extern "C" int dsh_webgpu_publish(DshWebGPUFrame* frame, uint64_t frameId,
   auto* surface = frame->surface; frame->surface = nullptr;
   if (dsh_render_submit(frame->client, surface, frameId, metadata)) return 1;
   dsh_render_discard(frame->client, surface);
-  errorText(error, size, "Display rejected completed WebGPU frame"); return 0;
+  errorText(error, size, "Display rejected WebGPU frame"); return 0;
 }
 extern "C" int dsh_webgpu_discard(DshWebGPUFrame* frame, char* error, size_t size) {
   if (!finish(frame, error, size)) return 0;

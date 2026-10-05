@@ -43,6 +43,14 @@ function verifyTree(actual, expected, name) {
     .filter(path => actual[path] !== expected[path]);
   if (changed.length) throw new Error(`${name} differs from its pinned archive: ${changed.slice(0, 10).join(', ')}`);
 }
+/** Hash every source input in the native WebGPU SDK build recipe. */
+export async function webgpuBuildSources(root = defaultRoot) {
+  const sources = {};
+  for (const file of ['CMakeLists.txt', 'webgpu-dependencies.json', 'scripts/build-webgpu.mjs',
+    'include/dsh_render.h', 'include/dsh_webgpu.h', 'src/producer.cc', 'src/producer-internal.h', 'src/transport.cc', 'src/transport.h', 'src/relay-transport.inc', 'src/webgpu.cc'])
+    sources[file] = await fileHash(join(root, file));
+  return sources;
+}
 async function prepare(name, dependency, cache) {
   const base = join(cache, `${name}-${dependency.revision}`);
   const directory = join(base, name);
@@ -69,7 +77,7 @@ async function prepare(name, dependency, cache) {
   // Re-extract the verified archive so a modified cached receipt cannot authorize modified sources.
   await rm(base, { recursive: true, force: true });
   await mkdir(directory, { recursive: true });
-  run('tar', ['-xzf', archive, '-C', directory, `--strip-components=${dependency.stripComponents}`], cache);
+  run('tar', ['-xzf', archive.replaceAll('\\', '/'), '-C', directory.replaceAll('\\', '/'), `--strip-components=${dependency.stripComponents}`], cache);
   const expected = await tree(directory);
   // Git archives are verified by complete file contents independently of archive metadata.
   if (dependency.sourceTreeSha256 && sha256(JSON.stringify(expected)) !== dependency.sourceTreeSha256)
@@ -149,10 +157,7 @@ export async function buildWebGPU({ root = defaultRoot, arch = process.arch, out
   };
   const configure = ['-S', root, '-B', build, '-G', 'Ninja', ...off.map(key => `-D${key}=OFF`),
     ...Object.entries(definitions).map(([key, value]) => `-D${key}=${value}`)];
-  const sources = {};
-  for (const file of ['CMakeLists.txt', 'webgpu-dependencies.json', 'scripts/build-webgpu.mjs',
-    'include/dsh_render.h', 'include/dsh_webgpu.h', 'src/producer.cc', 'src/transport.cc', 'src/transport.h', 'src/webgpu.cc'])
-    sources[file] = await fileHash(join(root, file));
+  const sources = await webgpuBuildSources(root);
   const start = performance.now();
   run(cmake, configure, root);
   run(cmake, ['--build', build, '--config', 'Release', '--target', 'dsh_webgpu', '--parallel', String(jobs)], root);

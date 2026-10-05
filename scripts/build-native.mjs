@@ -151,7 +151,9 @@ if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
     ['engine/native/editor-render.hxx', 'editor-render.hxx'],
     ['engine/native/render-sdk/include/dsh_render.h', 'dsh_render.h'],
     ['engine/native/render-sdk/include/dsh_webgpu.h', 'dsh_webgpu.h'],
+    ['engine/native/render-sdk/src/producer-internal.h', 'producer-internal.h'],
     ['engine/native/render-sdk/src/transport.h', 'transport.h'],
+    ['engine/native/render-sdk/src/relay-transport.inc', 'relay-transport.inc'],
     ['engine/native/render-sdk/src/transport.cc', 'dsh_render_transport.cxx'],
     ['engine/native/render-sdk/src/producer.cc', 'dsh_render_producer.cxx'],
   ]) {
@@ -170,7 +172,7 @@ if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
   run('git', ['add', '--intent-to-add', '--', 'vcl/inc/skia/dsh_graphite.hxx', 'vcl/skia/dsh_graphite.cxx', 'desktop/source/lib/dsh_webgpu.h', 'desktop/source/app/dsh_native_worker.cxx',
     'desktop/source/app/dsh-document-operations.hxx', 'desktop/source/app/load-diagnostics.hxx', 'desktop/source/lib/dsh_slideshow_probe.cxx', 'desktop/source/lib/dsh_editor_session.cxx',
     'desktop/source/lib/editor-pixels.hxx', 'desktop/source/lib/editor-render.hxx', 'desktop/source/lib/dsh_render.h',
-    'desktop/source/lib/transport.h', 'desktop/source/lib/dsh_render_transport.cxx', 'desktop/source/lib/dsh_render_producer.cxx'], core);
+    'desktop/source/lib/producer-internal.h', 'desktop/source/lib/transport.h', 'desktop/source/lib/relay-transport.inc', 'desktop/source/lib/dsh_render_transport.cxx', 'desktop/source/lib/dsh_render_producer.cxx'], core);
 }
 run(make, ['build', `PARALLELISM=${parallelism}`], build, coreEnvironment);
 const executable = join(build, `libreoffice-kit${process.platform === 'win32' ? '.exe' : ''}`);

@@ -6,12 +6,14 @@
     "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
     "CMakeLists.txt": "8b50317bc0af93b98420643817d631c7d02f97d8c5e511804f89dfcab7174543",
     "webgpu-dependencies.json": "99fd5b4763f3621ffe72290ca5ddaa9c26f8d2404b54c9158f20f6fd29a403c2",
-    "scripts/build-webgpu.mjs": "8d25ba4c568e07be2b4541e5c730847d3ebe40dfcf25100c24f858a912d59fde",
-    "include/dsh_render.h": "1e067b66e6f46b1f46d60c4936ae0849afefef877f4e341d8fa521f1101c3da4",
-    "include/dsh_webgpu.h": "788be1a55c0fe6940e14a5c92092efe7b5fa58ed0915abe5369b871c42100b84",
-    "src/transport.h": "08a462065dde95d3576f4ec6a7a41333640b9198544faababd28c3b6360ce443",
-    "src/transport.cc": "d620b21f1f92e01aeb1c90955d29ab0b078290a2b3e66d388bbb372107a10175",
-    "src/producer.cc": "8b4055bfd2c40a453aefdddfd45d0c0dce579fe88f5a3bac088f0b9fca3b3e1a",
-    "src/webgpu.cc": "3568acf80a64559a93a3bbccf14932cdee2fb1e3c742ff8ab32dd91df5910b9f"
+    "scripts/build-webgpu.mjs": "f19b068fbfc4016e641eef5530e658d06bb28c149ebd29c8bd97aed379429057",
+    "include/dsh_render.h": "df9996b78481167007c0223c803dc38d72793fa23ed1e6cf4b713ce0291ae6a0",
+    "include/dsh_webgpu.h": "7bf92af0a56fb09f55ebd285cadd1da9cc700104f887a07e3cd147ece0293b09",
+    "src/transport.h": "5f18bcdc201c8e2772aadfaf17ee5fab4ca6a9301872b8a74b2622db332253e0",
+    "src/transport.cc": "6b508c805adbc3820ad241cff2e5feccf5cbca3d2f255a672530bb059abcfb3a",
+    "src/producer.cc": "5ed4c8d03f16740f0369d9da5ff1cb9f5d675c5f1116605e0db3120b99d1f6f1",
+    "src/webgpu.cc": "454a09cca8cb484cab10d49e55882fd945cdb7d39cd8757069abd2de72e3235f",
+    "src/relay-transport.inc": "1dc5ec8205a2fbb8ba425fbf5396a59f5ca80a57378a9e836bc366418e0b0551",
+    "src/producer-internal.h": "b5bbfd2a4cc8d8b47bcf11c2ab16913d7ed06024bf012d8786ac216a401b664f"
   }
 }
