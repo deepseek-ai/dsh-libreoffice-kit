@@ -5,10 +5,19 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { assert, sha256 } from './verify-artifacts.mjs';
 import { auditReleaseCandidate } from './release-privacy.mjs';
-import { verifyReleaseSourceTag } from './release-source-tag.mjs';
-import { engineVersion, enginePrefix, isMain, kitManifest, readJson, releaseRepository, releaseTag, releaseTargets, root, sourceRepository, tarballName } from './platform-matrix.mjs';
+import { validateReleaseSource, verifyReleaseSourceTag } from './release-source-tag.mjs';
+import { enginePrefix, isMain, kitPackageName, readJson, releaseRepository, releaseTag, releaseTargets, root, tarballName } from './platform-matrix.mjs';
 import { verifyEngineArchiveRecord } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
+import { auditNpmArchive } from './publication-privacy.mjs';
+
+/** Read package metadata from qualified bytes, never from a candidate's executable scripts. */
+export function candidateAdapter(directory, release) {
+  const identity = { name: kitPackageName, version: release.version };
+  const { manifest } = auditNpmArchive(join(directory, tarballName(identity)));
+  assert(manifest.name === identity.name && manifest.version === identity.version, 'Candidate adapter identity differs from release');
+  return manifest;
+}
 
 /**
  * Check the candidate against its verification receipts before any upload.
@@ -21,7 +30,7 @@ export function validatePublication(directory, env = process.env, { target = 'gi
   assert(['github', 'npm'].includes(target), 'Unsupported publication target');
   const release = readJson(join(directory, 'release.json'));
   assert(release.schemaVersion === 1, 'Unsupported release manifest');
-  assert(release.version === readJson(join(root, 'package.json')).version, 'Release version differs from the engine workspace');
+  const source = validateReleaseSource(release.source, release.version, env.GITHUB_SHA);
   assert(env.GITHUB_REF === `refs/tags/${releaseTag(release.version)}`,
     `Publication requires the matching release tag ${releaseTag(release.version)}; found ${env.GITHUB_REF ?? '(unset)'}`);
   assert(JSON.stringify([...release.platforms].sort()) === JSON.stringify(releaseTargets([]).sort()), 'Publication requires every declared release platform; a partial or development-target pack cannot be published');
@@ -30,16 +39,20 @@ export function validatePublication(directory, env = process.env, { target = 'gi
   for (const [index, record] of release.packages.entries()) {
     assert(record.platform === release.platforms[index], 'Release platform differs from the canonical engine asset');
     verifyEngineArchiveRecord(record);
-    assert(record.version === engineVersion(record.platform) && statSync(join(directory, record.file)).size === record.bytes && sha256(join(directory, record.file)) === record.sha256, `Invalid release tarball: ${record.file}`);
+    assert(statSync(join(directory, record.file), { throwIfNoEntry: false })?.size === record.bytes && sha256(join(directory, record.file)) === record.sha256, `Invalid release tarball: ${record.file}`);
   }
   const evidence = readJson(join(directory, 'verification.json'));
   assert(evidence.sourceCommit === env.GITHUB_SHA && /^[a-f0-9]{40}$/.test(evidence.sourceCommit), 'Verification is not for this release commit');
+  validateReleaseSource(evidence.source, source.version, source.commit);
+  assert(evidence.source.pullRequest === source.pullRequest, 'Verification belongs to a different release PR');
   assert(evidence.releaseManifestSha256 === sha256(join(directory, 'release.json')), 'Verification belongs to different release bytes');
-  const adapterSha256 = sha256(join(directory, tarballName(kitManifest())));
+  const adapterSha256 = sha256(join(directory, tarballName({ name: kitPackageName, version: release.version })));
   for (const platform of release.platforms) {
     const record = evidence.platforms.find((entry) => entry.platform === platform);
     assert(record?.nativeInstalled === (platform !== 'wasm') && record?.wasmInstalled === (platform === 'wasm') && record?.passed === true,
       `Missing native/WASM installed conversion evidence: ${platform}`);
+    validateReleaseSource(record.source, source.version, source.commit);
+    assert(record.source.pullRequest === source.pullRequest, `Host receipt belongs to a different release PR: ${platform}`);
     const conversion = record[platform === 'wasm' ? 'wasm' : 'native'];
     assert(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].every(format => conversion?.formats?.[format]?.backend === (platform === 'wasm' ? 'wasm' : 'native')
       && conversion.formats[format].pdfBytes > 100), `Missing Office format conversion evidence: ${platform}`);
@@ -49,8 +62,18 @@ export function validatePublication(directory, env = process.env, { target = 'gi
       `Verification belongs to different adapter bytes: ${platform}`);
     assert(conversion?.embeddedGraphics?.pdfInEmf === true,
       `Missing embedded PDF graphic conversion evidence: ${platform}`);
+    if (platform !== 'wasm') {
+      const sdk = conversion.nativeRender;
+      assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
+        && sdk.lifecycle === true && sdk.typescriptConsumer === true && sdk.officeEnginesInstalled === 0
+        && sdk.target === platform && /^[a-f0-9]{64}$/.test(sdk.sha256 ?? ''), `Missing installed native-render evidence: ${platform}`);
+    }
   }
   auditReleaseCandidate(directory, release, undefined, { target });
+  const adapter = candidateAdapter(directory, release);
+  assert(JSON.stringify(Object.keys(adapter.optionalDependencies ?? {}).sort()) === JSON.stringify([...expected].sort()), 'Candidate adapter engine matrix differs');
+  for (const record of release.packages)
+    assert(adapter.optionalDependencies[record.name] === record.version, `Candidate adapter engine version differs: ${record.name}`);
   return release;
 }
 
@@ -61,7 +84,7 @@ export function validatePublication(directory, env = process.env, { target = 'gi
  * @returns every asset name in upload order.
  */
 export function publicationAssets(release) {
-  return [...release.packages.map((record) => record.file), tarballName(kitManifest()), 'artifact-manifest.json', 'SHA256SUMS', 'release.json', 'verification.json'];
+  return [...release.packages.map((record) => record.file), tarballName({ name: kitPackageName, version: release.version }), 'artifact-manifest.json', 'SHA256SUMS', 'release.json', 'verification.json'];
 }
 
 /**
@@ -78,9 +101,9 @@ export function writePublicationIndex(directory, release, repository) {
     assert(sha256(file) === record.sha256, `Invalid release tarball: ${record.file}`);
     return { name: record.name, version: record.version, platform: record.platform, file: record.file, sha256: record.sha256, bytes: statSync(file).size, install: record.install };
   });
-  const source = { repository: sourceRepository, commit: readJson(join(directory, 'verification.json')).sourceCommit,
+  const source = { ...release.source,
     releaseManifestSha256: sha256(join(directory, 'release.json')), verificationSha256: sha256(join(directory, 'verification.json')) };
-  const adapterManifest = kitManifest();
+  const adapterManifest = candidateAdapter(directory, release);
   const adapterFile = tarballName(adapterManifest);
   const adapter = { name: adapterManifest.name, version: adapterManifest.version, file: adapterFile, sha256: sha256(join(directory, adapterFile)), bytes: statSync(join(directory, adapterFile)).size };
   const manifest = { adapter, repository, tag: releaseTag(release.version), version: release.version, source, packages };
@@ -103,6 +126,7 @@ export function writeReleaseNotes(work, manifest) {
     'Standalone Office-to-PDF conversion for Node.js: DOC, DOCX, XLS, XLSX, PPT and PPTX. Required native engines serve macOS and Windows on ARM64 and x64; Linux uses WASM. macOS and Windows do not fall back to WASM.',
     '',
     `Source: [${manifest.source.repository}@${manifest.source.commit}](https://github.com/${manifest.source.repository}/tree/${manifest.source.commit}). GitHub downloads require repository access. npm distribution uses standard .tgz packages; conversion runs without network access.`,
+    ...(manifest.source.pullRequest ? [`Candidate PR: [#${manifest.source.pullRequest}](https://github.com/${manifest.source.repository}/pull/${manifest.source.pullRequest}). This prerelease is qualified at the exact source commit above.`] : []),
     '',
     '| Platform | Package | Bytes | SHA-256 |',
     '| --- | --- | ---: | --- |',
@@ -127,8 +151,9 @@ function publishedAssets(repository, tag, run) {
     if (/\bHTTP 404\b/.test(result.stderr ?? '')) return undefined;
     throw new Error(`Cannot inspect the existing GitHub Release: ${result.stderr ?? 'unknown GitHub CLI failure'}`);
   }
-  const { assets, draft } = JSON.parse(result.stdout);
-  return { assets: new Map(assets.map((asset) => [asset.name, asset])), draft };
+  const { assets, draft, prerelease, tag_name } = JSON.parse(result.stdout);
+  assert(tag_name === tag, 'Existing release tag differs');
+  return { assets: new Map(assets.map((asset) => [asset.name, asset])), draft, prerelease };
 }
 
 /**
@@ -151,6 +176,7 @@ export function publishRelease(directory, { repository = releaseRepository, note
   assert(destination.full_name === repository && destination.visibility === 'internal' && destination.permissions?.push === true,
     'Publication requires write access to the internal engine repository');
   const published = publishedAssets(repository, tag, run);
+  assert(published === undefined || published.prerelease === release.version.includes('-'), 'Existing release prerelease status differs');
   for (const file of assets) {
     const found = published?.assets.get(file);
     if (found === undefined) continue;
@@ -165,7 +191,7 @@ export function publishRelease(directory, { repository = releaseRepository, note
   if (missing.length !== 0) {
     const paths = missing.map((file) => join(directory, file));
     const result = published === undefined
-      ? run(['release', 'create', tag, '--repo', repository, '--verify-tag', '--title', `LibreOffice Kit ${release.version}`, '--notes-file', notesFile, '--draft', ...paths])
+      ? run(['release', 'create', tag, '--repo', repository, '--verify-tag', '--title', `LibreOffice Kit ${release.version}`, '--notes-file', notesFile, '--draft', ...(release.version.includes('-') ? ['--prerelease'] : []), ...paths])
       : run(['release', 'upload', tag, '--repo', repository, ...paths]);
     assert(result.status === 0, `Publication failed for ${tag}; the remaining assets were not uploaded`);
   }
@@ -184,6 +210,7 @@ if (isMain(import.meta.url)) {
   try {
     const repository = releaseRepository;
     const manifest = writePublicationIndex(directory, validatePublication(directory), repository);
+    verifyReleaseSourceTag(repository, manifest.tag, manifest.source);
     console.log(JSON.stringify(args[0] === '--validate-only' ? manifest
       : publishRelease(directory, { repository, notesFile: writeReleaseNotes(work, manifest) }), null, 2));
   } finally { rmSync(work, { recursive: true, force: true }); }

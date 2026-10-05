@@ -6,14 +6,14 @@ Convert, recalculate, and directly render local Office documents with prebuilt L
 
 Binary `.doc`, `.xls`, and `.ppt` inputs must be OLE compound documents, such as Office 97–2003 files. Renamed RTF/HTML and `.wps` inputs are unsupported. `missingFonts` is empty for binary inputs because their font tables are interpreted by LibreOffice rather than the OOXML inspector.
 
-The Node API version is independent of its platform engine versions. The 0.2.0-alpha3 candidate uses macOS and Windows engines 0.2.0-alpha3 and retains the unchanged WASM engine 0.2.0-alpha2. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions.
+The Node API version is independent of its platform engine versions. The 0.2.0-alpha4 candidate uses macOS and Windows engines 0.2.0-alpha4 and retains the unchanged WASM engine 0.2.0-alpha2. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions.
 
 ## Installation and usage
 
-Use Node.js 22.19.0 or newer. This command applies after alpha3 is published; unpublished candidates must be built and qualified from source first:
+Use Node.js 22.19.0 or newer. This command applies after alpha4 is published; unpublished candidates must be built and qualified from source first:
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha3
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha4
 ```
 
 npm installs the matching native engine on macOS/Windows ARM64 or x64, and the shared WASM engine on Linux. macOS and Windows require their native package; a missing or invalid package rejects `createConverter` with `unavailable`, without switching to WASM. Linux uses WASM unless a compatible development native package was installed explicitly. Conversion failures never switch engines.
@@ -137,3 +137,7 @@ This package is licensed under [MPL-2.0](LICENSE). The engine packages include `
 - Installations from npm use platform-specific optional packages. Applications that bundle engines must retain the complete selected package, including its resources and notices.
 - Windows requires the Microsoft Visual C++ v14 Redistributable matching the Node.js architecture (x64 or ARM64); it is not bundled. Use ARM64 Node.js for the Windows ARM64 engine.
 - The preview declares macOS and Windows native engines for ARM64 and x64 and a shared Node WASM engine for Linux. Other native platforms are development recipes.
+
+## Native rendering SDK
+
+`@deepseek-ai/libreoffice-kit/native-render` provides the standalone Node producer/receiver and C/C++ SDK for macOS and Windows x64/ARM64. Install with `--omit=optional` when LibreOffice engines are not needed. All four addons and static libraries ship in the main Kit package. `./native-render/sdk` describes source and library paths; `./native-render/verify` checks complete SDK payloads; `./native-render/examples/direct2d` exports the compiled producer example. Installation and normal runtime do not compile or download native code. See the [SDK documentation](../native-render/README.md) for ownership and explicit diagnostic builds.

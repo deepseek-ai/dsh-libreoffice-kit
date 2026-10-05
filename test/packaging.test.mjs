@@ -93,6 +93,23 @@ test('the release declares macOS and Windows on ARM64/x64, and WASM while other 
   verifyKitMetadata(packedAdapterManifest(manifest), true);
 });
 
+test('engine discovery ignores independent workspace packages and rejects a missing declared engine', (t) => {
+  const repository = scratch(t);
+  for (const { manifest, prebuild } of packageMatrix()) {
+    const directory = join(repository, 'packages', prebuild.platform);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest));
+    writeFileSync(join(directory, 'prebuilds.json'), JSON.stringify(prebuild));
+  }
+  const sdk = join(repository, 'packages', 'native-render');
+  mkdirSync(sdk);
+  writeFileSync(join(sdk, 'package.json'), JSON.stringify({ name: '@deepseek-ai/libreoffice-kit-native-render-source', private: true }));
+  assert.deepEqual(packageMatrix(repository).map(row => row.prebuild.platform),
+    packageMatrix().map(row => row.prebuild.platform));
+  rmSync(join(repository, 'packages', 'win32-arm64', 'prebuilds.json'));
+  assert.throws(() => packageMatrix(repository), { code: 'ENOENT' });
+});
+
 test('the installed adapter preserves the canonical optional list and pins prepared engine versions', () => {
   const source = kitManifest();
   const manifest = packedAdapterManifest(source);

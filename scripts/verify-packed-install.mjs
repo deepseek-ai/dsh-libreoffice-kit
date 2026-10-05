@@ -70,6 +70,44 @@ export function verifyPackedInstall(directory, options = {}) {
     for (const record of selected) verifyEnginePackage(join(consumer, 'node_modules', ...record.name.split('/')));
     const macOS = !wasmOnly && process.platform === 'darwin' ? auditMacOS(join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`)) : undefined;
     verifyKitPackage(join(consumer, 'node_modules', ...adapter.manifest.name.split('/')), true);
+    let nativeRender;
+    if (!wasmOnly) {
+      const sdkConsumer = join(work, 'sdk-consumer');
+      mkdirSync(sdkConsumer);
+      writeFileSync(join(sdkConsumer, 'package.json'), `${JSON.stringify({ private: true, type: 'module',
+        dependencies: Object.fromEntries(release.dependencies.filter(record => dependencySupportsHost(record))
+          .map(record => [record.name, `file:${join(directory, record.file)}`])
+          .concat([[adapter.manifest.name, `file:${adapter.file}`]])),
+      })}\n`);
+      npm(['install', '--offline', '--ignore-scripts', '--package-lock=false', '--omit=optional'], sdkConsumer, work);
+      for (const engine of release.packages)
+        assert(!existsSync(join(sdkConsumer, 'node_modules', ...engine.name.split('/'))), 'SDK-only installation contains an Office engine');
+      const installedKit = join(sdkConsumer, 'node_modules', ...adapter.manifest.name.split('/'));
+      const sdkEnvironment = { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' };
+      for (const key of Object.keys(sdkEnvironment)) if (key.toLowerCase() === 'path') delete sdkEnvironment[key];
+      sdkEnvironment.PATH = dirname(process.execPath);
+      nativeRender = JSON.parse(run(process.execPath,
+        [join(root, 'packages/native-render/scripts/verify-installed.mjs'), installedKit, platform],
+        { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
+      assert(nativeRender.version === release.version && nativeRender.protocolVersion === 1
+        && nativeRender.sourceCommit === release.source.commit && nativeRender.target === platform,
+      'Installed native-render identity differs from the candidate');
+      const typecheck = JSON.parse(run(process.execPath,
+        [join(root, 'packages/native-render/scripts/verify-installed-types.mjs'), installedKit],
+        { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
+      assert(typecheck.typescriptConsumer === true, 'Installed native-render TypeScript consumer failed');
+      nativeRender.typescriptConsumer = true;
+      nativeRender.officeEnginesInstalled = 0;
+      if (options.nativeRenderLifecycle) {
+        const sdkRoot = join(root, 'packages/native-render');
+        const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'stream-engine', 'relay-credit', 'keyed-producer', 'window', 'installed-window'];
+        run(process.execPath, ['--test', '--test-concurrency=1', ...tests.map(name => `test/${name}.test.mjs`)], {
+          cwd: sdkRoot, timeout: 900_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
+            DSH_NATIVE_RENDER_PACKAGE_ROOT: join(installedKit, 'native-render') },
+        });
+        nativeRender.lifecycle = true;
+      }
+    }
     cpSync(join(root, 'scripts/smoke-installed.mjs'), join(consumer, 'smoke.mjs'));
     cpSync(join(root, 'test/runtime-linked-fixture.mjs'), join(consumer, 'runtime-linked-fixture.mjs'));
     cpSync(join(root, 'test/runtime-embedded-pdf-fixture.mjs'), join(consumer, 'runtime-embedded-pdf-fixture.mjs'));
@@ -133,7 +171,7 @@ export function verifyPackedInstall(directory, options = {}) {
     // Record the installed adapter so a receipt proves which build converted.
     const adapterRecord = { name: adapter.manifest.name, version: adapter.manifest.version,
       file: basename(adapter.file), sha256: sha256(adapter.file) };
-    return { ...result, ...(windowsLongPaths ? { windowsLongPaths, windowsLongCli } : {}), ...(macOS ? { macOS } : {}), adapter: adapterRecord, installedOutsideRepository: true, network: 'offline', ...(keep ? { retainedInstallation: keep } : {}) };
+    return { ...result, ...(windowsLongPaths ? { windowsLongPaths, windowsLongCli } : {}), ...(macOS ? { macOS } : {}), ...(nativeRender ? { nativeRender } : {}), adapter: adapterRecord, installedOutsideRepository: true, network: 'offline', ...(keep ? { retainedInstallation: keep } : {}) };
   } finally { rmSync(work, { recursive: true, force: true, maxRetries: 3 }); }
 }
 

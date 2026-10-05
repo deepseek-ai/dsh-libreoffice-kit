@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 
 ## Current goal
 
-**Font-friendly Office conversion, rendering, and native editing in Node.js.** The `0.2.0-alpha3` candidate provides persistent DOCX, XLSX, and PPTX editing with optional native Skia Graphite rendering alongside format conversion, spreadsheet recalculation, the CLI, direct PNG rendering, and shared converter-factory font caches.
+**Font-friendly Office conversion, rendering, and native editing in Node.js.** The `0.2.0-alpha4` candidate provides persistent DOCX, XLSX, and PPTX editing with optional native Skia Graphite rendering alongside format conversion, spreadsheet recalculation, the CLI, direct PNG rendering, and shared converter-factory font caches.
 
 The priorities are document layout and readable text, explicit control over available fonts and substitutions, and an engine that applications can bundle and run offline. Size reduction serves that goal: retain the import, layout, drawing, and PDF-export machinery these documents need while removing unrelated desktop features and resources.
 
@@ -18,10 +18,10 @@ Binary `.doc`, `.xls`, and `.ppt` support covers OLE compound documents such as 
 
 ## Quick start
 
-Requires Node.js **22.19.0 or newer**. Once the candidate is published, install `0.2.0-alpha3` with its optional engines. Before publication, prepare and qualify local packages using the [build guide](docs/building.md):
+Requires Node.js **22.19.0 or newer**. Once the candidate is published, install `0.2.0-alpha4` with its optional engines. Before publication, prepare and qualify local packages using the [build guide](docs/building.md):
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha3
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha4
 ```
 
 The package installs the `dsoffice` command. From a local installation:
@@ -57,7 +57,7 @@ Supply absolute paths in caller-owned private directories; the output must not a
 
 The `@deepseek-ai/libreoffice-kit/editor` entry opens one native process per DOCX, XLSX, or PPTX document. Applications supply document bytes and their own interface, explicitly enable edits, render document tiles or Impress playback, and save original-format snapshots. Closing a document waits for its process and private files to be cleaned up. See the [editor API](packages/entry/README.md#native-editor) for ownership, pixel formats, and optional shared-surface transport.
 
-On macOS and Windows, `openDocument({ renderBackend: "graphite", ... })` lets Skia draw through native Dawn/WebGPU into SDK shared textures. The default `"raster"` backend keeps CPU drawing; failures do not select another backend. The Node adapter and desktop native engines use alpha3, while WASM retains alpha2. Shared-image receivers still release frames after display completion, and switching to CPU rendering requires explicitly opening a new document process.
+On macOS and Windows, `openDocument({ renderBackend: "graphite", ... })` lets Skia draw through native Dawn/WebGPU into SDK shared textures. The default `"raster"` backend keeps CPU drawing; failures do not select another backend. The Node adapter and desktop native engines use alpha4, while WASM retains alpha2. Shared-image receivers still release frames after display completion, and switching to CPU rendering requires explicitly opening a new document process.
 
 ## Font control
 

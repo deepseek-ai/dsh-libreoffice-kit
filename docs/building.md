@@ -60,7 +60,7 @@ Keep adapter-level workarounds while compatible older engines still need them.
 
 ## Native Graphite dependencies
 
-Desktop native builds compile Graphite into the pinned Core Skia library. `scripts/build-native.mjs` builds Dawn from `engine/native/render-sdk/webgpu-dependencies.json`, installs headers and static libraries under the selected build directory's `dsh-webgpu`, and passes them to gbuild. The SDK source snapshot is included in this repository; building does not require a neighboring application checkout. Windows needs CMake and Ninja in addition to its native Core toolchain, Python and Cygwin. Dependency compilation occurs during the engine build, never during installation or document opening.
+Desktop native builds compile Graphite into the pinned Core Skia library. `scripts/build-native.mjs` builds Dawn from `packages/native-render/webgpu-dependencies.json`, installs headers and static libraries under the selected build directory's `dsh-webgpu`, and passes them to gbuild. The shared SDK sources are maintained in `packages/native-render`; building does not require a neighboring application checkout. Windows needs CMake and Ninja in addition to its native Core toolchain, Python and Cygwin. Dependency compilation occurs during the engine build, never during installation or document opening.
 
 Staging verifies SDK source hashes and Dawn artifact hashes, then includes `sources/webgpu-build.json`, corresponding source recipes and dependency licenses in the native package. Windows gbuild receives native drive paths with forward slashes for Dawn headers and libraries. Core links Dawn's `onecore_apiset` dependency for shared-fence handle comparisons, and Dawn uses the system FXC compiler without requesting optional shader-f16 or subgroup features. Build and consume these static archives with a compatible MSVC toolset, linker and runtime; retain compiler and SDK versions with build evidence.
 
@@ -116,44 +116,20 @@ provisioning or account-specific dispatch rules.
 
 ## Upload manually built candidates and stage npm packages
 
-Build Windows x64 and ARM64 on a Windows x64 host, and macOS ARM64 and x64 on an
-Apple Silicon host. Pass `--cross` for each non-host architecture and keep their
-build directories separate. Build WASM on a Linux host with the pinned Emscripten
-SDK. Cross-compilation still requires runtime qualification on the target
-architecture; compilation alone is not a conversion or rendering result.
+Stable versions must identify a commit in `master`. A prerelease version may identify the current head of one open PR whose head and base repositories are both `deepseek-harness/libreoffice-kit`; draft PRs are eligible. A closed PR, fork, moved head, conflicting tag, or package version different from the tag rejects publication. Record the repository, full commit, version, tag and optional PR number in `release.json.source`; every host receipt and `npm-publication.json` retains that identity. `node scripts/release-source-tag.mjs <tag> [--pull-request <number>]` verifies it through read-only GitHub requests.
 
-Collect the staged engines with `scripts/archive-engine.mjs` and
-`scripts/restore-artifacts.mjs`, then pack one complete candidate with
-`pnpm release:pack <candidate-directory>`. Pack the built Node adapter into the
-same candidate directory. Run `scripts/verify-release-host.mjs` on each matching
-host (with `--wasm-only` for Linux), using the candidate's source commit as
-`GITHUB_SHA`. `scripts/collect-release-evidence.mjs` joins the receipts only when
-every host tested the same candidate and adapter bytes.
+Build Windows x64 and ARM64 on a Windows host, macOS ARM64 and x64 on an Apple Silicon host, and WASM on a Linux host with the pinned Emscripten SDK. Pass `--cross` for non-host architectures and use separate build and WebGPU-cache directories. Set an explicit `--jobs` count; when using all available CPU cores, run the two architectures sequentially on each host. A cross-build requires matching-architecture runtime qualification.
 
-The workspace installs optional dependencies for Windows, macOS and Linux on
-x64 and ARM64. Pack this complete dependency closure once; each offline host
-installs only the binaries matching its OS and Node architecture. After changing
-`supportedArchitectures` in an existing checkout, use
-`pnpm install --ignore-scripts --frozen-lockfile --optimistic-repeat-install=false`
-to refresh its installed optional packages before packing.
+Build the four native-render targets from the same commit before packing the Node adapter. The adapter includes all four addons, producer static libraries, SDK metadata, headers, declared sources and compiled Direct2D entry under `native-render/`. Its version and SDK receipts use the Kit version. `build:adapter` builds JavaScript and stages available SDK artifacts; its package `prepack` requires the complete four-platform set. Ordinary source CI checks built exports without creating a partial npm package. SDK compilation is separate from the Core recipes; SDK checks do not start a Core build.
 
-For qualification on hosted target machines, attach the candidate engines, adapter,
-`release.json`, and a `dependencies.tar.gz` containing the `dependencies/` directory
-to a candidate GitHub Release on its source commit. Dispatch **LibreOffice Kit
-checks** on `master` with `candidate_tag`. The five runtime jobs verify GitHub's
-asset digests and run the offline installation checks; their Actions artifacts
-contain the receipts and rendered images. These jobs consume prebuilt engines.
+Collect the staged engines with `scripts/archive-engine.mjs` and `scripts/restore-artifacts.mjs`. Set `GITHUB_SHA` to the full candidate commit and, for a PR prerelease, `LIBREOFFICE_KIT_RELEASE_PR` to its PR number before `pnpm release:pack <candidate-directory>`. Pack the built Node adapter into the same directory. The workspace installs optional dependencies for Windows, macOS and Linux on x64 and ARM64; pack this complete dependency closure once. After changing `supportedArchitectures`, refresh an existing installation with `pnpm install --ignore-scripts --frozen-lockfile --optimistic-repeat-install=false`.
 
-Create the matching `libreoffice-kit-v<version>` source tag on a commit in
-`master`. With `GITHUB_REF` naming that tag and `GITHUB_SHA` naming its commit,
-run `pnpm release:publish <candidate-directory> --validate-only` before uploading,
-then `pnpm release:publish <candidate-directory> --publish` to attach the
-archives, checksums and qualification records to GitHub Releases. Publication
-audits the packages for credentials and private machine paths.
+Create the matching `libreoffice-kit-v<version>` tag without moving an existing tag. Verify the source with `release-source-tag.mjs`, then manually attach the candidate engine `.tar.xz` archives, complete adapter `.tgz`, `release.json`, and a `dependencies.tar.gz` containing `dependencies/` to a GitHub Release at that commit. Prerelease versions require a GitHub prerelease. Existing same-named assets with different bytes must not be replaced. No build or upload workflow is needed.
 
-Dispatch **LibreOffice Kit stage npm** on `master` with that `release_tag` and
-the desired `dist_tag`. The workflow checks the tag's ancestry and each GitHub
-asset digest, revalidates the complete family's runtime receipts, derives npm
-archives from the uploaded installation bytes, and stages them through npm OIDC.
-It uploads the staging receipts as an Actions artifact. A maintainer must approve
-the staged packages on npm before the versions become available to consumers.
+Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. Its existing five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. Native hosts additionally consume the installed native-render API, verify no-engine communication and shutdown, and run the serialized transport, producer, Worker, timeout, credit and window lifecycle tests. Windows prepares an interactive desktop and retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
+
+Run `scripts/verify-release-host.mjs` on matching local hosts as well (`--wasm-only` on Linux), with the candidate commit as `GITHUB_SHA` and the Node headers, Windows import library and Electron test dependency required by the SDK fixtures. Download the successful host receipts and run `scripts/collect-release-evidence.mjs` only when all five receipts identify the same source, candidate and adapter bytes. The receipts establish their executed engine and SDK checks; Web/Desktop product acceptance and display measurements are recorded separately.
+
+With `GITHUB_REF=refs/tags/libreoffice-kit-v<version>` and the candidate `GITHUB_SHA`, run `pnpm release:publish <candidate-directory> --validate-only`, then `--publish` to attach checksums and qualification records. `pnpm release:prepare-npm <candidate-directory> <new-output-directory>` derives the standard engine `.tgz` files from that qualified candidate and copies the unchanged adapter archive. Upload those tarballs and `npm-publication.json` to the same Release without replacing existing assets. Application tests download these exact assets, verify the external manifest digest, source identity, `releaseManifestSha256`, and every package size/hash, then install from their local cache. Qualification of a different source, archive or package version does not cover them.
+
+npm staging is a separate action. When requested, dispatch **LibreOffice Kit stage npm** on `master` with `release_tag` and the intended `dist_tag`. The workflow runs publication tools from its trusted master commit; it reads candidate manifests and archives as data and never checks out or executes an unmerged PR's scripts with OIDC credentials. The same stable/master and prerelease/open-PR policy applies. It rechecks tag/PR identity before staging the complete qualified family through npm OIDC. A maintainer must approve the returned npm stages before the packages become public. A request limited to GitHub candidates or application testing stops before this npm action.

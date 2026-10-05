@@ -80,9 +80,9 @@ export function stageNative({ platform, core, build, repo = root }) {
     const prefix = join(build, 'dsh-webgpu');
     const receipt = readJson(join(prefix, 'receipt.json'));
     verifyRenderSdkBuildSources(repo, receipt);
-    const dependencies = readJson(join(repo, 'engine/native/render-sdk/webgpu-dependencies.json'));
+    const dependencies = readJson(join(repo, 'packages/native-render/webgpu-dependencies.json'));
     assert(receipt.platform === platform, 'WebGPU build target differs from the engine');
-    assert(receipt.sourceManifestSha256 === sha256(join(repo, 'engine/native/render-sdk/webgpu-dependencies.json')), 'WebGPU source manifest differs from the engine recipe');
+    assert(receipt.sourceManifestSha256 === sha256(join(repo, 'packages/native-render/webgpu-dependencies.json')), 'WebGPU source manifest differs from the engine recipe');
     for (const [file, hash] of Object.entries(receipt.artifacts))
       assert(sha256(join(prefix, file)) === hash, `WebGPU installed artifact changed: ${file}`);
     cpSync(join(prefix, 'licenses'), join(dir, 'licenses/webgpu'), { recursive: true });

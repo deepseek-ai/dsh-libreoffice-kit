@@ -4,6 +4,7 @@ supportedArchitectures:
   os: [win32, darwin, linux]
   cpu: [x64, arm64]
 allowBuilds:
+  electron: true
   esbuild: true
   koffi: true
 pnpmfile: .pnpmfile.mjs

@@ -1,0 +1,43 @@
+/** Typecheck a consumer of the installed SDK exports without writing into that installation. */
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { sdkRoot } from './metadata.mjs';
+
+/** Compile public subpath declarations using this test package's TypeScript and Node types. */
+export function verifyInstalledNativeRenderTypes(kitDirectory) {
+  const kit = JSON.parse(readFileSync(join(kitDirectory, 'package.json'), 'utf8'));
+  if (kit.name !== '@deepseek-ai/libreoffice-kit') throw new Error('Expected the installed LibreOffice Kit package');
+  const temporary = mkdtempSync(join(tmpdir(), 'kit-render-type-consumer-'));
+  let link;
+  try {
+    const scope = join(temporary, 'node_modules/@deepseek-ai'); mkdirSync(scope, { recursive: true });
+    const destination = join(scope, 'libreoffice-kit'); symlinkSync(resolve(kitDirectory), destination, 'junction'); link = destination;
+    const consumer = join(temporary, 'consumer.mts');
+    writeFileSync(consumer, `import type { NativeRenderProducer } from '@deepseek-ai/libreoffice-kit/native-render';
+import { createDirect2DProducer, type Direct2DProducerOptions } from '@deepseek-ai/libreoffice-kit/native-render/examples/direct2d';
+import { verifyNativeRenderPackage } from '@deepseek-ai/libreoffice-kit/native-render/verify';
+export function connect(options: Direct2DProducerOptions): NativeRenderProducer {
+  return createDirect2DProducer(options, error => { throw error; });
+}
+export const verify: (directory: string, target: { platform: string; arch: string }) => Promise<void> = verifyNativeRenderPackage;
+`);
+    const result = spawnSync(process.execPath, [createRequire(import.meta.url).resolve('typescript/bin/tsc'), '--ignoreConfig',
+      '--noEmit', '--strict', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
+      '--types', 'node', '--typeRoots', join(sdkRoot, 'node_modules/@types'), consumer],
+    { cwd: temporary, encoding: 'utf8', timeout: 30000, windowsHide: true });
+    if (result.error) throw result.error;
+    if (result.status !== 0 || result.signal) throw new Error(`Installed SDK TypeScript consumer failed (${result.status}/${result.signal}): ${result.stdout}${result.stderr}`);
+    return { typescriptConsumer: true };
+  } finally {
+    if (link) unlinkSync(link);
+    rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  if (process.argv.length !== 3) throw new Error('Usage: verify-installed-types.mjs <installed-kit-root>');
+  console.log(JSON.stringify(verifyInstalledNativeRenderTypes(resolve(process.argv[2]))));
+}

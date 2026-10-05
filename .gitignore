@@ -26,3 +26,8 @@ packages/entry/lib/
 *.tsbuildinfo
 coverage/
 .DS_Store
+
+packages/native-render/prebuilds/
+packages/native-render/examples/direct2d/producer.js
+packages/native-render/examples/direct2d/producer.d.ts
+packages/entry/native-render/

@@ -7,6 +7,7 @@ import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pipeline } from 'node:stream/promises';
+import { webgpuSources } from './metadata.mjs';
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -46,8 +47,7 @@ function verifyTree(actual, expected, name) {
 /** Hash every source input in the native WebGPU SDK build recipe. */
 export async function webgpuBuildSources(root = defaultRoot) {
   const sources = {};
-  for (const file of ['CMakeLists.txt', 'webgpu-dependencies.json', 'scripts/build-webgpu.mjs',
-    'include/dsh_render.h', 'include/dsh_webgpu.h', 'src/producer.cc', 'src/producer-internal.h', 'src/transport.cc', 'src/transport.h', 'src/relay-transport.inc', 'src/webgpu.cc'])
+  for (const file of webgpuSources)
     sources[file] = await fileHash(join(root, file));
   return sources;
 }

@@ -1,4 +1,5 @@
 import { renderingEvidenceFixture } from './rendering-evidence-fixture.mjs';
+import { releaseSource } from '../scripts/release-source-tag.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,10 +31,9 @@ test('release host verification selects adapter-declared engines, not every unfi
 });
 
 // These bytes exercise publication metadata checks; they are not engine qualification receipts.
-function fixture(t, platforms = releaseTargets([])) {
+function fixture(t, platforms = releaseTargets([]), version = readJson(join(root, 'package.json')).version) {
   const directory = mkdtempSync(join(tmpdir(), 'libreoffice-kit-publication-'));
   t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
-  const version = readJson(join(root, 'package.json')).version;
   const env = { GITHUB_REF: `refs/tags/${releaseTag(version)}`, GITHUB_SHA: '1'.repeat(40) };
   const packages = platforms.map(platform => {
     const version = engineVersion(platform);
@@ -45,16 +45,18 @@ function fixture(t, platforms = releaseTargets([])) {
     rmSync(gzip);
     return record;
   });
-  const release = { schemaVersion: 1, version, platforms, packages, dependencies: [] };
+  const source = releaseSource(version, env.GITHUB_SHA);
+  const release = { schemaVersion: 1, version, source, platforms, packages, dependencies: [] };
   const save = (file, value) => writeFileSync(join(directory, file), `${JSON.stringify(value)}\n`);
   save('release.json', release);
   const releaseManifestSha256 = sha256(join(directory, 'release.json'));
-  const adapterFile = tarballName(kitManifest());
-  writeFileSync(join(directory, adapterFile), npmFixture(kitManifest(), { 'package/lib/index.js': 'export const fixture = true;' }));
+  const adapterFile = tarballName({ ...kitManifest(), version });
+  const packedAdapter = { ...kitManifest(), version, optionalDependencies: Object.fromEntries(packages.map(record => [record.name, record.version])) };
+  writeFileSync(join(directory, adapterFile), npmFixture(packedAdapter, { 'package/lib/index.js': 'export const fixture = true;' }));
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
-  const evidence = { sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
-    platform, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
-    [platform === 'wasm' ? 'wasm' : 'native']: { adapter, embeddedGraphics: { pdfInEmf: true },
+  const evidence = { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
+    platform, source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
+    [platform === 'wasm' ? 'wasm' : 'native']: { adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
       rendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
@@ -179,7 +181,7 @@ test('publication rejects noncanonical filenames, platform identities and family
   release.packages[0] = first;
   release.version = '99.0.0';
   save('release.json', release);
-  assert.throws(() => validatePublication(directory, { ...env, GITHUB_REF: `refs/tags/${releaseTag(release.version)}` }), /engine workspace/);
+  assert.throws(() => validatePublication(directory, { ...env, GITHUB_REF: `refs/tags/${releaseTag(release.version)}` }), /source identity/);
 });
 
 test('every declared native and shared WASM receipt must establish successful installed conversions', t => {
@@ -203,9 +205,12 @@ function runner(t, assets) {
     calls.push({ args, capture });
     if (args[0] === 'api' && args[1] === `repos/${releaseRepository}`) return { status: 0, stdout: JSON.stringify({ full_name: releaseRepository, visibility: 'internal', permissions: { push: true } }) };
     if (args[0] === 'api' && args[1].startsWith(`repos/${sourceRepository}/git/ref`)) return { status: 0, stdout: JSON.stringify({ object: { type: 'commit', sha: '1'.repeat(40) } }) };
+    if (args[0] === 'api' && args[1].includes('/contents/packages/entry/package.json')) return { status: 0,
+      stdout: JSON.stringify({ encoding: 'base64', content: Buffer.from(JSON.stringify(kitManifest())).toString('base64') }) };
+    if (args[0] === 'api' && args[1].includes('/compare/')) return { status: 0, stdout: '{"status":"ahead"}' };
     if (args.includes('POST')) return { status: 0, stdout: JSON.stringify({ sha: '2'.repeat(40) }) };
     if (args[0] === 'api' && args[1].includes('/git/ref/')) return { status: 1, stderr: 'HTTP 404' };
-    if (args[0] === 'api') return assets === undefined ? { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' } : { status: 0, stdout: JSON.stringify({ assets, draft: false }) };
+    if (args[0] === 'api') return assets === undefined ? { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' } : { status: 0, stdout: JSON.stringify({ assets, draft: false, prerelease: kitManifest().version.includes('-'), tag_name: releaseTag(kitManifest().version) }) };
     return { status: 0, stdout: '', stderr: '' };
   };
   return { calls, run };
@@ -399,4 +404,37 @@ test('npm legacy transfer handling still rejects private inner contents and repo
     return true;
   });
   assert.equal(existsSync(destination), false);
+});
+
+
+test('trusted publication tools validate candidate versions independently of their checkout', t => {
+  const { directory, env, release } = fixture(t, releaseTargets([]), '0.2.0-preview.99');
+  assert.equal(validatePublication(directory, env).version, '0.2.0-preview.99');
+  const npm = prepareNpmRelease(directory, join(directory, 'npm-portable'), env);
+  assert.equal(npm.packages.at(-1).version, release.version);
+  assert.deepEqual(npm.source, release.source);
+});
+
+test('native SDK qualification requires installed communication, lifecycle and the matching source', t => {
+  const { directory, env, evidence, save } = fixture(t);
+  for (const field of ['version', 'protocolVersion', 'sourceCommit', 'target', 'sha256', 'lifecycle', 'typescriptConsumer', 'officeEnginesInstalled']) {
+    const changed = structuredClone(evidence);
+    delete changed.platforms.find(record => record.nativeInstalled).native.nativeRender[field];
+    save('verification.json', changed);
+    assert.throws(() => validatePublication(directory, env), /installed native-render evidence/);
+  }
+  for (const invalid of [{ version: '0.0.0' }, { protocolVersion: 2 }, { sourceCommit: '9'.repeat(40) },
+    { target: 'linux-x64' }, { sha256: 'invalid' }, { lifecycle: false }, { typescriptConsumer: false }, { officeEnginesInstalled: 1 }]) {
+    const changed = structuredClone(evidence);
+    Object.assign(changed.platforms.find(record => record.nativeInstalled).native.nativeRender, invalid);
+    save('verification.json', changed);
+    assert.throws(() => validatePublication(directory, env), /installed native-render evidence/);
+  }
+});
+
+test('each host qualification retains the candidate PR identity', t => {
+  const { directory, env, evidence, save } = fixture(t);
+  evidence.platforms[0].source = { ...evidence.source, pullRequest: 73 };
+  save('verification.json', evidence);
+  assert.throws(() => validatePublication(directory, env), /different release PR/);
 });

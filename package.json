@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/libreoffice-kit-workspace",
-  "version": "0.2.0-alpha3",
+  "version": "0.2.0-alpha4",
   "private": true,
   "type": "module",
   "license": "MPL-2.0",
@@ -23,7 +23,10 @@
     "test:adapter": "vitest run",
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc -b packages/entry",
-    "test:fuzz:geometry": "node --test test/runtime-editor-geometry.test.mjs"
+    "test:fuzz:geometry": "node --test test/runtime-editor-geometry.test.mjs",
+    "build:native-render": "node packages/native-render/scripts/build.mjs",
+    "test:native-render": "pnpm --dir packages/native-render test",
+    "stage:native-render": "node packages/native-render/scripts/stage.mjs"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",

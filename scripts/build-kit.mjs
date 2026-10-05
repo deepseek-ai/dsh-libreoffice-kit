@@ -1,5 +1,6 @@
 /** Build the Node API from this checkout for engine release rehearsals. */
 import { existsSync, mkdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { isMain, kitDirectory, kitManifest, root, tarballName } from './platform-matrix.mjs';
 import { npmEnvironment, pnpm } from './pack-utils.mjs';
@@ -19,6 +20,9 @@ export function buildKitSources() {
   const directory = kitDirectory();
   pnpm(['exec', 'tsc', '-b', join(directory, 'tsconfig.json')], { cwd: root });
   pnpm(['exec', 'tsdown'], { cwd: directory });
+  const sdk = spawnSync(process.execPath, [join(root, 'packages/native-render/scripts/stage.mjs'), '--sources-only'], { cwd: root, stdio: 'inherit' });
+  if (sdk.error) throw sdk.error;
+  assert(sdk.status === 0 && sdk.signal === null, 'Native render staging failed');
   for (const entry of BUILT_ENTRIES) assert(existsSync(join(directory, entry)), `The adapter build produced no ${entry}`);
   return { directory, manifest: kitManifest() };
 }

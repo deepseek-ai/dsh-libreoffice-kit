@@ -6,14 +6,14 @@
 
 二进制 `.doc`、`.xls`、`.ppt` 输入必须是 OLE 复合文档，例如 Office 97–2003 文件。不支持改后缀的 RTF/HTML 和 `.wps`。二进制输入的 `missingFonts` 为空，因为其字体表由 LibreOffice 读取，而不是由 OOXML 检查器读取。
 
-Node API 与各平台引擎独立指定版本。0.2.0-alpha3 候选版使用 macOS 和 Windows 引擎 0.2.0-alpha3，并保留未改动的 WASM 引擎 0.2.0-alpha2。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。
+Node API 与各平台引擎独立指定版本。0.2.0-alpha4 候选版使用 macOS 和 Windows 引擎 0.2.0-alpha4，并保留未改动的 WASM 引擎 0.2.0-alpha2。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。
 
 ## 安装与使用
 
-使用 Node.js 22.19.0 或更新版本。以下命令适用于已发布的 alpha3 包；未发布的候选包需先从源码构建并验证：
+使用 Node.js 22.19.0 或更新版本。以下命令适用于已发布的 alpha4 包；未发布的候选包需先从源码构建并验证：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha3
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha4
 ```
 
 npm 在 macOS/Windows ARM64 或 x64 上安装匹配的原生引擎，在 Linux 上安装共享 WASM 引擎。macOS 和 Windows 必须具有对应原生包；包缺失或无效时，`createConverter` 以 `unavailable` 拒绝，不会切换到 WASM。Linux 使用 WASM，除非显式安装了兼容的原生开发包。转换失败不会切换引擎。
@@ -137,3 +137,7 @@ Node WASM 的图像降采样使用 LibreOffice 的 CPU 图像过滤器。文本�
 - npm 安装使用按平台选择的可选包。自行打包引擎的应用需要保留所选包的完整内容，包括资源和许可声明。
 - Windows 需要系统安装与 Node.js 架构一致的 Microsoft Visual C++ v14 Redistributable（x64 或 ARM64）；包中不捆绑该运行库。Windows ARM64 引擎需要使用 ARM64 Node.js。
 - 预览版声明 macOS 和 Windows 的 ARM64、x64 原生引擎，以及供 Linux 使用的共享 Node WASM 引擎；其他原生平台仅保留开发构建配方。
+
+## 原生渲染 SDK
+
+`@deepseek-ai/libreoffice-kit/native-render` 提供独立的 Node 生产者、接收者和 C/C++ SDK，支持 macOS、Windows 的 x64/ARM64。不需要 LibreOffice 引擎时可使用 `--omit=optional` 安装。四套插件及静态库均随 Kit 主包分发。`./native-render/sdk` 描述源码与库路径，`./native-render/verify` 校验完整 SDK，`./native-render/examples/direct2d` 导出已编译的生产者示例。正常安装和运行不编译或下载原生代码。资源所有权与显式诊断构建见 [SDK 文档](../native-render/README.zh.md)。

@@ -113,7 +113,7 @@ if (!args.includes('--resume')) {
 if (args.includes('--configure-only')) process.exit(0);
 if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
   renderSdkFiles(root);
-  const sdk = join(root, 'engine/native/render-sdk');
+  const sdk = join(root, 'packages/native-render');
   const { buildWebGPU } = await import(pathToFileURL(join(sdk, 'scripts/build-webgpu.mjs')));
   const prefix = await buildWebGPU({ root: sdk, arch: platform.split('-')[1],
     output: join(build, 'dsh-webgpu'), cache: join(root, '.build/webgpu-cache'), jobs: Number(parallelism) });
@@ -149,13 +149,13 @@ if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
   renderSdkFiles(root);
   for (const [source, name] of [
     ['engine/native/editor-render.hxx', 'editor-render.hxx'],
-    ['engine/native/render-sdk/include/dsh_render.h', 'dsh_render.h'],
-    ['engine/native/render-sdk/include/dsh_webgpu.h', 'dsh_webgpu.h'],
-    ['engine/native/render-sdk/src/producer-internal.h', 'producer-internal.h'],
-    ['engine/native/render-sdk/src/transport.h', 'transport.h'],
-    ['engine/native/render-sdk/src/relay-transport.inc', 'relay-transport.inc'],
-    ['engine/native/render-sdk/src/transport.cc', 'dsh_render_transport.cxx'],
-    ['engine/native/render-sdk/src/producer.cc', 'dsh_render_producer.cxx'],
+    ['packages/native-render/include/dsh_render.h', 'dsh_render.h'],
+    ['packages/native-render/include/dsh_webgpu.h', 'dsh_webgpu.h'],
+    ['packages/native-render/src/producer-internal.h', 'producer-internal.h'],
+    ['packages/native-render/src/transport.h', 'transport.h'],
+    ['packages/native-render/src/relay-transport.inc', 'relay-transport.inc'],
+    ['packages/native-render/src/transport.cc', 'dsh_render_transport.cxx'],
+    ['packages/native-render/src/producer.cc', 'dsh_render_producer.cxx'],
   ]) {
     const contents = readFileSync(join(root, source), 'utf8');
     const destination = join(core, 'desktop/source/lib', name);

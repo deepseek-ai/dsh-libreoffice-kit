@@ -1,30 +1,107 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyReleaseSourceTag } from '../scripts/release-source-tag.mjs';
+import { releaseSource, resolveReleaseSource, validateReleaseSource, verifyReleaseSourceTag } from '../scripts/release-source-tag.mjs';
 import { sourceRepository } from '../scripts/platform-matrix.mjs';
 
-const tag = 'libreoffice-kit-v0.1.1';
-const source = { repository: sourceRepository, commit: '1'.repeat(40) };
-const ok = object => ({ status: 0, stdout: JSON.stringify({ object }) });
-
-for (const annotated of [false, true]) test(`${annotated ? 'annotated' : 'lightweight'} release tags identify the qualified source without writes`, () => {
+function fixture({ version = '0.2.0-alpha4', onMaster = false, annotated = false, draft = true } = {}) {
+  const source = releaseSource(version, '1'.repeat(40), onMaster ? undefined : 72);
+  const pr = { number: 72, state: 'open', draft, head: { sha: source.commit, ref: 'codex/candidate', repo: { full_name: sourceRepository } }, base: { repo: { full_name: sourceRepository } } };
+  const manifest = { name: '@deepseek-ai/libreoffice-kit', version };
+  const release = { id: 12, tag_name: source.tag, draft: false, prerelease: version.includes('-') };
   const calls = [];
-  const run = args => {
+  const read = args => {
     calls.push(args);
-    if (annotated && args[1].includes('/git/ref/')) return ok({ type: 'tag', sha: '2'.repeat(40) });
-    return ok({ type: 'commit', sha: source.commit });
+    assert.equal(args[0], 'api');
+    const path = args[1].slice(`repos/${sourceRepository}/`.length);
+    let value;
+    if (path === `git/ref/tags/${source.tag}`) value = { object: { type: annotated ? 'tag' : 'commit', sha: annotated ? '2'.repeat(40) : source.commit } };
+    else if (path === `git/tags/${'2'.repeat(40)}`) value = { object: { type: 'commit', sha: source.commit } };
+    else if (path === `contents/packages/entry/package.json?ref=${source.commit}`) value = { encoding: 'base64', content: Buffer.from(JSON.stringify(manifest)).toString('base64') };
+    else if (path === `compare/${source.commit}...master`) value = { status: onMaster ? 'ahead' : 'behind' };
+    else if (path === `commits/${source.commit}/pulls?per_page=100`) value = [pr];
+    else if (path === 'pulls/72') value = pr;
+    else if (path === `releases/tags/${source.tag}`) value = release;
+    else assert.fail(`Unexpected read: ${path}`);
+    return { status: 0, stdout: JSON.stringify(value) };
   };
-  verifyReleaseSourceTag(sourceRepository, tag, source, run);
-  assert.deepEqual(calls, [
-    ['api', `repos/${sourceRepository}/git/ref/tags/${tag}`],
-    ...(annotated ? [['api', `repos/${sourceRepository}/git/tags/${'2'.repeat(40)}`]] : []),
-  ]);
+  return { source, pr, manifest, release, calls, read };
+}
+
+for (const annotated of [false, true]) test(`${annotated ? 'annotated' : 'lightweight'} stable tags identify a master commit without writes`, () => {
+  const f = fixture({ version: '0.2.0', onMaster: true, annotated });
+  assert.deepEqual(verifyReleaseSourceTag(sourceRepository, f.source.tag, f.source, f.read), f.source);
+  assert.ok(f.calls.every(args => args.length === 2 && args[0] === 'api'));
+  assert.equal(f.calls.some(args => args[1].includes('/pulls')), false);
 });
 
-test('missing tags, inaccessible tags and different source commits reject publication', () => {
-  for (const result of [
-    { status: 1, stderr: 'HTTP 404' }, { status: 1, stderr: 'HTTP 403' },
-    ok({ type: 'commit', sha: '3'.repeat(40) }), ok({ type: 'tree', sha: source.commit }),
-  ]) assert.throws(() => verifyReleaseSourceTag(sourceRepository, tag, source, () => result), /failed|differs/);
-  assert.throws(() => verifyReleaseSourceTag('another/repository', tag, source, () => assert.fail('must reject before API access')), /repositories differ/);
+for (const draft of [false, true]) test(`${draft ? 'draft' : 'ready'} open same-repository PRs authorize exact prerelease sources`, () => {
+  const f = fixture({ draft });
+  assert.deepEqual(resolveReleaseSource(sourceRepository, f.source.tag, f.read), f.source);
+  assert.deepEqual(verifyReleaseSourceTag(sourceRepository, f.source.tag, f.source, f.read), f.source);
+});
+
+test('closed, cross-repository and moved PR heads cannot authorize an unpublished candidate', () => {
+  for (const change of [
+    pr => { pr.state = 'closed'; },
+    pr => { pr.head.repo.full_name = 'someone/fork'; },
+    pr => { pr.base.repo.full_name = 'someone/fork'; },
+    pr => { pr.head.sha = '2'.repeat(40); },
+  ]) {
+    const f = fixture();
+    change(f.pr);
+    assert.throws(() => verifyReleaseSourceTag(sourceRepository, f.source.tag, f.source, f.read), /open same-repository PR/);
+  }
+});
+
+test('stable releases outside master are rejected before inspecting PRs', () => {
+  const f = fixture({ version: '0.2.0', onMaster: true });
+  const read = args => args[1].includes('/compare/') ? { status: 0, stdout: '{"status":"behind"}' } : f.read(args);
+  assert.throws(() => resolveReleaseSource(sourceRepository, f.source.tag, read), /must belong to master/);
+  assert.equal(f.calls.some(args => args[1].includes('/pulls')), false);
+});
+
+test('candidate dispatch must identify master or the exact recorded PR branch and commit', () => {
+  const f = fixture();
+  for (const options of [
+    { dispatchRef: 'refs/heads/master', dispatchCommit: '9'.repeat(40) },
+    { dispatchRef: 'refs/heads/codex/candidate', dispatchCommit: f.source.commit },
+  ]) assert.deepEqual(resolveReleaseSource(sourceRepository, f.source.tag, f.read, options), f.source);
+  for (const options of [
+    { dispatchRef: 'refs/heads/other', dispatchCommit: f.source.commit },
+    { dispatchRef: 'refs/heads/codex/candidate', dispatchCommit: '9'.repeat(40) },
+    { dispatchRef: `refs/tags/${f.source.tag}`, dispatchCommit: f.source.commit },
+  ]) assert.throws(() => resolveReleaseSource(sourceRepository, f.source.tag, f.read, options), /exact candidate PR head/);
+});
+
+test('uploaded candidates retain their exact tag and prerelease classification', () => {
+  const f = fixture();
+  assert.deepEqual(resolveReleaseSource(sourceRepository, f.source.tag, f.read, { uploaded: true }), { ...f.source, releaseId: 12 });
+  for (const change of [{ draft: true }, { prerelease: false }, { tag_name: 'libreoffice-kit-v0.2.0-alpha3' }]) {
+    const value = fixture();
+    Object.assign(value.release, change);
+    assert.throws(() => resolveReleaseSource(sourceRepository, value.source.tag, value.read, { uploaded: true }), /Uploaded release identity/);
+  }
+});
+
+test('tag, version, source commit and recorded PR remain one identity', () => {
+  const f = fixture();
+  f.manifest.version = '0.2.0-alpha3';
+  assert.throws(() => verifyReleaseSourceTag(sourceRepository, f.source.tag, f.source, f.read), /package version differ/);
+  const other = fixture();
+  for (const source of [
+    { ...other.source, commit: '2'.repeat(40) }, { ...other.source, pullRequest: undefined },
+    { ...other.source, tag: 'libreoffice-kit-v0.2.0-alpha3' }, { ...other.source, repository: 'another/repository' },
+  ]) assert.throws(() => verifyReleaseSourceTag(sourceRepository, other.source.tag, source, other.read), /differs/);
+  assert.throws(() => validateReleaseSource(undefined, other.source.version, other.source.commit), /identity differs/);
+});
+
+test('ambiguous PRs and failed reads never grant publication access', () => {
+  const f = fixture();
+  assert.throws(() => resolveReleaseSource(sourceRepository, f.source.tag, args => args[1].includes('/pulls?')
+    ? { status: 0, stdout: JSON.stringify([f.pr, { ...f.pr, number: 73 }]) } : f.read(args)), /one open/);
+  for (const status of [401, 403, 404, 500])
+    assert.throws(() => verifyReleaseSourceTag(sourceRepository, f.source.tag, f.source, () => ({ status: 1, stderr: `HTTP ${status}` })), /failed/);
+  assert.throws(() => resolveReleaseSource('another/repository', f.source.tag, () => assert.fail('no API access')), /repositories differ/);
+  for (const version of ['0.2.0-alpha..4', '../0.2.0', '0.2.0+metadata', '01.2.0'])
+    assert.throws(() => resolveReleaseSource(sourceRepository, `libreoffice-kit-v${version}`, () => assert.fail('no API access')), /exact Kit release tag/);
 });

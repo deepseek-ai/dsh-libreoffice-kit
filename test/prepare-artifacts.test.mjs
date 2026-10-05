@@ -59,6 +59,10 @@ function fixture(t, platform = 'darwin-arm64') {
   mkdirSync(directory);
   cpSync(join(root, 'engine'), join(repo, 'engine'), { recursive: true,
     filter: file => file !== join(root, 'engine/core') && !file.includes('/reference/') });
+  for (const file of renderSdkFiles(root)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true });
+    cpSync(join(root, file), join(repo, file));
+  }
   writeFileSync(join(repo, 'core-source.json'), JSON.stringify(source));
   mkdirSync(join(repo, 'scripts'));
   for (const file of ['build-native.mjs', 'stage-native.mjs', 'slim-native.mjs']) cpSync(join(root, 'scripts', file), join(repo, 'scripts', file));
