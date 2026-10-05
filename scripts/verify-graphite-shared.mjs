@@ -137,13 +137,14 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
             await writeFile(dir + '/paused-resized.bgra', resized.pixels);
             await transport.request({ op: 'presentation', action: 'pause', paused: false });
             await transport.request({ op: 'presentation', action: 'resize', pixelWidth: 960, pixelHeight: 540 });
+            const resumedUntil = Date.now() + 5000;
             let endpoint;
             do {
                 endpoint = await frame();
                 if (endpoint.pixel[2] < 20)
                     break;
                 await new Promise(r => setTimeout(r, 10));
-            } while (Date.now() < until);
+            } while (Date.now() < resumedUntil);
             assert(endpoint.pixel[2] < 20 && endpoint.pixel[0] > 240, 'Fade reaches blue endpoint');
             for (const [id] of held) receiver.release(id);
             held.clear();
