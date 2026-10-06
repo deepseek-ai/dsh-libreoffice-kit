@@ -8,6 +8,7 @@ import type { NativeRenderEvent } from '@deepseek-ai/libreoffice-kit/native-rend
  * @param event - Native receiver delivery whose credit is transferred to this operation.
  * @param metadata - Application metadata forwarded unchanged to the renderer.
  * @param release - Return this delivery's credit after every Electron reference is released.
+ * @param onFailure - Synchronously stop new producer I/O on failure, before references or credit can return.
  * @returns Completion of transport submission; GPU ownership may outlive this promise.
  */
 export async function sendNativeFrame(
@@ -15,6 +16,7 @@ export async function sendNativeFrame(
   event: Extract<NativeRenderEvent, { type: 'frame' }>,
   metadata: unknown,
   release: () => void,
+  onFailure: (error: unknown) => void,
 ): Promise<void> {
   let imported: Electron.SharedTextureImported | undefined
   try {
@@ -28,6 +30,9 @@ export async function sendNativeFrame(
       allReferencesReleased: release,
     })
     await sharedTexture.sendSharedTexture({ frame, importedSharedTexture: imported }, metadata)
+  } catch (error) {
+    onFailure(error)
+    throw error
   } finally {
     if (imported === undefined) release()
     else imported.release()

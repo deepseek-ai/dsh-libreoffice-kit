@@ -62,7 +62,10 @@ async function until(predicate, label) {
         sourceKeyedMutex: event.sourceKeyedMutex };
       void sendNativeFrame(win.webContents.mainFrame, event, metadata, () => {
         report.released.push(event.frameId); receiver.release(event.deliveryId);
-      }).catch(error => report.errors.push(error.stack));
+      }, error => {
+        report.errors.push(error.stack);
+        void receiver.close().catch(closeError => report.errors.push(closeError.stack));
+      }).catch(error => { /* The failure callback records the error before releasing the delivery. */ });
     }
   });
   producer = sdk.createProducer({ endpoint: receiver.endpoint, maxPendingOperations: 4, operationTimeoutMs: 15000 }, event => {

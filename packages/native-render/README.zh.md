@@ -80,7 +80,7 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_render_sur
 
 `NativeFrameDisplay.present()` 接管帧租约，在绘制或拒绝后释放。隐藏文档等待恢复可见；代次变化或销毁会取消等待。所属应用另行更新生产者的可见性。移除画布前先销毁 display。原生窗口占位元素不创建画布上下文，只跟踪几何和裁剪；HTML 控件覆盖时应隐藏子窗口。
 
-`@deepseek-ai/libreoffice-kit/native-render/electron` 为 Electron Main 导出 `detectNativeRenderAdapter` 和 `sendNativeFrame`。适配器探测在指定期限内观察 Chromium 导出的纹理。应用验证接收方和帧元数据后，`sendNativeFrame` 接管交付信用，直至提交失败或 Electron 释放最后一个 GPU 引用。其完成不代表 GPU 已释放。
+`@deepseek-ai/libreoffice-kit/native-render/electron` 为 Electron Main 导出 `detectNativeRenderAdapter` 和 `sendNativeFrame`。适配器探测在指定期限内观察 Chromium 导出的纹理。应用验证接收方和帧元数据后，`sendNativeFrame` 接管交付信用，直至提交失败或 Electron 释放最后一个 GPU 引用。其完成不代表 GPU 已释放。必需的失败回调在 Main 释放导入引用或归还交付信用前同步停止生产者 I/O；随后提交 Promise 拒绝。
 
 `@deepseek-ai/libreoffice-kit/native-render/electron/preload` 为沙箱 preload 导出 `createNativeTextureReceiver`。打包此入口时将 Electron 保持为外部依赖，并在启动生产前安装文档唯一的接收器。每个视图最多注册一个监听器。取消订阅和撤销只停止未来交付；消费者显式释放前仍持有已交付租约。无消费者、提取帧失败或监听器抛错均会释放导入纹理。调用方负责 IPC 鉴权和应用生命周期。
 

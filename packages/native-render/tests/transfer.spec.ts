@@ -23,7 +23,7 @@ test.each(['darwin', 'win32'])('forwards %s textures and metadata while retainin
   const release = vi.fn(), imported = { release: vi.fn() } as Partial<Electron.SharedTextureImported>
   state.import.mockReturnValue(imported as Electron.SharedTextureImported)
   const metadata = { viewId: 'view', sourceKeyedMutex: true }
-  await sendNativeFrame(frame, event, metadata, release)
+  await sendNativeFrame(frame, event, metadata, release, vi.fn())
   expect(state.import.mock.calls[0]![0].textureInfo).toEqual({
     handle: platform === 'darwin' ? { ioSurface: event.handle } : { ntHandle: event.handle }, pixelFormat: 'bgra',
     codedSize: { width: 2, height: 2 }, colorSpace: { primaries: 'bt709', transfer: 'srgb', matrix: 'rgb', range: 'full' },
@@ -37,7 +37,7 @@ test.each(['darwin', 'win32'])('forwards %s textures and metadata while retainin
 test('failed import returns the credit without dispatching a texture', async () => {
   const release = vi.fn()
   state.import.mockImplementation(() => { throw new Error('import failed') })
-  await expect(sendNativeFrame(frame, event, {}, release)).rejects.toThrow('import failed')
+  await expect(sendNativeFrame(frame, event, {}, release, vi.fn())).rejects.toThrow('import failed')
   expect(release).toHaveBeenCalledOnce(); expect(state.send).not.toHaveBeenCalled()
 })
 
@@ -45,8 +45,26 @@ test('failed transfer releases the Main reference while GPU references retain th
   const release = vi.fn(), imported = { release: vi.fn() } as Partial<Electron.SharedTextureImported>
   state.import.mockReturnValue(imported as Electron.SharedTextureImported)
   state.send.mockRejectedValue(new Error('transfer failed'))
-  await expect(sendNativeFrame(frame, event, {}, release)).rejects.toThrow('transfer failed')
+  await expect(sendNativeFrame(frame, event, {}, release, vi.fn())).rejects.toThrow('transfer failed')
   expect(imported.release).toHaveBeenCalledOnce(); expect(release).not.toHaveBeenCalled()
   state.import.mock.calls[0]![0].allReferencesReleased!()
   expect(release).toHaveBeenCalledOnce()
+})
+
+// A timeout may leave no renderer reference, so dropping Main's reference can immediately recycle the surface.
+test.each(['import', 'send'] as const)('reports %s failure before returning a reusable texture credit', async phase => {
+  const order: string[] = []
+  const failure = new Error('transport failed')
+  if (phase === 'import') state.import.mockImplementation(() => { throw failure })
+  else {
+    state.import.mockImplementation(options => ({ release: () => { options.allReferencesReleased!() } }) as Electron.SharedTextureImported)
+    state.send.mockRejectedValue(failure)
+  }
+  const operation = sendNativeFrame(frame, event, {}, () => { order.push('released') }, error => {
+    expect(error).toBe(failure)
+    order.push('stopped')
+  })
+  if (phase === 'import') expect(order).toEqual(['stopped', 'released'])
+  await expect(operation).rejects.toThrow(failure)
+  expect(order).toEqual(['stopped', 'released'])
 })
