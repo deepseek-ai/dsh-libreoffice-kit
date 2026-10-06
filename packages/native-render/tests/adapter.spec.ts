@@ -2,13 +2,15 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { NativeAdapterId } from '../index.js'
-const f = vi.hoisted(() => ({ hardwareAcceleration: true, failure: undefined as 'construction' | 'navigation' | undefined, windows: [] as Array<{ webContents: EventEmitter; destroy: () => void }> }))
+const f = vi.hoisted(() => ({
+  gpuInfo: vi.fn<() => Promise<unknown>>(() => Promise.resolve({ auxAttributes: { displayType: 'ANGLE_D3D11' } })),
+  compositing: 'enabled', windowCreated: undefined as (() => void) | undefined, hardwareAcceleration: true, failure: undefined as 'construction' | 'navigation' | undefined, windows: [] as Array<{ webContents: EventEmitter; destroy: () => void }> }))
 vi.mock('electron', () => ({
-  app: { isHardwareAccelerationEnabled: () => f.hardwareAcceleration },
+  app: { getGPUInfo: f.gpuInfo, isHardwareAccelerationEnabled: () => f.hardwareAcceleration, getGPUFeatureStatus: () => ({ gpu_compositing: f.compositing }) },
   BrowserWindow: class extends EventEmitter {
     closed = false
     webContents = Object.assign(new EventEmitter(), { loadURL: vi.fn(async () => {}) })
-    constructor() { super(); if (f.failure === 'construction') throw new Error('no window'); f.windows.push(this) }
+    constructor() { super(); if (f.failure === 'construction') throw new Error('no window'); f.windows.push(this); f.windowCreated?.() }
     isDestroyed() { return this.closed }
     destroy = vi.fn(() => { this.closed = true; this.emit('closed') })
     loadURL = vi.fn(async () => { if (f.failure === 'navigation') throw new Error('load failed') })
@@ -21,19 +23,29 @@ afterEach(() => {
   f.windows.length = 0
   f.failure = undefined
   f.hardwareAcceleration = true
+  f.compositing = 'enabled'
+  f.windowCreated = undefined
+  f.gpuInfo.mockReset().mockResolvedValue({ auxAttributes: { displayType: 'ANGLE_D3D11' } })
   vi.restoreAllMocks()
   Object.defineProperty(process, 'platform', platform)
   vi.useRealTimers()
 })
-function start() {
+function begin() {
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
   const controller = new AbortController()
   const getAdapter = vi.fn<() => NativeAdapterId | null>(() => '0:123' as NativeAdapterId)
   const result = detectNativeRenderAdapter(getAdapter, 100, controller.signal)
-  return { controller, getAdapter, result, window: f.windows[0]! }
+  return { controller, getAdapter, result }
+}
+async function start() {
+  const created = new Promise<void>(resolve => { f.windowCreated = resolve })
+  const probe = begin()
+  await created
+  f.windowCreated = undefined
+  return { ...probe, window: f.windows[0]! }
 }
 it('uses the exported texture identity and releases it before resolving', async () => {
-  const f = start(), release = vi.fn(), handle = Buffer.alloc(8)
+  const f = await start(), release = vi.fn(), handle = Buffer.alloc(8)
   f.window.webContents.emit('paint', { texture: { textureInfo: { handle: { ntHandle: handle } }, release } })
   expect(await f.result).toBe('0:123')
   expect(f.getAdapter).toHaveBeenCalledWith(handle)
@@ -41,7 +53,7 @@ it('uses the exported texture identity and releases it before resolving', async 
   expect(f.window.destroy).toHaveBeenCalledOnce()
 })
 it('retries an unknown handle once with a fresh window', async () => {
-  const f = start(), firstRelease = vi.fn(), secondRelease = vi.fn()
+  const f = await start(), firstRelease = vi.fn(), secondRelease = vi.fn()
   f.getAdapter.mockReturnValueOnce(null)
   f.window.webContents.emit('paint', { texture: { textureInfo: { handle: { ntHandle: Buffer.alloc(8) } }, release: firstRelease } })
   await Promise.resolve()
@@ -66,9 +78,101 @@ it('reports disabled hardware acceleration without constructing an offscreen win
   expect(getAdapter).not.toHaveBeenCalled()
 })
 
+it('waits for complete GPU information before reading the compositor status', async () => {
+  let ready!: (value: unknown) => void
+  f.gpuInfo.mockImplementation(() => new Promise(resolve => { ready = resolve }))
+  f.hardwareAcceleration = false
+  f.compositing = 'disabled_software'
+  const created = new Promise<void>(resolve => { f.windowCreated = resolve })
+  const probe = begin()
+  try {
+    expect(windows()).toHaveLength(0)
+    expect(f.gpuInfo).toHaveBeenCalledWith('complete')
+    f.hardwareAcceleration = true
+    f.compositing = 'enabled'
+    ready({ auxAttributes: { displayType: 'ANGLE_D3D11' } })
+    await created
+    expect(windows()).toHaveLength(1)
+  } finally { probe.controller.abort(); await probe.result }
+})
+
+it.each([null, {}, { auxAttributes: null }, { auxAttributes: 1 }, { auxAttributes: {} },
+  { auxAttributes: { displayType: 'ANGLE_VULKAN' } }])('rejects GPU information without the Direct3D11 texture backend: %j', async info => {
+  f.gpuInfo.mockResolvedValue(info)
+  const probe = begin()
+  expect(await probe.result).toBeNull()
+  expect(windows()).toHaveLength(0)
+})
+
+it('rejects software compositing before allocating an offscreen window', async () => {
+  f.compositing = 'disabled_software'
+  const probe = begin()
+  expect(await probe.result).toBeNull()
+  expect(windows()).toHaveLength(0)
+})
+
+it('returns unavailable when GPU information collection rejects', async () => {
+  f.gpuInfo.mockRejectedValue(new Error('GPU process unavailable'))
+  const probe = begin()
+  expect(await probe.result).toBeNull()
+  expect(windows()).toHaveLength(0)
+})
+
+it.each(['cancel', 'timeout'] as const)('ignores GPU initialization that finishes after %s', async reason => {
+  vi.useFakeTimers()
+  let ready!: (value: unknown) => void
+  f.gpuInfo.mockImplementation(() => new Promise(resolve => { ready = resolve }))
+  const probe = begin()
+  if (reason === 'cancel') probe.controller.abort()
+  else await vi.advanceTimersByTimeAsync(100)
+  expect(await probe.result).toBeNull()
+  ready({ auxAttributes: { displayType: 'ANGLE_D3D11' } })
+  await Promise.resolve()
+  expect(windows()).toHaveLength(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('includes GPU initialization in the detection deadline', async () => {
+  vi.useFakeTimers()
+  let ready!: (value: unknown) => void
+  f.gpuInfo.mockImplementation(() => new Promise(resolve => { ready = resolve }))
+  const created = new Promise<void>(resolve => { f.windowCreated = resolve })
+  const probe = begin()
+  await vi.advanceTimersByTimeAsync(60)
+  ready({ auxAttributes: { displayType: 'ANGLE_D3D11' } })
+  await created
+  await vi.advanceTimersByTimeAsync(40)
+  expect(await probe.result).toBeNull()
+  expect(windows()).toHaveLength(1)
+  expect(windows()[0]!.destroy).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('handles GPU information rejection after cancellation without reviving detection', async () => {
+  let reject!: (error: Error) => void
+  f.gpuInfo.mockImplementation(() => new Promise((_resolve, fail) => { reject = fail }))
+  const probe = begin()
+  probe.controller.abort()
+  expect(await probe.result).toBeNull()
+  reject(new Error('GPU exited after cancellation'))
+  await Promise.resolve()
+  expect(windows()).toHaveLength(0)
+})
+
+it.each([false, true])('releases a window cancelled during construction (already closed: %s)', async alreadyClosed => {
+  const probe = begin()
+  f.windowCreated = () => {
+    if (alreadyClosed) windows()[0]!.destroy()
+    probe.controller.abort()
+  }
+  expect(await probe.result).toBeNull()
+  expect(windows()).toHaveLength(1)
+  expect(windows()[0]!.destroy).toHaveBeenCalledOnce()
+})
+
 it.each(['gpu-exit', 'missing-handle', 'inspection-error'] as const)('returns unavailable after two %s attempts', async (reason) => {
   vi.useFakeTimers()
-  const f = start()
+  const f = await start()
   for (let attempt = 0; attempt < 2; attempt++) {
     const window = windows()[attempt]!, release = vi.fn()
     if (reason === 'gpu-exit') window.webContents.emit('render-process-gone')
@@ -87,7 +191,7 @@ it.each(['gpu-exit', 'missing-handle', 'inspection-error'] as const)('returns un
 
 it('bounds both timed-out attempts by one control deadline', async () => {
   vi.useFakeTimers()
-  const f = start()
+  const f = await start()
   await vi.advanceTimersByTimeAsync(50)
   expect(windows()).toHaveLength(2)
   await vi.advanceTimersByTimeAsync(50)
@@ -98,7 +202,7 @@ it('bounds both timed-out attempts by one control deadline', async () => {
 
 it.each(['first', 'retry', 'between'] as const)('cancellation during %s prevents later attempts and releases its window', async (phase) => {
   vi.useFakeTimers()
-  const f = start()
+  const f = await start()
   if (phase === 'retry') await vi.advanceTimersByTimeAsync(50)
   if (phase === 'between') f.window.webContents.emit('render-process-gone')
   f.controller.abort()
@@ -121,12 +225,12 @@ it('does not probe macOS or an already-cancelled request', async () => {
 
 it.each(['construction', 'navigation'] as const)('returns unavailable and cleans up after %s failure', async (failure) => {
   f.failure = failure
-  const probe = start()
+  const probe = begin()
   expect(await probe.result).toBeNull()
   expect(windows().every(window => vi.mocked(window.destroy).mock.calls.length === 1)).toBe(true)
 })
 it('ignores paint notifications without a shared texture', async () => {
-  const probe = start()
+  const probe = await start()
   probe.window.webContents.emit('paint', {})
   expect(probe.getAdapter).not.toHaveBeenCalled()
   probe.controller.abort()
