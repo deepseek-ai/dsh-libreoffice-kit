@@ -22,7 +22,7 @@ test('engine streaming skips unchanged frames without losing pending changes', {
   const library = join(output, 'render.node');
   const args = process.platform === 'win32'
     ? ['/nologo', '/std:c++17', '/O2', '/EHsc', '/MD', '/D_WIN32_WINNT=0x0602', '/Iinclude', '/Isrc', `/I${nodeInclude}`,
-      '/DNAPI_VERSION=8', '/DNODE_GYP_MODULE_NAME=dsh_render', '/LD', ...sources, 'src/window-presentation.cc', 'src/win-delay-load.cc',
+      '/DNAPI_VERSION=8', '/DNODE_GYP_MODULE_NAME=dsh_render', '/LD', ...sources, 'src/win-delay-load.cc',
       `/Fo${temporary}/`, '/link', '/DELAYLOAD:node.exe', 'delayimp.lib', `/OUT:${library}`,
       process.env.DSH_NODE_LIB, 'd3d11.lib', 'dxgi.lib', 'advapi32.lib', 'bcrypt.lib', 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'ole32.lib', 'windowscodecs.lib']
     : ['-std=c++17', '-O2', '-fPIC', '-Iinclude', '-Isrc', `-I${nodeInclude}`, '-DNAPI_VERSION=8',

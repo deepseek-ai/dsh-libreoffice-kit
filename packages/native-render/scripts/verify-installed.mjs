@@ -17,8 +17,6 @@ const sdkFile = fileURLToPath(import.meta.resolve('@deepseek-ai/libreoffice-kit/
 const directory = dirname(sdkFile);
 const { verifyNativeRenderPrebuilds } = await import('@deepseek-ai/libreoffice-kit/native-render/verify');
 const identity = await verifyNativeRenderPrebuilds(directory, { version });
-const { createDirect2DProducer } = await import('@deepseek-ai/libreoffice-kit/native-render/examples/direct2d');
-assert.equal(typeof createDirect2DProducer, 'function');
 assert.equal(target, process.platform + '-' + process.arch, 'Installed SDK lifecycle requires the target host');
 const { createBudget, createReceiver, createProducer } = await import('@deepseek-ai/libreoffice-kit/native-render');
 let producer;

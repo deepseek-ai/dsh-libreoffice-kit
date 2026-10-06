@@ -33,7 +33,7 @@ if (process.platform === 'darwin') {
   const nodeLib = process.env.DSH_NODE_LIB;
   if (!nodeLib) throw new Error('Set DSH_NODE_LIB to the matching Node node.lib');
   const common = ['/nologo', '/std:c++17', '/O2', '/EHsc', '/MD', '/D_WIN32_WINNT=0x0602', '/Iinclude', '/Isrc'];
-  run('cl', [...common, '/I' + nodeInclude, '/DNAPI_VERSION=8', '/DNODE_GYP_MODULE_NAME=dsh_render', '/LD', '/Fo' + output + '/', 'src/receiver.cc', 'src/node-producer.cc', 'src/producer.cc', 'src/transport.cc', 'src/window-presentation.cc', 'src/win-delay-load.cc', '/link', '/DELAYLOAD:node.exe', 'delayimp.lib', '/OUT:' + resolve(output, 'render.node'), nodeLib, 'd3d11.lib', 'dxgi.lib', 'advapi32.lib', 'bcrypt.lib', 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'ole32.lib', 'windowscodecs.lib']);
+  run('cl', [...common, '/I' + nodeInclude, '/DNAPI_VERSION=8', '/DNODE_GYP_MODULE_NAME=dsh_render', '/LD', '/Fo' + output + '/', 'src/receiver.cc', 'src/node-producer.cc', 'src/producer.cc', 'src/transport.cc', 'src/win-delay-load.cc', '/link', '/DELAYLOAD:node.exe', 'delayimp.lib', '/OUT:' + resolve(output, 'render.node'), nodeLib, 'd3d11.lib', 'dxgi.lib', 'advapi32.lib', 'bcrypt.lib']);
   for (const source of ['producer', 'transport']) run('cl', [...common, '/c', `src/${source}.cc`, '/Fo' + resolve(output, `${source}.obj`)]);
   run('lib', ['/nologo', '/OUT:' + resolve(output, 'dsh_render_sdk.lib'), resolve(output, 'producer.obj'), resolve(output, 'transport.obj')]);
 } else throw new Error(`Unsupported native render platform ${platform}`);

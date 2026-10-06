@@ -22,18 +22,6 @@ shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等�
 
 `send(json)` 将控制消息加入有界队列，不让 Main 阻塞于原生 I/O。生产者消息以 `message` 事件到达。除端点凭据外还验证操作系统提供的对端身份。接收端只接受一个生产者连接且不能重新绑定。发生错误时消费者应终止或替换该连接。交付前丢弃的帧释放其原生资源；已交付帧在连接关闭后仍需显式释放。
 
-## Windows 原生子窗口
-
-不透明视口可以选择 `presentation: 'native-window'`，传入 `parentWindow: browserWindow.getNativeWindowHandle()` 和 `displayAdapter: null`。接收端在父窗口的 UI 线程上创建子 HWND，生产者永远不会接收它。`setGeometry({ x, y, width, height, clip, visible })` 用父窗口客户区物理像素提供完整视口和交集裁剪矩形。定位不等待 GPU 工作。鼠标命中测试穿透至同线程的 Chromium 子窗口，消费者保留现有 DOM 输入处理。
-
-子窗口覆盖其可见矩形中的全部 HTML。它适用于全屏放映和没有 HTML 覆盖层的视口；Office 编辑、HTML 选区和 HTML 光标视图继续使用 shared-texture。HTML 放映控件与其重叠时隐藏子窗口。HWND swapchain 不透明（`DXGI_ALPHA_MODE_IGNORE`），预乘 BGRA 保持原样，但不支持与 HTML 逐像素透明混合。需要包含子窗口的页面截图或 GIF 应使用操作系统采集；Electron `capturePage` 不包含它。
-
-`QueryDisplayConfig` 选择驱动子窗口所在显示器的适配器，与 Electron 的 GPU 无关。工作线程使用双缓冲 flip-discard swapchain，最大帧延迟为一帧，并由帧延迟可等待对象驱动。同卡源复制和跨卡读回在 GPU fence 完成后归还生产者信用；目标图像和后台缓冲区的复用仍等待 GPU 与 flip 完成。该后端要求 `framePolicy: 'latest'`，省略时自动选择，显式 `ordered` 会被拒绝。呈现进行期间最多等待一张准备好的图像。
-
-原生子窗口容量为 `N + 5` 帧：最多 `N` 张生产者表面、一张保留图像、两张 flip 缓冲区和两个源暂存槽。同卡也预留暂存容量，因此移动到另一显示适配器时无需增加生产者信用或超出已预留的池。每帧上限为 `maxBytes / (N + 5)`。切换显示卡时先等旧 flip 完成并回收其缓冲区，再通过临时暂存转移保留图像，最后创建新 swapchain；无需生产者重新发布。隐藏或最小化时停止呈现和消费新源帧，恢复时复用保留图像。遮挡通知负责唤醒暂停的 swapchain，不进行空闲轮询。
-
-`presented` 事件包含帧元数据及源卡、呈现卡 ID，不携带句柄或释放租约。它表示 `Present` 接受了该图像，不代表物理扫描输出完成。`capture()` 同时只允许一个请求，返回 PNG `image` Buffer 及保留的成功呈现帧元数据。正在处理的替换图像完成呈现后才会被捕获，等待受请求发起时的 `readbackTimeoutMs` 截止时间约束。没有可用图像或超过截止时间时，截图请求失败。GPU 读回及 WIC 编码在原生工作线程执行。截图在帧池预算之外增加一张有界暂存图像及编码器、PNG 存储；它按需执行，不是逐帧显示路径。
-
 ## Node/TypeScript 生产者
 
 在所属 Node 进程中，从 `@deepseek-ai/libreoffice-kit/native-render` 导入 `createProducer`。将接收端绑定至该 Node 进程的 PID；进程内插件使用 `process.pid`。传入私有端点、`maxPendingOperations`、`operationTimeoutMs` 及可选原生引擎描述符。等待 `ready`，并在所属插件的销毁流程中注册显式 `close()`。[TypeScript API](index.d.ts) 定义操作和资源所有权。
@@ -46,7 +34,7 @@ CPU 上传借用非共享的 Node Buffer，直到返回的 promise 完成。在�
 
 持续 GPU 渲染需要提供由另一 Node addon 通过 [dsh_render_node.h](include/dsh_render_node.h) 导出的引擎。[引擎回调](include/dsh_render_engine.h) 在生产者工作线程上串行运行，描述符保留至引擎销毁。`render` 借用已获取的原生纹理，并在返回前释放导入对象。Windows 回调在所提供设备的即时上下文上排队命令，由 SDK 持有 key 0；回调不得重复获取该锁。macOS 回调在返回前完成 GPU 工作。两者都须遵守取消回调。第三方回调必须及时返回；SDK 无法抢占任意引擎代码。引擎创建、更新和销毁不得调用 JavaScript。
 
-`start({ width, height, generation, frameIntervalMs })` 在原生代码中持续渲染；`update(json, inputSequence)` 批量更新引擎状态，`stop()` 停止新帧。帧间隔包含渲染耗时，支持 `1000 / 60` 等小数；已过的截止时刻会被跳过，不会突发补帧。启动前必须释放手动租约。帧元数据包含请求 ID、视口代次、修订号和最新应用的输入序列。[Direct2D 适配器](examples/direct2d/engine.cc) 与 [Node 导出](examples/direct2d/addon.cc) 在共享 GPU 纹理上绘制，并与 C 对照使用同一引擎。它是渲染适配示例，不是应用启动入口。
+`start({ width, height, generation, frameIntervalMs })` 在原生代码中持续渲染；`update(json, inputSequence)` 批量更新引擎状态，`stop()` 停止新帧。帧间隔包含渲染耗时，支持 `1000 / 60` 等小数；已过的截止时刻会被跳过，不会突发补帧。启动前必须释放手动租约。帧元数据包含请求 ID、视口代次、修订号和最新应用的输入序列。
 
 引擎 ABI v2 在获取表面前增加 `prepare`：有变化返回 1，无变化返回 0，失败返回 -1。无变化的帧不获取、不提交，也不消耗信用。已声明的变化在等待信用期间保持待处理；准备工作继续按流的节奏执行，新更新也可以替换信用到达后要绘制的状态。启动和调整尺寸强制生成一帧，更新会让下一次变化检查立即具备执行条件。ABI v1 保持持续渲染；Node 手动调用方通过不获取、不提交来跳过一帧。手动 `surface.render()` 不调用 `prepare`。
 
@@ -72,13 +60,13 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_render_sur
 
 在目标平台运行 `node scripts/build.mjs`，并提供完整且匹配的 Node 头文件。SDK 版本读取公开 Kit 包元数据。需要时显式设置 `DSH_NODE_INCLUDE`；Windows 还需要开发者工具链环境和 `DSH_NODE_LIB`。构建产出预编译 Node-API 插件、静态 SDK 及 SHA-256 回执。正常安装不调用编译器。公开 Kit 打包必须包含同一源码提交的四个平台，不能打包局部产物。校验同时检查插件和静态库架构、二进制和源码哈希、版本及协议。Desktop 运行时仅保留目标平台插件和必要元数据、许可证。
 
-构建后在本目录运行 `pnpm test`。测试沿用串行范围，覆盖 C 传输、Node 生产者、异步关闭及 Worker 终止。`DSH_NATIVE_RENDER_PACKAGE_ROOT` 可选择已安装 SDK，`DSH_NATIVE_RENDER_DIAGNOSTICS` 可将失败诊断保留到包外目录。Windows 子窗口测试使用本包声明的 Electron 测试依赖，并需要无遮挡的交互桌面；另一个窗口冒烟测试加载未经修改的已安装 addon，无需编译夹具，检查呈现、保留图像捕获、恢复、替换接收者和关闭。托管 ARM64 环境先清理首次登录界面，本地测试不会关闭其他应用。性能及 Electron 共享纹理导入仍需实际 GPU 验证。
+构建后在本目录运行 `pnpm test`。测试沿用串行范围，覆盖 C 传输、Node 生产者、异步关闭及 Worker 终止。`DSH_NATIVE_RENDER_PACKAGE_ROOT` 可选择已安装 SDK，`DSH_NATIVE_RENDER_DIAGNOSTICS` 可将失败诊断保留到包外目录。性能及 Electron 共享纹理导入仍需实际 GPU 验证。
 
 ## 浏览器与 Electron 呈现
 
-`@deepseek-ai/libreoffice-kit/native-render/browser` 导出 `NativeFrameDisplay`、`createNativeFramePainter`、`createNativeWindowPainter` 及其类型。导入此入口不会加载 Electron、Office 或原生 addon，也不会分配图形资源。泛型视图标识保留应用定义的字符串类型。原生窗口桥接仅提供几何、捕获和错误观察；应用负责视图创建、鉴权、生产者控制和输入仲裁。
+`@deepseek-ai/libreoffice-kit/native-render/browser` 导出 `NativeFrameDisplay`、`createNativeFramePainter` 及其类型。导入此入口不会加载 Electron、Office 或原生 addon，也不会分配图形资源。泛型视图标识保留应用定义的字符串类型。应用负责视图创建、鉴权、生产者控制和输入仲裁。
 
-`NativeFrameDisplay.present()` 接管帧租约，在绘制或拒绝后释放。隐藏文档等待恢复可见；代次变化或销毁会取消等待。所属应用另行更新生产者的可见性。移除画布前先销毁 display。原生窗口占位元素不创建画布上下文，只跟踪几何和裁剪；HTML 控件覆盖时应隐藏子窗口。
+`NativeFrameDisplay.present()` 接管帧租约，在绘制或拒绝后释放。隐藏文档等待恢复可见；代次变化或销毁会取消等待。所属应用另行更新生产者的可见性。移除画布前先销毁 display。
 
 `@deepseek-ai/libreoffice-kit/native-render/electron` 为 Electron Main 导出 `detectNativeRenderAdapter` 和 `sendNativeFrame`。适配器探测在同一指定期限内等待 Chromium 完整 GPU 信息，并观察其导出的 Direct3D11 纹理。不支持的后端或软件合成模式会返回 `null`，不创建离屏窗口。取消操作同时覆盖 GPU 初始化和窗口构造。应用验证接收方和帧元数据后，`sendNativeFrame` 接管交付信用，直至提交失败或 Electron 释放最后一个 GPU 引用。其完成不代表 GPU 已释放。必需的失败回调在 Main 释放导入引用或归还交付信用前同步停止生产者 I/O；随后提交 Promise 拒绝。
 
@@ -86,8 +74,8 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_render_sur
 
 ## 分发
 
-公开 Kit 包独立提供 Node SDK、SDK 元数据、校验器、browser 和 Electron 入口。`./native-render/examples/direct2d` 导出编译后的 Direct2D 生产者；`./native-render/examples/node-producer` 和 `./native-render/examples/electron-baseline` 定位可执行诊断示例。以 SDK JSON 所在目录为根解析 `header`、`sources` 和 `staticLibraries[target]`。原生渲染无需 LibreOffice 引擎，只使用此功能时可用 `--omit=optional` 安装 Kit。正常安装和运行使用包内插件，不编译或下载额外原生二进制。Direct2D 生产者入口已编译为 JavaScript；显式诊断构建在调用方临时目录产出引擎插件，再通过 `addonPath` 传入。
+公开 Kit 包独立提供 Node SDK、SDK 元数据、校验器、browser 和 Electron 入口。以 SDK JSON 所在目录为根解析 `header`、`sources` 和 `staticLibraries[target]`。原生渲染无需 LibreOffice 引擎，只使用此功能时可用 `--omit=optional` 安装 Kit。正常安装和运行使用包内插件，不编译或下载额外原生二进制。
 
-浏览器绘制器、display、窗口几何、Electron 适配器探测及通用纹理所有权测试源自 DeepSeek Harness 提交 `21261bee8b9a820c62c9e42cade3ff644b747a29` 的 `packages/client/native-render` 与 `apps/desktop`。通用生产者和基线诊断源自该提交的 `apps/desktop/tests/native-render-{gpu,node-gpu}`。单元测试随实现维护；DSH 保留产品集成测试。SDK 元数据通过 `examples.gpuProducer` 和 `examples.direct2dReference` 提供 C 示例路径。基线诊断在输出旁创建唯一 profile；启动器仅在 Electron 退出后删除该目录。
+浏览器绘制器、display、Electron 适配器探测及通用纹理所有权测试源自 DeepSeek Harness 提交 `21261bee8b9a820c62c9e42cade3ff644b747a29` 的 `packages/client/native-render` 与 `apps/desktop`。单元测试随实现维护；DSH 保留产品集成测试。
 
 MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 1 及引擎 ABI 版本 1、2 保持不变。

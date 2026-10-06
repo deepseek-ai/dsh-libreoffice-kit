@@ -23,7 +23,7 @@ test('failed handle delivery returns budget while displayed frames survive recei
   const build = spawnSync('cl', [
     '/nologo', '/std:c++17', '/O2', '/EHsc', '/MD', '/D_WIN32_WINNT=0x0602', '/Iinclude', '/Isrc', `/I${nodeInclude}`,
     '/DNAPI_VERSION=8', '/DNODE_GYP_MODULE_NAME=dsh_render', '/LD',
-    'test/receiver-fault.cc', 'src/node-producer.cc', 'src/producer.cc', 'src/transport.cc', 'src/window-presentation.cc', 'src/win-delay-load.cc',
+    'test/receiver-fault.cc', 'src/node-producer.cc', 'src/producer.cc', 'src/transport.cc', 'src/win-delay-load.cc',
     `/Fo${temporary}/`, '/link', '/DELAYLOAD:node.exe', 'delayimp.lib', `/OUT:${join(output, 'render.node')}`,
     nodeLib, 'd3d11.lib', 'dxgi.lib', 'advapi32.lib', 'bcrypt.lib', 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'ole32.lib', 'windowscodecs.lib',
   ], { cwd: root, encoding: 'utf8', timeout: 30000 });

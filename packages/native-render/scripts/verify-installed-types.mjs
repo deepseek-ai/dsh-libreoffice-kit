@@ -17,11 +17,11 @@ export function verifyInstalledNativeRenderTypes(kitDirectory) {
     const scope = join(temporary, 'node_modules/@deepseek-ai'); mkdirSync(scope, { recursive: true });
     const destination = join(scope, 'libreoffice-kit'); symlinkSync(resolve(kitDirectory), destination, 'junction'); link = destination;
     const consumer = join(temporary, 'consumer.mts');
-    writeFileSync(consumer, `import type { NativeRenderProducer } from '@deepseek-ai/libreoffice-kit/native-render';
-import { createDirect2DProducer, type Direct2DProducerOptions } from '@deepseek-ai/libreoffice-kit/native-render/examples/direct2d';
+    writeFileSync(consumer, `import type { NativeProducerOptions, NativeRenderProducer } from '@deepseek-ai/libreoffice-kit/native-render';
+import { createProducer } from '@deepseek-ai/libreoffice-kit/native-render';
 import { verifyNativeRenderPackage } from '@deepseek-ai/libreoffice-kit/native-render/verify';
-export function connect(options: Direct2DProducerOptions): NativeRenderProducer {
-  return createDirect2DProducer(options, error => { throw error; });
+export function connect(options: NativeProducerOptions): NativeRenderProducer {
+  return createProducer(options, event => { if (event.type === 'error') throw new Error(event.text); });
 }
 import { NativeFrameDisplay, type NativeFrameLease, type NativeCapture } from '@deepseek-ai/libreoffice-kit/native-render/browser';
 type ViewId = string & { readonly applicationView: unique symbol };

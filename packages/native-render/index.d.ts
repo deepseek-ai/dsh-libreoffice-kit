@@ -11,20 +11,8 @@ export type NativeRenderEvent =
       sourceKeyedMutex: boolean;
       /** Windows adapter owning the output texture; null for macOS IOSurface. */
       presentationAdapterId: NativeAdapterId | null }
-  | ({ type: 'presented' } & NativePresentedFrame)
   | { type: 'message' | 'error'; text: string }
   | { type: 'disconnected' };
-/** Image most recently accepted by the native window's swapchain; physical scanout is measured separately. */
-export interface NativePresentedFrame {
-  frameId: number; width: number; height: number; metadata: string;
-  adapterId: NativeAdapterId; presentationAdapterId: NativeAdapterId;
-}
-/** Complete viewport and visible intersection, in parent HWND client-area physical pixels. */
-export interface NativeWindowGeometry {
-  x: number; y: number; width: number; height: number;
-  clip: { x: number; y: number; width: number; height: number };
-  visible: boolean;
-}
 /** Private receiver whose frame resources remain retained until explicit release. GC and Worker termination request asynchronous native cleanup. */
 export interface NativeRenderReceiver {
   /** Private endpoint credential: pass only to the authorized producer. */
@@ -35,10 +23,6 @@ export interface NativeRenderReceiver {
   send(json: string): void;
   /** Release after Electron allReferencesReleased; duplicate releases return false. */
   release(deliveryId: NativeDeliveryId): boolean;
-  /** Position and clip a native-window viewport on the owning UI thread; never waits for GPU work. */
-  setGeometry(geometry: NativeWindowGeometry): void;
-  /** Encode a retained presented image on the native worker; one capture at a time. Waits for an in-flight replacement within readbackTimeoutMs; rejects without an image or on timeout. */
-  capture(): Promise<NativePresentedFrame & { image: Buffer }>;
   /**
    * Stop delivery and asynchronously await GPU completion or confirmed device removal and worker exit.
    * Outstanding delivered frames remain owned until release(). Unfinished copies retain their resource and budget reservations.
@@ -53,15 +37,11 @@ export function createBudget(maxBytes: number): NativeRenderBudget;
 /** Create a receiver whose producer allocations reserve bytes from the shared budget. */
 export function createReceiver(options: {
   maxFrames: number; maxBytes: number; budget: NativeRenderBudget;
-  /** Electron's actual adapter for shared-texture on Windows; null on macOS or for native-window. */
+  /** Electron's actual adapter for shared-texture on Windows; null on macOS. */
   displayAdapter: NativeAdapterId | null;
-  /** Windows opaque viewports may use a child HWND on the monitor's GPU. Default shared-texture preserves HTML overlays. */
-  presentation?: 'shared-texture' | 'native-window';
-  /** BrowserWindow.getNativeWindowHandle(); required for native-window, owned by the creating UI thread. Never sent to producers. */
-  parentWindow?: Buffer;
   /** Total queued GPU readback/upload deadline. Expiry stops delivery; safe resource retirement may take longer. */
   readbackTimeoutMs: number;
-  /** Shared-texture defaults to ordered request/reply delivery. Native-window requires latest and selects it when omitted. */
+  /** Ordered by default; latest permits replacing pending full-frame images. */
   framePolicy?: 'ordered' | 'latest';
 }, onEvent: (event: NativeRenderEvent) => void): NativeRenderReceiver;
 /** Identify the GPU owning a borrowed native texture handle; null means unavailable. */

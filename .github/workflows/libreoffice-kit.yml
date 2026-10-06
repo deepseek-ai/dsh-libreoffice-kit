@@ -379,7 +379,7 @@ jobs:
         if: runner.os == 'Windows' && runner.arch == 'ARM64' && runner.environment == 'github-hosted'
         shell: pwsh
         run: '& packages/native-render/scripts/prepare-ci-desktop.ps1'
-      - name: Preserve native window diagnostics
+      - name: Preserve native render diagnostics
         if: runner.os == 'Windows'
         shell: pwsh
         run: '"DSH_NATIVE_RENDER_DIAGNOSTICS=$env:RUNNER_TEMP/native-render-diagnostics" >> $env:GITHUB_ENV'

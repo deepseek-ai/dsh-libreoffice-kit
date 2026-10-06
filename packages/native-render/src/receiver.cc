@@ -13,12 +13,11 @@
 #define NOMINMAX
 #include <windows.h>
 #include <bcrypt.h>
-#include "window-presentation.h"
 #endif
 using namespace dsh_render;
 void register_node_producer(napi_env env, napi_value exports);
 namespace {
-enum class PresentationPath { iosurface, shared_texture, gpu_copy, cpu_relay, native_window };
+enum class PresentationPath { iosurface, shared_texture, gpu_copy, cpu_relay };
 PresentationPath resolve_presentation_path(const std::string& producer, const std::string& display, bool keyed_mutex = false) {
 #if defined(_WIN32)
   if (producer == display && keyed_mutex) return PresentationPath::shared_texture;
@@ -34,12 +33,10 @@ uint32_t allocation_bytes_factor(PresentationPath path) {
     case PresentationPath::shared_texture: return 1;
     case PresentationPath::gpu_copy: return 2;
     case PresentationPath::cpu_relay: return 1;
-    case PresentationPath::native_window: return 1;
   }
   throw std::logic_error("Unknown native presentation path");
 }
 uint64_t source_byte_budget(PresentationPath path, uint32_t frames, uint64_t bytes) {
-  if (path == PresentationPath::native_window) return bytes / (frames + 5) * frames;
   return path == PresentationPath::cpu_relay ? bytes / (2 * frames + 2) * frames : bytes / allocation_bytes_factor(path);
 }
 struct FrameLedger;
@@ -195,15 +192,6 @@ struct GpuJob {
   bool ready = false;
 };
 struct CloseWork { napi_deferred deferred = nullptr; napi_ref keep = nullptr; };
-#if defined(_WIN32)
-struct CaptureWork : CloseWork {
-  Packet packet;
-  std::string adapter, presentation_adapter, error;
-  std::vector<uint8_t> png;
-  std::chrono::steady_clock::time_point deadline;
-  std::atomic<bool> finished{false};
-};
-#endif
 struct Receiver {
   napi_env env = nullptr;
   napi_async_cleanup_hook_handle cleanup = nullptr;
@@ -230,10 +218,6 @@ struct Receiver {
   uint64_t pool_bytes = 0;
   HANDLE jobs_event = nullptr, retry_timer = nullptr;
   bool wait_failed = false;
-  std::shared_ptr<NativeWindow> window;
-  std::vector<std::shared_ptr<Reservation>> window_capacity;
-  std::mutex capture_mutex;
-  std::unique_ptr<CaptureWork> capture_work;
 #endif
   std::atomic<uint32_t> expected_pid{0};
   std::atomic<bool> stopped{false};
@@ -341,23 +325,6 @@ struct Receiver {
     }
     ledger->budget->request_group(group); return source;
   }
-  std::shared_ptr<Reservation> reserve_window(uint64_t id, uint64_t bytes) {
-    auto source = std::make_shared<Reservation>(); source->id = id; source->bytes = bytes; source->wake = output;
-    std::vector<std::shared_ptr<Reservation>> group{source};
-    if (bytes > pool_bytes) {
-      for (auto& slot : relay_staging) {
-        auto reservation = std::make_shared<Reservation>(); reservation->bytes = bytes - pool_bytes;
-        slot->reservations.push_back(reservation); group.push_back(std::move(reservation));
-      }
-      // Retained image + two flip buffers. Reserved source staging also covers a display-adapter migration.
-      for (unsigned index = 0; index < 3; ++index) {
-        auto reservation = std::make_shared<Reservation>(); reservation->bytes = bytes - pool_bytes;
-        window_capacity.push_back(reservation); group.push_back(std::move(reservation));
-      }
-      pool_bytes = bytes;
-    }
-    ledger->budget->request_group(group); return source;
-  }
 #endif
   bool post(GpuJob&& job) {
     {
@@ -403,7 +370,6 @@ struct Receiver {
       break;
     }
     case PresentationPath::cpu_relay: throw std::logic_error("Relay frames require independent source preparation");
-    case PresentationPath::native_window: throw std::logic_error("Window frames require independent presentation");
     case PresentationPath::iosurface: break;
     }
     event.presentation_adapter = display_adapter;
@@ -595,11 +561,9 @@ struct Receiver {
     { std::lock_guard<std::mutex> lock(ledger->mutex); relay_staging.clear(); relay_targets.clear(); }
     relay_device.reset(); clear_validation_device();
   }
-#include "window-receiver.inc"
 #endif
   void copy_loop() {
 #if defined(_WIN32)
-    if (presentation_path == PresentationPath::native_window) { window_loop(); return; }
     {
       std::unique_lock<std::mutex> lock(jobs_mutex);
       jobs_ready.wait(lock, [&] { return input_done || !jobs.empty(); });
@@ -701,7 +665,7 @@ struct Receiver {
         if (stopped) break;
         if (received.pid != expected_pid) { fail("Native render producer identity mismatch"); break; }
         producer_adapter = packet.text;
-        if (presentation_path != PresentationPath::native_window) presentation_path = resolve_presentation_path(producer_adapter, display_adapter, (packet.max_frames & hello_keyed_mutex) != 0);
+        presentation_path = resolve_presentation_path(producer_adapter, display_adapter, (packet.max_frames & hello_keyed_mutex) != 0);
         allocation_factor = allocation_bytes_factor(presentation_path);
         Packet response; response.kind = ready; response.max_frames = max_frames; response.max_bytes = source_byte_budget(presentation_path, max_frames, max_bytes);
         if (!channel->send(response)) break;
@@ -722,9 +686,6 @@ struct Receiver {
           if (presentation_path == PresentationPath::cpu_relay) {
             valid = valid && packet.max_bytes <= max_bytes / (2 * max_frames + 2);
             if (valid) ledger->allocations.emplace(packet.allocation_id, reserve_relay(packet.allocation_id, packet.max_bytes));
-          } else if (presentation_path == PresentationPath::native_window) {
-            valid = valid && packet.max_bytes <= max_bytes / (max_frames + 5);
-            if (valid) ledger->allocations.emplace(packet.allocation_id, reserve_window(packet.allocation_id, packet.max_bytes));
           } else
 #endif
           if (valid) ledger->allocations.emplace(packet.allocation_id, ledger->budget->request(packet.allocation_id, packet.max_bytes * allocation_factor, output));
@@ -816,7 +777,6 @@ struct Receiver {
     ended = true; uv_async_send(&done);
   }
 };
-void settle_capture(Receiver* self);
 void receiver_done_closed(uv_handle_t* handle) {
   auto holder = static_cast<std::shared_ptr<Receiver>*>(handle->data);
   if ((*holder)->cleanup) napi_remove_async_cleanup_hook((*holder)->cleanup);
@@ -836,15 +796,11 @@ void settle_close(Receiver* self) {
   self->close_work.reset();
 }
 void receiver_finish_on_main(Receiver* self) {
-  settle_capture(self);
   if (!self->ended || self->closing_handle) return;
   self->closing_handle = true;
   // The reader joins both I/O helpers and drains submitted GPU work before setting ended.
   if (self->worker.joinable()) self->worker.join();
   self->channel.reset();
-#if defined(_WIN32)
-  self->window.reset();
-#endif
   settle_close(self);
   {
     std::lock_guard<std::mutex> lock(self->dispatch_mutex);
@@ -861,41 +817,6 @@ void receiver_abandon_setup(Receiver* self, bool handle_initialized) {
 napi_value string(napi_env env, const std::string& value) { napi_value result; napi_create_string_utf8(env, value.data(), value.size(), &result); return result; }
 napi_value number(napi_env env, double value) { napi_value result; napi_create_double(env, value, &result); return result; }
 void property(napi_env env, napi_value object, const char* name, napi_value value) { napi_set_named_property(env, object, name, value); }
-void frame_properties(napi_env env, napi_value object, const Packet& packet, const std::string& adapter, const std::string& presentation_adapter) {
-  property(env, object, "frameId", number(env, static_cast<double>(packet.frame_id)));
-  property(env, object, "width", number(env, packet.width)); property(env, object, "height", number(env, packet.height));
-  property(env, object, "metadata", string(env, packet.text)); property(env, object, "adapterId", string(env, adapter));
-  property(env, object, "presentationAdapterId", string(env, presentation_adapter));
-}
-void settle_capture(Receiver* self) {
-#if defined(_WIN32)
-  std::unique_ptr<CaptureWork> work;
-  {
-    std::lock_guard<std::mutex> lock(self->capture_mutex);
-    if (!self->capture_work || !self->capture_work->finished) return;
-    work = std::move(self->capture_work);
-  }
-  if (!self->environment_closing) {
-    napi_handle_scope scope;
-    if (napi_open_handle_scope(self->env, &scope) == napi_ok) {
-      auto env = self->env; napi_value result, bytes;
-      if (work->error.empty() && napi_create_buffer_copy(env, work->png.size(), work->png.data(), nullptr, &bytes) != napi_ok)
-        work->error = "Cannot allocate native screenshot PNG buffer";
-      if (!work->error.empty()) {
-        napi_create_error(env, nullptr, string(env, work->error), &result); napi_reject_deferred(env, work->deferred, result);
-      } else {
-        napi_create_object(env, &result); property(env, result, "image", bytes);
-        frame_properties(env, result, work->packet, work->adapter, work->presentation_adapter);
-        napi_resolve_deferred(env, work->deferred, result);
-      }
-      napi_close_handle_scope(env, scope);
-    }
-  }
-  napi_delete_reference(self->env, work->keep);
-#else
-  (void)self;
-#endif
-}
 void dispatch(napi_env env, napi_value callback, void* context, void* data) {
   std::unique_ptr<Event> event(static_cast<Event*>(data));
   if (!env || !callback) return;
@@ -932,8 +853,7 @@ void dispatch(napi_env env, napi_value callback, void* context, void* data) {
       property(env, object, "presentationAdapterId", presentation);
     }
     property(env, object, "adapterId", string(env, event->adapter));
-  } else if (event->type == "presented") frame_properties(env, object, event->packet, event->adapter, event->presentation_adapter);
-  else if (event->type == "connected") property(env, object, "pid", number(env, event->pid));
+  } else if (event->type == "connected") property(env, object, "pid", number(env, event->pid));
   else if (!event->text.empty()) property(env, object, "text", string(env, event->text));
   if (event->type == "frame" && !dispatcher.failed) {
     std::lock_guard<std::mutex> lock(event->ledger->mutex);
@@ -972,25 +892,15 @@ std::string token() {
   for (auto byte : random) { result += hex[byte >> 4]; result += hex[byte & 15]; } return result;
 }
 napi_value create(napi_env env, napi_callback_info info) {
-  napi_value args[9]; size_t count = 9; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
-  bool latest, native_window = false;
+  napi_value args[7]; size_t count = 7; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  bool latest;
   uint64_t max_frames, max_bytes, timeout; napi_valuetype callback_type; char adapter[32]{}; size_t adapter_size;
-  if ((count != 7 && count != 9) || (count == 9 && napi_get_value_bool(env, args[7], &native_window) != napi_ok) ||
-      napi_get_value_bool(env, args[6], &latest) != napi_ok || !uint_value(env, args[0], max_frames) || max_frames > 1024 || !uint_value(env, args[1], max_bytes) ||
+  if (count != 7 || napi_get_value_bool(env, args[6], &latest) != napi_ok || !uint_value(env, args[0], max_frames) || max_frames > 1024 || !uint_value(env, args[1], max_bytes) ||
       !uint_value(env, args[5], timeout) || timeout > UINT32_MAX ||
       napi_get_value_string_utf8(env, args[4], adapter, sizeof(adapter), &adapter_size) != napi_ok || adapter_size >= sizeof(adapter) - 1 ||
       napi_typeof(env, args[2], &callback_type) != napi_ok || callback_type != napi_function) return fail(env, "Invalid native receiver options");
 #if defined(_WIN32)
-  if (!native_window && !adapter_size) return fail(env, "Native rendering unavailable: Windows requires a display adapter");
-  uintptr_t parent = 0;
-  if (native_window) {
-    void* data = nullptr; size_t size = 0;
-    if (!latest || napi_get_buffer_info(env, args[8], &data, &size) != napi_ok || size != sizeof(parent))
-      return fail(env, "Native window presentation requires latest frames and a parent HWND Buffer");
-    std::memcpy(&parent, data, size);
-  }
-#else
-  if (native_window) return fail(env, "Native window presentation is available only on Windows");
+  if (!adapter_size) return fail(env, "Native rendering unavailable: Windows requires a display adapter");
 #endif
   std::shared_ptr<Receiver> value;
   bool handle_initialized = false;
@@ -1003,21 +913,10 @@ napi_value create(napi_env env, napi_callback_info info) {
 #endif
     value->max_frames = static_cast<uint32_t>(max_frames); value->max_bytes = max_bytes;
     value->display_adapter = adapter; value->readback_timeout = static_cast<uint32_t>(timeout); value->latest = latest;
-#if defined(_WIN32)
-    if (native_window) {
-      value->presentation_path = PresentationPath::native_window;
-      value->window = window_create(parent, [raw = value.get()] { raw->notify_jobs(); }, [raw = value.get()] { raw->stop(); });
-    }
-#endif
     void* budget_pointer = nullptr;
     if (napi_get_value_external(env, args[3], &budget_pointer) != napi_ok || !budget_pointer) return fail(env, "Invalid native render budget");
     value->ledger->budget = *static_cast<std::shared_ptr<Budget>*>(budget_pointer);
     if (max_bytes > value->ledger->budget->limit) return fail(env, "View budget exceeds shared native render budget");
-#if defined(_WIN32)
-    if (native_window) for (unsigned index = 0; index < 2; ++index) {
-      auto slot = std::make_shared<RelayStaging>(); slot->budget = value->ledger->budget; value->relay_staging.push_back(std::move(slot));
-    }
-#endif
     value->endpoint.pid = process_id(); value->endpoint.token = token();
 #if defined(__APPLE__)
     value->endpoint.name = "ai.deepseek.render." + token();
@@ -1116,51 +1015,6 @@ napi_value close(napi_env env, napi_callback_info info) {
   else receiver_finish_on_main(value);
   return promise;
 }
-napi_value geometry(napi_env env, napi_callback_info info) {
-#if defined(_WIN32)
-  napi_value args[2]; size_t count = 2; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
-  if (count != 2) return fail(env, "Expected receiver and native window geometry");
-  auto value = receiver(env, args[0]); if (!value) return nullptr;
-  if (!value->window || value->stopped) return fail(env, "Native window presentation is unavailable");
-  const auto rect = [&](napi_value object, WindowRect& output) {
-    int32_t* fields[] = {&output.x, &output.y, &output.width, &output.height};
-    const char* names[] = {"x", "y", "width", "height"};
-    for (unsigned index = 0; index < 4; ++index) {
-      napi_value field; double number;
-      if (napi_get_named_property(env, object, names[index], &field) != napi_ok || napi_get_value_double(env, field, &number) != napi_ok ||
-          !std::isfinite(number) || std::floor(number) != number || number < (index < 2 ? -16777216 : 0) || number > 16777216) return false;
-      *fields[index] = static_cast<int32_t>(number);
-    }
-    return true;
-  };
-  WindowGeometry next; napi_value clip, visible;
-  if (!rect(args[1], next.rect) || napi_get_named_property(env, args[1], "clip", &clip) != napi_ok || !rect(clip, next.clip) ||
-      napi_get_named_property(env, args[1], "visible", &visible) != napi_ok || napi_get_value_bool(env, visible, &next.visible) != napi_ok)
-    return fail(env, "Native window geometry requires integer physical rectangles and visibility");
-  try { window_geometry(value->window, next); }
-  catch (const std::exception& exception) { return fail(env, exception.what()); }
-  napi_value result; napi_get_undefined(env, &result); return result;
-#else
-  (void)info; return fail(env, "Native window presentation is available only on Windows");
-#endif
-}
-napi_value capture(napi_env env, napi_callback_info info) {
-#if defined(_WIN32)
-  napi_value args[1]; size_t count = 1; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
-  if (count != 1) return fail(env, "Expected native window receiver");
-  auto value = receiver(env, args[0]); if (!value) return nullptr;
-  if (!value->window || value->stopped) return fail(env, "Native window presentation is unavailable");
-  std::lock_guard<std::mutex> lock(value->capture_mutex);
-  if (value->capture_work) return fail(env, "A native screenshot is already in progress");
-  auto work = std::make_unique<CaptureWork>(); napi_value promise;
-  work->deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(value->readback_timeout);
-  if (napi_create_promise(env, &work->deferred, &promise) != napi_ok || napi_create_reference(env, args[0], 1, &work->keep) != napi_ok)
-    return fail(env, "Cannot retain native screenshot operation");
-  value->capture_work = std::move(work); value->notify_jobs(); return promise;
-#else
-  (void)info; return fail(env, "Native window presentation is available only on Windows");
-#endif
-}
 napi_value create_budget(napi_env env, napi_callback_info info) {
   napi_value args[1]; size_t count = 1; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   uint64_t bytes;
@@ -1188,8 +1042,6 @@ napi_value initialize(napi_env env, napi_value exports) {
     {"bind", nullptr, bind, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"send", nullptr, send, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"release", nullptr, release, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"setGeometry", nullptr, geometry, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"capture", nullptr, capture, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"close", nullptr, close, nullptr, nullptr, nullptr, napi_default, nullptr}
   };
   napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods); return exports;

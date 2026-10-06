@@ -1,7 +1,6 @@
 /** Ordered presentation and capture of imported native images. */
 import { createNativeFramePainter } from './painters.ts'
-import { createNativeWindowPainter, type NativeWindowPainter } from './window-painter.ts'
-import type { NativeCapture, NativeDisplayBackend, NativeFrameLease, NativeFrameMetadata, NativeFramePainter, NativeWindowBridge, NativeViewport } from './types.ts'
+import type { NativeCapture, NativeDisplayBackend, NativeFrameLease, NativeFrameMetadata, NativeFramePainter, NativeViewport } from './types.ts'
 
 /** Serialized canvas presenter; accepts ownership of every submitted lease. */
 export class NativeFrameDisplay<Id extends string = string> {
@@ -13,7 +12,7 @@ export class NativeFrameDisplay<Id extends string = string> {
   private waiting = new AbortController()
   private disposal: Promise<void> | undefined
 
-  private constructor(private readonly painter: NativeFramePainter | NativeWindowPainter<Id>) {}
+  private constructor(private readonly painter: NativeFramePainter) {}
 
   /**
    * Allocate a display canvas using the requested backend.
@@ -28,33 +27,8 @@ export class NativeFrameDisplay<Id extends string = string> {
     return new NativeFrameDisplay<Id>(painter)
   }
 
-  /**
-   * Mount a geometry-only placeholder for a Windows native-window receiver.
-   * @param viewId - View created with native-window presentation.
-   * @param bridge - Authorized renderer provider.
-   * @param replaceCanvas - Mount the placeholder; its rectangle must have no HTML overlays.
-   * @param makeCanvas - Placeholder allocator; no canvas context is created.
-   * @returns Presenter whose dispose method removes geometry listeners and hides the child.
-   */
-  static createWindow<Id extends string = string>(viewId: Id, bridge: NativeWindowBridge<Id>, replaceCanvas: (canvas: HTMLCanvasElement) => void, makeCanvas: () => HTMLCanvasElement = () => document.createElement('canvas')): Promise<NativeFrameDisplay<Id>> {
-    return Promise.resolve().then(() => {
-      const canvas = makeCanvas()
-      replaceCanvas(canvas)
-      return new NativeFrameDisplay<Id>(createNativeWindowPainter(viewId, bridge, canvas))
-    })
-  }
-
   /** Active display backend. */
-  get backend(): NativeFramePainter['backend'] | 'native-window' { return this.painter.backend }
-
-  /**
-   * Hide or restore a native child window while HTML controls overlap it.
-   * @param visible - Whether the child may appear inside the observed clip rectangle.
-   */
-  setWindowVisible(visible: boolean): void {
-    if (this.painter.backend !== 'native-window') throw new Error('The native display has no child window.')
-    this.painter.setVisible(visible)
-  }
+  get backend(): NativeFramePainter['backend'] { return this.painter.backend }
 
   /**
    * Reject older viewport images while retaining the visible canvas until a replacement arrives.
@@ -91,7 +65,6 @@ export class NativeFrameDisplay<Id extends string = string> {
   present(lease: NativeFrameLease<Id>): Promise<boolean> {
     const operation = this.queue.then(async () => {
       try {
-        if (this.painter.backend === 'native-window') throw new Error('Native windows present in the receiver.')
         if (this.closed || lease.metadata.generation !== this.generation || lease.metadata.revision < this.revision) return false
         const signal = this.waiting.signal
         if (document.hidden && !await this.waitUntilVisible(signal)) return false
@@ -115,14 +88,6 @@ export class NativeFrameDisplay<Id extends string = string> {
    */
   capture(viewport: NativeViewport): Promise<NativeCapture<Id>> {
     const operation = this.queue.then(async () => {
-      if (this.painter.backend === 'native-window') {
-        if (this.closed || this.generation !== viewport.version) throw new Error('No native frame for the requested viewport.')
-        const capture = await this.painter.capture()
-        if (this.generation !== viewport.version || capture.viewport.version !== viewport.version
-          || capture.metadata.generation !== viewport.version)
-          throw new Error('Native capture viewport changed.')
-        return capture
-      }
       const metadata = this.displayed
       if (this.closed || metadata === undefined || metadata.generation !== viewport.version || this.generation !== viewport.version) throw new Error('No native frame for the requested viewport.')
       const image = await new Promise<Blob>((resolve, reject) => {

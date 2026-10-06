@@ -14,24 +14,19 @@ export function createBudget(maxBytes) {
   return budget;
 }
 /** Create a private native receiver. Calls onEvent only on the JavaScript thread. */
-export function createReceiver({ maxFrames, maxBytes, budget, displayAdapter, readbackTimeoutMs, presentation = 'shared-texture', parentWindow,
-  framePolicy = presentation === 'native-window' ? 'latest' : 'ordered' }, onEvent) {
+export function createReceiver({ maxFrames, maxBytes, budget, displayAdapter, readbackTimeoutMs, framePolicy = 'ordered' }, onEvent) {
   loadBinding();
   const allocationBudget = budgets.get(budget);
   if (!allocationBudget) throw new TypeError("Receiver requires a budget from createBudget()");
   if (framePolicy !== 'ordered' && framePolicy !== 'latest') throw new TypeError('Invalid native frame policy');
-  if (presentation !== 'shared-texture' && presentation !== 'native-window') throw new TypeError('Invalid native presentation backend');
-  if (presentation === 'native-window' && framePolicy !== 'latest') throw new TypeError('Native window presentation requires latest frames');
   const { native, endpoint } = binding.create(maxFrames, maxBytes, onEvent, allocationBudget, displayAdapter === null ? '' : displayAdapter,
-    readbackTimeoutMs, framePolicy === 'latest', presentation === 'native-window', parentWindow);
+    readbackTimeoutMs, framePolicy === 'latest');
   let closed;
   return {
     endpoint,
     bindProducer(pid) { binding.bind(native, pid); },
     send(json) { binding.send(native, json); },
     release(deliveryId) { return binding.release(native, deliveryId); },
-    setGeometry(geometry) { binding.setGeometry(native, geometry); },
-    async capture() { return binding.capture(native); },
     close() { return closed ??= binding.close(native); },
   };
 }

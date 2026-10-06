@@ -3,10 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NativeFrameDisplay } from '../browser/display.ts'
 import { createNativeFramePainter } from '../browser/painters.ts'
-import { createNativeWindowPainter } from '../browser/window-painter.ts'
-import type { NativeFrameLease, NativeFramePainter, NativeWindowBridge } from '../browser/types.ts'
+import type { NativeFrameLease, NativeFramePainter } from '../browser/types.ts'
 vi.mock('../browser/painters.ts', () => ({ createNativeFramePainter: vi.fn() }))
-vi.mock('../browser/window-painter.ts', () => ({ createNativeWindowPainter: vi.fn() }))
 const viewId = 'view'
 function painter(backend: NativeFramePainter['backend']) {
   return { backend, canvas: { toBlob: (callback: BlobCallback) =>{  callback(new Blob(['pixels'], { type: 'image/png' })) } } as HTMLCanvasElement, paint: vi.fn(async () => {}), dispose: vi.fn() }
@@ -22,49 +20,17 @@ function lease(revision = 1, generation = 1) {
 }
 beforeEach(() => {
   vi.mocked(createNativeFramePainter).mockReset()
-  vi.mocked(createNativeWindowPainter).mockReset()
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('native frame display', () => {
-  it('mounts a native placeholder and rejects JavaScript frame leases and closed captures', async () => {
-    const bridge = {
-      setGeometry: vi.fn<NativeWindowBridge['setGeometry']>(),
-      captureWindow: vi.fn<NativeWindowBridge['captureWindow']>(),
-      onPresented: vi.fn(),
-      onError: vi.fn<NativeWindowBridge['onError']>(),
-      setViewport: vi.fn(),
-      input: vi.fn(),
-      cancelInput: vi.fn(),
-      close: vi.fn(),
-      onFrame: vi.fn(),
-      onCaptureRequest: vi.fn(),
-    }
-    const backend = { backend: 'native-window' as const, canvas: document.createElement('canvas'), setVisible: vi.fn(), capture: bridge.captureWindow.bind(null, viewId), dispose: vi.fn(async () => {}) }
-    vi.mocked(createNativeWindowPainter).mockImplementation((_id, _bridge, canvas) => ({ ...backend, canvas }))
-    const mount = vi.fn()
-    const display = await NativeFrameDisplay.createWindow(viewId, bridge, mount)
-    try {
-      expect(mount.mock.calls[0]![0]).toBeInstanceOf(HTMLCanvasElement)
-      expect(createNativeWindowPainter).toHaveBeenCalledWith(viewId, bridge, mount.mock.calls[0]![0])
-      display.setGeneration(1)
-      display.setWindowVisible(false)
-      expect(backend.setVisible).toHaveBeenCalledWith(false)
-      const frame = lease()
-      await expect(display.present(frame)).rejects.toThrow('Native windows present in the receiver')
-      expect(frame.release).toHaveBeenCalledOnce()
-    } finally { await display.dispose() }
-    expect(backend.dispose).toHaveBeenCalledOnce()
-    await expect(display.capture({ version: 1, width: 2, height: 2, deviceScaleFactor: 1, visible: true })).rejects.toThrow('No native frame')
-    expect(bridge.captureWindow).not.toHaveBeenCalled()
-  })
   it('holds frame ownership until graphics completion', async () => {
     const backend = painter('webgpu'); let complete: () => void = () => {}
     vi.mocked(backend.paint).mockImplementation(() => new Promise<void>((resolve) => { complete = resolve }))
     vi.mocked(createNativeFramePainter).mockResolvedValue(backend)
     const display = await NativeFrameDisplay.create('webgpu', vi.fn()); display.setGeneration(1)
-    expect(() => { display.setWindowVisible(false) }).toThrow('The native display has no child window')
+    expect(display.backend).toBe('webgpu')
     const frame = lease(); const paint = display.present(frame)
     await Promise.resolve(); expect(frame.release).not.toHaveBeenCalled()
     complete(); expect(await paint).toBe(true); expect(frame.release).toHaveBeenCalledOnce()

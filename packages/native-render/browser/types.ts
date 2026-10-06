@@ -1,11 +1,4 @@
 /** Browser presentation types; view identities are supplied by the application. */
-/** Physical pixels relative to the BrowserWindow client area. */
-export interface NativeWindowRect { x: number; y: number; width: number; height: number }
-/** Child-window bounds and rectangular clipping, independent of producer viewport generations. */
-export interface NativeWindowGeometry extends NativeWindowRect {
-  clip: NativeWindowRect
-  visible: boolean
-}
 /** Pixel size and CSS-to-device scaling for a view generation. */
 export interface NativeViewport {
   version: number
@@ -55,13 +48,4 @@ export interface NativeFramePainter {
   paint(frame: VideoFrame): Promise<void>
   /** Release graphics resources; no further painting is permitted. */
   dispose(): void
-}
-/** Operations required to place and capture a receiver-owned child window. The caller owns authorization. */
-export interface NativeWindowBridge<Id extends string = string> {
-  /** Apply physical bounds and visibility independently of the producer viewport. */
-  setGeometry(viewId: Id, geometry: NativeWindowGeometry): Promise<void>
-  /** Capture the receiver's retained image. */
-  captureWindow(viewId: Id): Promise<NativeCapture<Id>>
-  /** Observe terminal receiver failure; the disposer removes this observer. */
-  onError(viewId: Id, listener: (message: string) => void): () => void
 }

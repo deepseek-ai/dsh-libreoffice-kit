@@ -1,4 +1,4 @@
-/** Packing preserves the public SDK files and compiled example without needing an Office engine. */
+/** Packing preserves the public SDK files without needing an Office engine. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { buildNativeRenderJavaScript } from '../scripts/build-js.mjs';
 import { payloadFiles, sdkRoot } from '../scripts/metadata.mjs';
 import { verifyInstalledNativeRenderTypes } from '../scripts/verify-installed-types.mjs';
 
-test('a packed SDK exposes its declarations and compiled Direct2D producer outside the checkout', t => {
+test('a packed SDK exposes its declarations and presentation outside the checkout', t => {
   const temporary = mkdtempSync(join(tmpdir(), 'kit-render-pack-contract-'));
   t.after(() => rmSync(temporary, { recursive: true, force: true, maxRetries: 3 }));
   buildNativeRenderJavaScript();
@@ -35,19 +35,16 @@ test('a packed SDK exposes its declarations and compiled Direct2D producer outsi
   const entry = join(installed, 'node_modules/@deepseek-ai/libreoffice-kit');
   const output = execFileSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
-    import { NativeFrameDisplay, createNativeFramePainter, createNativeWindowPainter } from '@deepseek-ai/libreoffice-kit/native-render/browser';
+    import { NativeFrameDisplay, createNativeFramePainter } from '@deepseek-ai/libreoffice-kit/native-render/browser';
     import { createBudget } from '@deepseek-ai/libreoffice-kit/native-render';
-    import { createDirect2DProducer } from '@deepseek-ai/libreoffice-kit/native-render/examples/direct2d';
     import { verifyNativeRenderPackage } from '@deepseek-ai/libreoffice-kit/native-render/verify';
-    assert.equal(typeof createBudget, 'function'); assert.equal(typeof createDirect2DProducer, 'function');
+    assert.equal(typeof createBudget, 'function');
     assert.equal(typeof verifyNativeRenderPackage, 'function');
     assert(import.meta.resolve('@deepseek-ai/libreoffice-kit/native-render/sdk').endsWith('/native-render/sdk.json'));
     assert.equal(typeof NativeFrameDisplay.create, 'function');
     assert.equal(typeof createNativeFramePainter, 'function');
-    assert.equal(typeof createNativeWindowPainter, 'function');
     console.log('exports loaded');
   `], { cwd: entry, encoding: 'utf8', timeout: 10000, env: { ...process.env, PATH: '', NODE_OPTIONS: '' } });
   assert.equal(output.trim(), 'exports loaded');
-  assert(existsSync(join(entry, 'native-render/examples/direct2d/producer.d.ts')));
   assert.deepEqual(verifyInstalledNativeRenderTypes(entry), { typescriptConsumer: true });
 });
