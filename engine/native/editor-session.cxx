@@ -11,6 +11,10 @@
 #include <com/sun/star/util/XModifyListener.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <vcl/svapp.hxx>
+#include <config_features.h>
+#if HAVE_FEATURE_SKIA
+#include <vcl/skia/SkiaHelper.hxx>
+#endif
 #include <atomic>
 #include <algorithm>
 #include <climits>
@@ -255,11 +259,28 @@ std::string take(char* value)
     return result;
 }
 
+/** Active Skia drawing backend: `ganesh` for Vulkan or Metal, `raster` for the CPU fallback. */
+extern "C" const char* dsh_native_render_backend()
+{
+#if HAVE_FEATURE_SKIA
+    return SkiaHelper::isVCLSkiaEnabled() && SkiaHelper::renderMethodToUse() != SkiaHelper::RenderRaster
+        ? "ganesh" : "raster";
+#else
+    return "raster";
+#endif
+}
+
 void info(LibreOfficeKitDocument* document, tools::JsonWriter& json)
 {
     long width = 0, height = 0;
     document->pClass->getDocumentSize(document, &width, &height);
     json.put("documentType", document->pClass->getDocumentType(document));
+    const char* activeBackend = dsh_native_render_backend();
+#ifdef SK_GRAPHITE
+    // Graphite records into Dawn shared textures while VCL keeps its raster Skia method.
+    if (graphiteContext) activeBackend = "graphite";
+#endif
+    json.put("renderBackend", activeBackend);
     json.put("width", static_cast<int64_t>(width)); json.put("height", static_cast<int64_t>(height));
     json.put("part", document->pClass->getPart(document));
     json.put("tileMode", document->pClass->getTileMode(document));

@@ -65,9 +65,9 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-it.each([undefined, 'raster', 'graphite'] as const)('selects %s rendering before opening the native document', async renderBackend => {
+it.each([undefined, 'auto', 'ganesh', 'graphite', 'raster'] as const)('selects %s rendering before opening the native document', async renderBackend => {
   await open(renderBackend === undefined ? {} : { renderBackend })
-  expect(fixture.args[fixture.args.indexOf('--render-backend') + 1]).toBe(renderBackend ?? 'raster')
+  expect(fixture.args[fixture.args.indexOf('--render-backend') + 1]).toBe(renderBackend ?? 'auto')
   expect(fixture.args[fixture.args.indexOf('--graphite-cache-bytes') + 1]).toBe(String(128 * 1024 * 1024))
 })
 

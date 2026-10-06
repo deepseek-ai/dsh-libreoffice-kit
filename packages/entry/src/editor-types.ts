@@ -35,6 +35,8 @@ export interface EditorInfo {
   readonly part: number
   readonly rectangles: string
   readonly parts: readonly { readonly index: number; readonly name: string }[]
+  /** Backend the native engine is actually drawing with; `raster` is the explicit fallback. */
+  readonly renderBackend: 'raster' | 'ganesh' | 'graphite'
 }
 
 /** Tightly packed, non-premultiplied RGBA pixels. Each result owns a buffer that later renders never reuse. */

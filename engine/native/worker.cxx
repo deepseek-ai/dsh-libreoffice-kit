@@ -53,7 +53,7 @@ struct ConversionError : std::runtime_error {
 struct Request {
     std::string operation = "convert", program, input, output, scratch, profile, format = "pdf", sheet;
     bool recalculate = false, writable = false;
-    std::string renderBackend = "raster";
+    std::string renderBackend = "auto";
     unsigned long long graphiteCacheBytes = 128 * 1024 * 1024;
     std::vector<std::string> fonts;
     unsigned long long maxOutput = 0;
@@ -107,7 +107,8 @@ Request parse(const std::vector<std::string>& args)
                 throw std::runtime_error("Graphite cache budget is outside the supported integer range");
         }
         else if (option == "--render-backend") {
-            if (value != "graphite" && value != "raster") throw std::runtime_error("Unsupported native render backend");
+            if (value != "auto" && value != "ganesh" && value != "graphite" && value != "raster")
+                throw std::runtime_error("Unsupported native render backend");
             request.renderBackend = value;
         }
         else if (option == "--writable") {
@@ -476,6 +477,7 @@ void renderImages(const Request& request, FILE* result)
 extern "C" bool dsh_native_process_events();
 extern "C" void dsh_native_graphite_initialize(unsigned long long);
 extern "C" void dsh_native_graphite_shutdown();
+extern "C" const char* dsh_native_render_backend();
 extern "C" void dsh_native_editor_session(LibreOfficeKitDocument*, FILE*, unsigned long long, bool);
 extern "C" bool dsh_native_probe_slideshow(LibreOfficeKitDocument*, unsigned char*, int, int);
 
@@ -680,14 +682,30 @@ int execute(const std::vector<std::string>& args)
 #ifdef DSH_STATIC_LOK
             prepareEnvironment(request);
             environment("SAL_ENABLESKIA", "1");
-            environment("SAL_FORCESKIA", "1");
-            environment("SAL_SKIA", "raster");
+            // A forced GPU backend keeps drawing on the GPU even for denylisted drivers; `auto`
+            // leaves LibreOffice's driver denylist free to select raster and report that choice.
+            if (request.renderBackend == "ganesh") environment("SAL_FORCESKIA", "1");
+            // Skia GPU drawing needs the platform VCL plugin; the Core init patch selects it from
+            // this value. Graphite keeps the headless raster plugin and records through Dawn instead.
+            const bool gpuSkia = request.renderBackend == "auto" || request.renderBackend == "ganesh";
+#if defined(__APPLE__)
+            environment("SAL_SKIA", gpuSkia ? "metal" : "raster");
+#else
+            environment("SAL_SKIA", gpuSkia ? "vulkan" : "raster");
+#endif
             struct GraphiteLifetime {
                 bool active;
                 explicit GraphiteLifetime(bool enabled, unsigned long long cacheBytes) : active(enabled) { if (active) dsh_native_graphite_initialize(cacheBytes); }
                 ~GraphiteLifetime() { if (active) dsh_native_graphite_shutdown(); }
             } graphite(request.renderBackend == "graphite", request.graphiteCacheBytes);
             auto office = createOffice(request);
+            if (gpuSkia && std::strcmp(dsh_native_render_backend(), "ganesh") != 0) {
+                // The driver denylist or a missing GPU context disables Skia GPU drawing. A forced
+                // backend fails here; auto keeps rendering on the CPU and reports the active backend.
+                if (request.renderBackend == "ganesh")
+                    throw ConversionError("unavailable", "Skia GPU rendering is unavailable on this device");
+                std::fprintf(stderr, "officeRenderBackendFallback: requested auto Skia GPU, using raster\n");
+            }
             auto document = loadDocument(request, office.get());
             dsh_native_editor_session(document.get(), result, request.maxOutput, request.writable);
 #else

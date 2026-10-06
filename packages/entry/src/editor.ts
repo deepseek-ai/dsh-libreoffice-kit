@@ -21,8 +21,13 @@ export type { EditorArguments, EditorCommand, EditorEvent, EditorInfo, EditorInp
 export interface OpenDocumentOptions {
   readonly bytes: Uint8Array
   readonly format: OfficeFormat
-  /** Select before native document initialization. Raster is the default for pixel consumers. */
-  readonly renderBackend?: 'graphite' | 'raster'
+  /**
+   * Select before native document initialization. `auto` prefers LibreOffice's Skia Ganesh GPU
+   * backend (Vulkan on Windows, Metal on macOS) and keeps rendering on the CPU when the driver is
+   * denylisted or the GPU context is unavailable; `ganesh` requires that backend, `graphite`
+   * selects the experimental Dawn recorder, and `raster` forces CPU drawing for diagnostics.
+   */
+  readonly renderBackend?: 'auto' | 'ganesh' | 'graphite' | 'raster'
   /** Combined Graphite context/recorder cache budget; excludes live GPU resources and display textures. Default 128 MiB. */
   readonly graphiteCacheBytes?: number
   /** Only literal true permits input, content commands, and snapshots. Default is read-only. */
@@ -114,7 +119,8 @@ function info({ control: c }: EditorFrame): EditorInfo {
     return { index: part.index, name: part.name }
   })
   return { documentType: type === 0 ? 'text' : type === 1 ? 'spreadsheet' : 'presentation', width: number(c, 'width', 1),
-    height: number(c, 'height', 1), part: number(c, 'part'), rectangles: c.rectangles, parts }
+    height: number(c, 'height', 1), part: number(c, 'part'), rectangles: c.rectangles, parts,
+    renderBackend: c.renderBackend === 'ganesh' || c.renderBackend === 'graphite' ? c.renderBackend : 'raster' }
 }
 
 function surfaceResult(frame: EditorFrame): EditorSurfaceResult {
@@ -138,10 +144,11 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
   const options = resolveOptions(request.options)
   if (!(request.bytes instanceof Uint8Array) || request.bytes.byteLength < 1 || request.bytes.byteLength > options.maxInputBytes)
     throw new RangeError('Editor input exceeds maxInputBytes or is empty.')
-  const renderBackend = request.renderBackend ?? 'raster'
+  const renderBackend = request.renderBackend ?? 'auto'
   const graphiteCacheBytes = request.graphiteCacheBytes ?? 128 * 1024 * 1024
   if (!Number.isSafeInteger(graphiteCacheBytes) || graphiteCacheBytes < 2) throw new RangeError('Graphite cache budget must be an integer of at least two bytes.')
-  if (renderBackend !== 'graphite' && renderBackend !== 'raster') throw new TypeError('Unsupported native render backend.')
+  if (renderBackend !== 'auto' && renderBackend !== 'ganesh' && renderBackend !== 'graphite' && renderBackend !== 'raster')
+    throw new TypeError('Unsupported native render backend.')
   const source = Buffer.from(request.bytes)
   const writable = request.writable === true
   const lifetime = new AbortController()
