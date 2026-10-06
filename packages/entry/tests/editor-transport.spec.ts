@@ -94,6 +94,7 @@ describe('native editor process ownership', () => {
     child.stderr.write('private document path\nofficeGraphiteFrame {"frameId":')
     child.stderr.write('4}\r\nofficeGraphite surfaces=2 readbacks=0\n')
     child.stderr.write('officeGraphite private path\n' + 'x'.repeat(65537) + '\n')
+    child.stderr.write('officeGraphiteFailure: WebGPU device lost (destroyed)\n')
     child.stderr.write('officeGraphiteFrame {"incomplete":')
     expect(output.mock.calls.map(([line]) => line)).toEqual(enabled === '1'
       ? ['officeGraphiteFrame {"frameId":4}\n', 'officeGraphite surfaces=2 readbacks=0\n'] : [])

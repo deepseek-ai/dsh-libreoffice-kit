@@ -35,6 +35,16 @@ test('incomplete and malformed diagnostic records cannot qualify shared output',
   }
 });
 
+test('recorded Graphite failure causes stay out of the numeric output counters', () => {
+  const chunks = [];
+  const stream = { write(chunk) { chunks.push(chunk); return true; } };
+  const finish = observeGraphiteOutput(stream);
+  stream.write('officeGraphiteFailure: WebGPU device lost (destroyed): device removed\n');
+  stream.write('officeGraphite directTargets=1 outputSnapshots=0 outputReadbacks=0\n');
+  assert.deepEqual(finish(), [clean]);
+  assert.equal(chunks.length, 2);
+});
+
 test('failed rendering retains its original error alongside missing output counters', async () => {
   const original = new Error('producer initialization failed');
   await assert.rejects(verifyGraphiteCase(() => { throw original; }, () => assertDirectGraphiteOutput([])), error => {

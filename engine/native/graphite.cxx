@@ -23,13 +23,17 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <atomic>
+#include <mutex>
+#include <string>
 
 namespace office_graphite {
 namespace {
 std::unique_ptr<skgpu::graphite::Context> context;
 std::unique_ptr<skgpu::graphite::Recorder> recorder;
-std::atomic<bool> failed{false};
+std::mutex failureMutex;
+bool failed = false;
+std::string failureDetail;
+std::string lastDeviceError;
 size_t surfaces = 0;
 size_t readbacks = 0;
 size_t submissions = 0;
@@ -38,15 +42,38 @@ size_t directTargets = 0;
 const SkSurface* outputTarget = nullptr;
 size_t outputSnapshots = 0;
 size_t outputReadbacks = 0;
+// The first failure is the root cause: later observations only confirm that the device stayed unusable.
+void recordFailure(std::string detail) {
+    std::lock_guard lock(failureMutex);
+    if (failed) return;
+    failed = true;
+    failureDetail = std::move(detail);
+    // Distinct from the `officeGraphite` counter records that qualification helpers parse as numeric-only.
+    std::fprintf(stderr, "officeGraphiteFailure: %s\n", failureDetail.c_str());
+}
+bool isFailed() {
+    std::lock_guard lock(failureMutex);
+    return failed;
+}
 void require(bool ok, const char* operation) {
-    if (!ok) throw std::runtime_error(std::string("Graphite rendering failed: ") + operation);
+    if (ok) return;
+    std::string message = std::string("Graphite rendering failed: ") + operation;
+    if (const auto cause = failure(); !cause.empty()) message += ": " + cause;
+    throw std::runtime_error(message);
+}
+const char* deviceLostReasonName(WGPUDeviceLostReason reason) {
+    switch (reason) {
+        case WGPUDeviceLostReason_Unknown: return "unknown";
+        case WGPUDeviceLostReason_Destroyed: return "destroyed";
+        default: return "unrecognized";
+    }
 }
 class BitmapImages final : public skgpu::graphite::ImageProvider {
 public:
     sk_sp<SkImage> findOrCreate(skgpu::graphite::Recorder* owner, const SkImage* image,
                                 SkImage::RequiredProperties properties) override {
         auto texture = SkImages::TextureFromImage(owner, image, properties);
-        if (!texture) { failed = true; return nullptr; }
+        if (!texture) { recordFailure("image upload to the Graphite recorder failed"); return nullptr; }
         ++imageUploads;
         return texture;
     }
@@ -54,7 +81,7 @@ public:
 }
 void initialize(WGPUInstance instance, WGPUDevice device, WGPUQueue queue, size_t cacheBytes) {
     require(!context && instance && device && queue, "initialize supplied WebGPU objects");
-    require(!failed.load(), "device lost during initialization");
+    require(!isFailed(), "device lost during initialization");
     skgpu::graphite::DawnBackendContext backend;
     backend.fInstance = wgpu::Instance(instance);
     backend.fDevice = wgpu::Device(device);
@@ -75,13 +102,32 @@ void shutdown() {
     context.reset();
 }
 bool enabled() { return bool(context); }
-bool healthy() { return context && !failed.load(); }
-void deviceLost() { failed = true; }
-void retireLostDevice() { if (failed) recorder.reset(); }
+bool healthy() { return context && !isFailed(); }
+std::string failure() {
+    std::lock_guard lock(failureMutex);
+    return failureDetail;
+}
+void deviceError(const char* message) {
+    if (!message || !*message) return;
+    std::lock_guard lock(failureMutex);
+    lastDeviceError = message;
+}
+void deviceLost(WGPUDeviceLostReason reason, const char* message) {
+    std::string detail;
+    {
+        std::lock_guard lock(failureMutex);
+        detail = std::string("WebGPU device lost (") + deviceLostReasonName(reason) + ")";
+        // A device can be lost without a message; the last uncaptured error then names the cause.
+        const char* cause = message && *message ? message : lastDeviceError.c_str();
+        if (*cause) detail += std::string(": ") + cause;
+    }
+    recordFailure(std::move(detail));
+}
+void retireLostDevice() { if (isFailed()) recorder.reset(); }
 bool isGraphite(const sk_sp<SkImage>& image) { return image && as_IB(image)->isGraphiteBacked(); }
 sk_sp<SkSurface> createSurface(const SkImageInfo& info, const SkSurfaceProps* properties) {
     // Internal previews may continue while shared output remains explicitly failed.
-    if (failed) { retireLostDevice(); return SkSurfaces::Raster(info, properties); }
+    if (isFailed()) { retireLostDevice(); return SkSurfaces::Raster(info, properties); }
     auto surface = SkSurfaces::RenderTarget(recorder.get(), info, skgpu::Mipmapped::kNo, properties);
     require(bool(surface), "create VCL Graphite surface");
     require(surface->getCanvas()->recorder() == recorder.get(), "VCL recorder identity");
@@ -96,14 +142,20 @@ sk_sp<SkSurface> wrapTexture(WGPUTexture texture) {
 }
 bool flush(bool wait) {
     if (!context) return true;
-    if (failed) return false;
+    if (isFailed()) return false;
     auto recording = recorder->snap();
     if (recording) {
         skgpu::graphite::InsertRecordingInfo insert;
         insert.fRecording = recording.get();
-        if (context->insertRecording(insert) != skgpu::graphite::InsertStatus::kSuccess) { failed = true; return false; }
+        if (context->insertRecording(insert) != skgpu::graphite::InsertStatus::kSuccess) {
+            recordFailure("inserting a Graphite recording failed");
+            return false;
+        }
     }
-    if (!context->submit(wait ? skgpu::graphite::SyncToCpu::kYes : skgpu::graphite::SyncToCpu::kNo)) { failed = true; return false; }
+    if (!context->submit(wait ? skgpu::graphite::SyncToCpu::kYes : skgpu::graphite::SyncToCpu::kNo)) {
+        recordFailure("submitting Graphite work failed");
+        return false;
+    }
     ++submissions;
     return true;
 }
@@ -149,7 +201,7 @@ Target::~Target() {
     if (!implementation) return;
     // Cancellation still submits recorded references before the SDK ends texture access.
     try { flush(false); }
-    catch (const std::exception&) { failed = true; }
+    catch (const std::exception& error) { recordFailure(std::string("output target cleanup failed: ") + error.what()); }
     outputTarget = nullptr;
     implementation->releaseGraphiteTarget();
 }
@@ -164,5 +216,6 @@ void Target::finish() {
 void observeSnapshot(const SkSurface* surface) { if (surface == outputTarget) ++outputSnapshots; }
 void report() {
     std::fprintf(stderr, "officeGraphite surfaces=%zu readbacks=%zu submissions=%zu imageUploads=%zu directTargets=%zu outputSnapshots=%zu outputReadbacks=%zu\n", surfaces, readbacks, submissions, imageUploads, directTargets, outputSnapshots, outputReadbacks);
+    if (const auto cause = failure(); !cause.empty()) std::fprintf(stderr, "officeGraphiteFailure: %s\n", cause.c_str());
 }
 }

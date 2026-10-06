@@ -3,6 +3,7 @@
 #include <SkImage.h>
 #include <SkSurface.h>
 #include <webgpu/webgpu.h>
+#include <string>
 class VirtualDevice;
 class SkiaSalGraphicsImpl;
 namespace office_graphite {
@@ -14,7 +15,12 @@ sk_sp<SkSurface> createSurface(const SkImageInfo& info, const SkSurfaceProps* pr
 sk_sp<SkSurface> wrapTexture(WGPUTexture texture);
 bool flush(bool wait);
 bool healthy();
-void deviceLost();
+/** Cause of the first failure that made the backend unusable; empty while it is healthy. */
+std::string failure();
+// Records a device-lost notification delivered through the WebGPU device descriptor callback.
+void deviceLost(WGPUDeviceLostReason reason, const char* message);
+// Retains the most recent uncaptured WebGPU error as context for a later device-lost notification.
+void deviceError(const char* message);
 // Called only on the VCL thread; detaches pending canvases from a failed recorder.
 void retireLostDevice();
 sk_sp<SkImage> rasterImage(sk_sp<SkImage> image);

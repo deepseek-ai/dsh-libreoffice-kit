@@ -44,7 +44,15 @@
 extern "C" void dsh_native_paint_graphite(LibreOfficeKitDocument*, WGPUTexture, int, int, int, int, int, int);
 extern "C" int dsh_native_slideshow_graphite(void*, WGPUTexture, int*);
 extern "C" void dsh_native_slideshow_draw_graphite(void*, WGPUTexture);
-namespace { DshWebGPUContext* graphiteContext = nullptr; }
+namespace {
+DshWebGPUContext* graphiteContext = nullptr;
+/** Appends the recorded Graphite failure to a fixed message, when the backend recorded one. */
+std::string withGraphiteCause(std::string message)
+{
+    if (const auto cause = office_graphite::failure(); !cause.empty()) message += ": " + cause;
+    return message;
+}
+}
 extern "C" void dsh_native_graphite_initialize(unsigned long long cacheBytes)
 {
     if (graphiteContext) throw std::runtime_error("Graphite is already initialized");
@@ -52,8 +60,15 @@ extern "C" void dsh_native_graphite_initialize(unsigned long long cacheBytes)
     DshWebGPUObjects objects{};
     WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
     descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
-    descriptor.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason, WGPUStringView, void*, void*) {
-        office_graphite::deviceLost();
+    descriptor.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message, void*, void*) {
+        // Dawn's reason and message carry the real Metal or D3D failure, which the fixed error text cannot name.
+        const std::string text = message.data ? std::string(message.data, message.length) : std::string();
+        office_graphite::deviceLost(reason, text.c_str());
+    };
+    descriptor.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType, WGPUStringView message, void*, void*) {
+        const std::string text = message.data ? std::string(message.data, message.length) : std::string();
+        std::fprintf(stderr, "WebGPU: %s\n", text.c_str());
+        office_graphite::deviceError(text.c_str());
     };
     auto* context = dsh_webgpu_create_context(&descriptor, &objects, error, sizeof(error));
     if (!context) throw std::runtime_error(error);
@@ -412,7 +427,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                     && operation != "values" && operation != "inputBarrier"
                     && operation != "detachSurfaceTransport" && operation != "close"
                     && !(operation == "presentation" && value.get<std::string>("action", "") == "stop"))
-                    throw std::runtime_error("Graphite device lost; export the document and retry in a raster process");
+                    throw std::runtime_error(withGraphiteCause("Graphite device lost; export the document and retry in a raster process"));
 #endif
                 const std::vector<std::string> readOperations { "info", "paint", "viewport", "part", "selection", "values", "close", "mouse", "presentation", "attachSurfaceTransport", "detachSurfaceTransport", "paintSurface", "presentationSurface", "inputBarrier" };
                 const std::vector<std::string> readCommands { ".uno:SelectAll", ".uno:GoToStartOfDoc", ".uno:GoToEndOfDoc", ".uno:GoToCell", ".uno:Copy" };

@@ -62,12 +62,16 @@ private:
         return static_cast<int>(std::lround(result));
     }
     struct InputDeviceLost : std::runtime_error {
-        InputDeviceLost() : std::runtime_error("Graphite device lost; input is frozen until CPU retry") {}
+        explicit InputDeviceLost(const std::string& message) : std::runtime_error(message) {}
     };
     void requireInputDevice() const
     {
 #ifdef SK_GRAPHITE
-        if (graphiteContext && !office_graphite::healthy()) throw InputDeviceLost();
+        if (graphiteContext && !office_graphite::healthy()) {
+            std::string message = "Graphite device lost; input is frozen until CPU retry";
+            if (const auto cause = office_graphite::failure(); !cause.empty()) message += ": " + cause;
+            throw InputDeviceLost(message);
+        }
 #endif
     }
     void apply(const boost::property_tree::ptree& event)
