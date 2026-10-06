@@ -87,6 +87,12 @@ it.each([0, 1, 1.5, Number.POSITIVE_INFINITY])('rejects an invalid Graphite cach
   expect(fixture.args).toEqual([])
 })
 
+it.each([['ganesh', 'ganesh'], ['graphite', 'graphite'], ['raster', 'raster'], ['auto', 'raster'], [undefined, 'raster']] as const)(
+  'reports native backend %s as %s from the opened frame', async (native, resolved) => {
+    fixture.opened.mockResolvedValue(frame({ ...geometry, ...(native === undefined ? {} : { renderBackend: native }) }))
+    expect((await open()).initialInfo.renderBackend).toBe(resolved)
+  })
+
 it('owns private input and font copies until joined closure', async () => {
   const source = new Uint8Array(bytes)
   const document = await open({ bytes: source, writable: true })
