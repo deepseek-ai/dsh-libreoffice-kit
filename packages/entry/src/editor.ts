@@ -110,6 +110,8 @@ export interface EditorDocument {
 function info({ control: c }: EditorFrame): EditorInfo {
   const type = c.documentType
   if (type !== 0 && type !== 1 && type !== 2) throw new Error('Unsupported native editor document type.')
+  if (c.renderBackend !== 'ganesh' && c.renderBackend !== 'graphite' && c.renderBackend !== 'raster')
+    throw new Error('Invalid native editor rendering backend.')
   if (typeof c.rectangles !== 'string' || !Array.isArray(c.parts) || c.parts.length < 1 || c.parts.length > 10000)
     throw new Error('Invalid native editor document geometry.')
   const parts = c.parts.map((part: unknown) => {
@@ -120,7 +122,7 @@ function info({ control: c }: EditorFrame): EditorInfo {
   })
   return { documentType: type === 0 ? 'text' : type === 1 ? 'spreadsheet' : 'presentation', width: number(c, 'width', 1),
     height: number(c, 'height', 1), part: number(c, 'part'), rectangles: c.rectangles, parts,
-    renderBackend: c.renderBackend === 'ganesh' || c.renderBackend === 'graphite' ? c.renderBackend : 'raster' }
+    renderBackend: c.renderBackend }
 }
 
 function surfaceResult(frame: EditorFrame): EditorSurfaceResult {

@@ -38,7 +38,7 @@ vi.mock('../src/editor-transport.ts', () => ({ EditorTransport: class {
 import { openDocument, type EditorDocument, type OpenDocumentOptions } from '../src/editor.ts'
 
 const bytes = documentFixture('Disposable editor fixture')
-const geometry = { documentType: 0, width: 12000, height: 16000, part: 0, rectangles: '0,0,12000,16000', parts: [{ index: 0, name: 'Page' }] }
+const geometry = { documentType: 0, renderBackend: 'raster', width: 12000, height: 16000, part: 0, rectangles: '0,0,12000,16000', parts: [{ index: 0, name: 'Page' }] }
 const frame = (control: Record<string, unknown>, pixels = Buffer.alloc(0)): EditorFrame => ({ control, pixels })
 const documents: EditorDocument[] = []
 const scratch = () => fixture.args[fixture.args.indexOf('--scratch-directory') + 1]!
@@ -87,10 +87,10 @@ it.each([0, 1, 1.5, Number.POSITIVE_INFINITY])('rejects an invalid Graphite cach
   expect(fixture.args).toEqual([])
 })
 
-it.each([['ganesh', 'ganesh'], ['graphite', 'graphite'], ['raster', 'raster'], ['auto', 'raster'], [undefined, 'raster']] as const)(
-  'reports native backend %s as %s from the opened frame', async (native, resolved) => {
-    fixture.opened.mockResolvedValue(frame({ ...geometry, ...(native === undefined ? {} : { renderBackend: native }) }))
-    expect((await open()).initialInfo.renderBackend).toBe(resolved)
+it.each(['ganesh', 'graphite', 'raster'] as const)(
+  'reports resolved native backend %s from the opened frame', async renderBackend => {
+    fixture.opened.mockResolvedValue(frame({ ...geometry, renderBackend }))
+    expect((await open()).initialInfo.renderBackend).toBe(renderBackend)
   })
 
 it('owns private input and font copies until joined closure', async () => {
@@ -247,6 +247,12 @@ it.each([
 it.each([1, 2])('maps native document type %i', async documentType => {
   fixture.opened.mockResolvedValue(frame({ ...geometry, documentType }))
   expect((await open()).initialInfo.documentType).toBe(documentType === 1 ? 'spreadsheet' : 'presentation')
+})
+
+it.each([undefined, 'auto', 'vulkan'])('rejects invalid resolved rendering backend %s', async renderBackend => {
+  fixture.opened.mockResolvedValue(frame({ ...geometry, renderBackend }))
+  await expect(open()).rejects.toThrow('rendering backend')
+  expect(fixture.close).toHaveBeenCalledOnce()
 })
 
 it('rejects invalid selection, command and shared replies', async () => {
