@@ -1,5 +1,5 @@
 /** Identify Chromium's Windows compositor adapter from an actual exported texture. */
-import { BrowserWindow } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import type { NativeAdapterId } from '@deepseek-ai/libreoffice-kit/native-render'
 
 /**
@@ -14,7 +14,7 @@ export async function detectNativeRenderAdapter(
   timeoutMs: number,
   signal: AbortSignal,
 ): Promise<NativeAdapterId | null> {
-  if (process.platform !== 'win32') return null
+  if (process.platform !== 'win32' || !app.isHardwareAccelerationEnabled()) return null
   for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
     const adapter = await probeNativeRenderAdapter(getAdapter, timeoutMs / 2, signal)
     if (adapter !== null) return adapter

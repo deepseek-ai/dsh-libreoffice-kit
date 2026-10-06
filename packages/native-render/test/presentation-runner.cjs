@@ -2,14 +2,21 @@
 const { app, BrowserWindow, ipcMain, nativeImage } = require('electron');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
-const { mkdirSync, writeFileSync } = require('node:fs');
+const { appendFileSync, mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { setTimeout: delay } = require('node:timers/promises');
 const [sdkRoot, electronEntry, temporary] = process.argv.slice(2);
 const report = { released: [], captures: 0, errors: [] };
+const phase = (name, details = {}) => {
+  try {
+    appendFileSync(join(temporary, 'phases.jsonl'), JSON.stringify({ at: new Date().toISOString(), phase: name, ...details }) + '\n');
+  } catch (error) { report.failure ??= error.stack; }
+};
+phase('main-loaded', { arch: process.arch, electron: process.versions.electron });
 let win, receiver, producer, ready = false, held = false;
 app.on('window-all-closed', () => {});
+app.on('child-process-gone', (_event, details) => phase('child-process-gone', details));
 for (const name of ['userData', 'sessionData']) {
   const directory = join(temporary, name); mkdirSync(directory); app.setPath(name, directory);
 }
@@ -26,14 +33,19 @@ async function until(predicate, label) {
   }
 }
 (async () => {
+  phase('sdk-import-start');
   const sdk = await import(pathToFileURL(join(sdkRoot, 'index.mjs')).href);
   const { detectNativeRenderAdapter, sendNativeFrame } = await import(pathToFileURL(electronEntry).href);
+  phase('sdk-imported');
   await app.whenReady();
+  phase('adapter-probe-start', { hardwareAcceleration: app.isHardwareAccelerationEnabled(), features: app.getGPUFeatureStatus() });
   const adapter = await detectNativeRenderAdapter(sdk.getAdapter, 15000, new AbortController().signal);
+  phase('adapter-probe-finished', { adapter, features: app.getGPUFeatureStatus() });
   if (process.platform === 'win32') assert(adapter, 'Chromium adapter detection failed');
   win = new BrowserWindow({ width: 320, height: 240, show: true, webPreferences: {
     preload: join(temporary, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false,
   } });
+  phase('window-created');
   win.webContents.on('preload-error', (_event, path, error) => report.errors.push(`${path}: ${error.stack}`));
   win.webContents.on('render-process-gone', (_event, details) => report.errors.push(JSON.stringify(details)));
   ipcMain.on('presentation-observed', (event, value) => {
@@ -52,6 +64,7 @@ async function until(predicate, label) {
   });
   await win.loadFile(join(temporary, 'index.html'));
   await until(() => ready, 'sandboxed receiver and browser presenter ready');
+  phase('renderer-ready');
   receiver = sdk.createReceiver({ maxFrames: 2, maxBytes: 1024 * 1024, budget: sdk.createBudget(1024 * 1024),
     displayAdapter: adapter, readbackTimeoutMs: 15000, presentation: 'shared-texture' }, event => {
     if (event.type === 'error') report.errors.push(event.text);
@@ -74,6 +87,7 @@ async function until(predicate, label) {
   receiver.bindProducer(process.pid);
   await producer.ready;
   for (const frameId of [1, 2, 3, 4]) {
+    phase('frame-start', { frameId });
     const pixels = Buffer.alloc(32 * 32 * 4);
     for (let offset = 0; offset < pixels.length; offset += 4) pixels.set([20, 40, 100 + frameId, 255], offset);
     const surface = await producer.acquire(32, 32);
@@ -87,15 +101,18 @@ async function until(predicate, label) {
       await until(() => report.released.includes(3), 'explicit held lease release');
     }
     if (frameId === 4) await until(() => report.released.includes(4), 'unobserved texture release');
+    phase('frame-finished', { frameId });
   }
   assert.deepEqual(report.errors, []);
   report.passed = true;
 })().catch(error => { report.failure = error.stack; }).finally(async () => {
+  phase('cleanup-start');
   try {
     if (producer) { await producer.close(); await producer.closed; }
     if (receiver) await receiver.close();
     if (win && !win.isDestroyed()) { const closed = once(win, 'closed'); win.destroy(); await closed; }
   } catch (error) { report.failure ??= error.stack; }
+  phase('cleanup-finished', { failed: Boolean(report.failure) });
   clearTimeout(deadline);
   writeFileSync(join(temporary, 'result.json'), JSON.stringify(report, null, 2));
   app.exit(report.failure ? 1 : 0);

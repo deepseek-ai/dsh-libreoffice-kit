@@ -2,8 +2,9 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { NativeAdapterId } from '../index.js'
-const f = vi.hoisted(() => ({ failure: undefined as 'construction' | 'navigation' | undefined, windows: [] as Array<{ webContents: EventEmitter; destroy: () => void }> }))
+const f = vi.hoisted(() => ({ hardwareAcceleration: true, failure: undefined as 'construction' | 'navigation' | undefined, windows: [] as Array<{ webContents: EventEmitter; destroy: () => void }> }))
 vi.mock('electron', () => ({
+  app: { isHardwareAccelerationEnabled: () => f.hardwareAcceleration },
   BrowserWindow: class extends EventEmitter {
     closed = false
     webContents = Object.assign(new EventEmitter(), { loadURL: vi.fn(async () => {}) })
@@ -19,6 +20,7 @@ afterEach(() => {
   for (const window of f.windows) window.destroy()
   f.windows.length = 0
   f.failure = undefined
+  f.hardwareAcceleration = true
   vi.restoreAllMocks()
   Object.defineProperty(process, 'platform', platform)
   vi.useRealTimers()
@@ -54,6 +56,15 @@ it('retries an unknown handle once with a fresh window', async () => {
 })
 
 function windows() { return f.windows }
+
+it('reports disabled hardware acceleration without constructing an offscreen window', async () => {
+  f.hardwareAcceleration = false
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  const getAdapter = vi.fn()
+  expect(await detectNativeRenderAdapter(getAdapter, 100, new AbortController().signal)).toBeNull()
+  expect(windows()).toHaveLength(0)
+  expect(getAdapter).not.toHaveBeenCalled()
+})
 
 it.each(['gpu-exit', 'missing-handle', 'inspection-error'] as const)('returns unavailable after two %s attempts', async (reason) => {
   vi.useFakeTimers()
