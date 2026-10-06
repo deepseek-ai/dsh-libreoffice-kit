@@ -682,11 +682,10 @@ int execute(const std::vector<std::string>& args)
 #ifdef DSH_STATIC_LOK
             prepareEnvironment(request);
             environment("SAL_ENABLESKIA", "1");
-            // A forced GPU backend keeps drawing on the GPU even for denylisted drivers; `auto`
-            // leaves LibreOffice's driver denylist free to select raster and report that choice.
-            if (request.renderBackend == "ganesh") environment("SAL_FORCESKIA", "1");
             // Skia GPU drawing needs the platform VCL plugin; the Core init patch selects it from
             // this value. Graphite keeps the headless raster plugin and records through Dawn instead.
+            // Skia decides denylisted drivers and missing GPU contexts itself, so `auto` falls back
+            // to raster while `ganesh` fails below on the backend Skia actually resolved.
             const bool gpuSkia = request.renderBackend == "auto" || request.renderBackend == "ganesh";
 #if defined(__APPLE__)
             environment("SAL_SKIA", gpuSkia ? "metal" : "raster");
@@ -700,8 +699,8 @@ int execute(const std::vector<std::string>& args)
             } graphite(request.renderBackend == "graphite", request.graphiteCacheBytes);
             auto office = createOffice(request);
             if (gpuSkia && std::strcmp(dsh_native_render_backend(), "ganesh") != 0) {
-                // The driver denylist or a missing GPU context disables Skia GPU drawing. A forced
-                // backend fails here; auto keeps rendering on the CPU and reports the active backend.
+                // The driver denylist, a missing GPU context, or a build without Skia disabled GPU
+                // drawing. `ganesh` fails instead of degrading; `auto` keeps CPU drawing and reports it.
                 if (request.renderBackend == "ganesh")
                     throw ConversionError("unavailable", "Skia GPU rendering is unavailable on this device");
                 std::fprintf(stderr, "officeRenderBackendFallback: requested auto Skia GPU, using raster\n");
