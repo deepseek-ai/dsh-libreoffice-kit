@@ -26,7 +26,9 @@
     "test:fuzz:geometry": "node --test test/runtime-editor-geometry.test.mjs",
     "build:native-render": "node packages/native-render/scripts/build.mjs",
     "test:native-render": "pnpm --dir packages/native-render test",
-    "stage:native-render": "node packages/native-render/scripts/stage.mjs"
+    "stage:native-render": "node packages/native-render/scripts/stage.mjs",
+    "test:presentation": "vitest run --config vitest.presentation.config.ts",
+    "test:presentation:coverage": "vitest run --config vitest.presentation.config.ts --coverage"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
@@ -39,7 +41,8 @@
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
     "vitest": "^4.1.8",
-    "fast-check": "4.8.0"
+    "fast-check": "4.8.0",
+    "jsdom": "29.1.1"
   },
   "repository": {
     "type": "git",

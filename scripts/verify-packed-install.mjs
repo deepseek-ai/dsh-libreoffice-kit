@@ -100,8 +100,8 @@ export function verifyPackedInstall(directory, options = {}) {
       nativeRender.officeEnginesInstalled = 0;
       if (options.nativeRenderLifecycle) {
         const sdkRoot = join(root, 'packages/native-render');
-        const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'stream-engine', 'relay-credit', 'keyed-producer', 'window', 'installed-window'];
-        run(process.execPath, ['--test', '--test-concurrency=1', ...tests.map(name => `test/${name}.test.mjs`)], {
+        const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'stream-engine', 'relay-credit', 'keyed-producer', 'window', 'installed-window', 'installed-presentation'];
+        diagnostics.run('sdk-lifecycle', process.execPath, ['--test', '--test-concurrency=1', ...tests.map(name => `test/${name}.test.mjs`)], {
           cwd: sdkRoot, timeout: 900_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
             DSH_NATIVE_RENDER_PACKAGE_ROOT: join(installedKit, 'native-render') },
         });

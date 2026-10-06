@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-`@deepseek-ai/libreoffice-kit/native-render` 将经过授权的原生生产者连接到 Electron Main，像素不经过 DSH Host。这个公开子路径提供 Node/TypeScript 生产者与接收者，以及不依赖 Electron 的 C/C++ SDK。包内明确列出可供编译的源码；macOS 使用 IOSurface 与 Mach 端口传递，Windows 使用 D3D11 共享 NT 句柄和仅拥有者可访问的命名管道。Electron 接入和应用控制协议由消费方负责。
+`@deepseek-ai/libreoffice-kit/native-render` 将经过授权的原生生产者连接到 Electron Main，像素不经过 DSH Host。这个公开子路径提供 Node/TypeScript 生产者与接收者，以及不依赖 Electron 的 C/C++ SDK。包内明确列出可供编译的源码；macOS 使用 IOSurface 与 Mach 端口传递，Windows 使用 D3D11 共享 NT 句柄和仅拥有者可访问的命名管道。独立 browser 与 Electron 子路径提供呈现和纹理所有权管理；消费方负责鉴权和应用控制协议。
 
 ## 接收端
 
@@ -36,7 +36,7 @@ shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等�
 
 ## Node/TypeScript 生产者
 
-在通过 `dsh` profile 启动的插件或服务中，从 `@deepseek-ai/libreoffice-kit/native-render` 导入 `createProducer`。将接收端绑定至该 Node 进程的 PID；进程内插件使用 `process.pid`。传入私有端点、`maxPendingOperations`、`operationTimeoutMs` 及可选原生引擎描述符。等待 `ready`，并在所属插件的销毁流程中注册显式 `close()`。[TypeScript API](index.d.ts) 定义操作和资源所有权。
+在所属 Node 进程中，从 `@deepseek-ai/libreoffice-kit/native-render` 导入 `createProducer`。将接收端绑定至该 Node 进程的 PID；进程内插件使用 `process.pid`。传入私有端点、`maxPendingOperations`、`operationTimeoutMs` 及可选原生引擎描述符。等待 `ready`，并在所属插件的销毁流程中注册显式 `close()`。[TypeScript API](index.d.ts) 定义操作和资源所有权。
 
 专用原生工作线程串行执行连接、上传、引擎回调、锁等待及提交。独立轮询线程收到信用和控制事件后唤醒它；表面获取不使用定时器轮询。就绪前可以将操作入队；超出额度的普通操作被拒绝，包括控制消息。每个持有的租约均预留一个 discard 队列位置，因此队列满时仍可归还表面。等待额度的获取操作不会阻塞工作线程执行。获取超时仅拒绝该请求，不关闭生产者。传输故障或无法确认 GPU 完成的错误会关闭连接。`closed` 在排队操作全部完成，且工作线程、客户端和引擎销毁后解决。事件监听器异常被隔离；监听器自行负责诊断。Worker 终止通过异步原生清理处理。 设置 `DSH_RENDER_DIAGNOSTICS=1` 可将已隔离的生产者回调异常报告到 stderr。
 
@@ -74,8 +74,20 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_render_sur
 
 构建后在本目录运行 `pnpm test`。测试沿用串行范围，覆盖 C 传输、Node 生产者、异步关闭及 Worker 终止。`DSH_NATIVE_RENDER_PACKAGE_ROOT` 可选择已安装 SDK，`DSH_NATIVE_RENDER_DIAGNOSTICS` 可将失败诊断保留到包外目录。Windows 子窗口测试使用本包声明的 Electron 测试依赖，并需要无遮挡的交互桌面；另一个窗口冒烟测试加载未经修改的已安装 addon，无需编译夹具，检查呈现、保留图像捕获、恢复、替换接收者和关闭。托管 ARM64 环境先清理首次登录界面，本地测试不会关闭其他应用。性能及 Electron 共享纹理导入仍需实际 GPU 验证。
 
+## 浏览器与 Electron 呈现
+
+`@deepseek-ai/libreoffice-kit/native-render/browser` 导出 `NativeFrameDisplay`、`createNativeFramePainter`、`createNativeWindowPainter` 及其类型。导入此入口不会加载 Electron、Office 或原生 addon，也不会分配图形资源。泛型视图标识保留应用定义的字符串类型。原生窗口桥接仅提供几何、捕获和错误观察；应用负责视图创建、鉴权、生产者控制和输入仲裁。
+
+`NativeFrameDisplay.present()` 接管帧租约，在绘制或拒绝后释放。隐藏文档等待恢复可见；代次变化或销毁会取消等待。所属应用另行更新生产者的可见性。移除画布前先销毁 display。原生窗口占位元素不创建画布上下文，只跟踪几何和裁剪；HTML 控件覆盖时应隐藏子窗口。
+
+`@deepseek-ai/libreoffice-kit/native-render/electron` 为 Electron Main 导出 `detectNativeRenderAdapter` 和 `sendNativeFrame`。适配器探测在指定期限内观察 Chromium 导出的纹理。应用验证接收方和帧元数据后，`sendNativeFrame` 接管交付信用，直至提交失败或 Electron 释放最后一个 GPU 引用。其完成不代表 GPU 已释放。
+
+`@deepseek-ai/libreoffice-kit/native-render/electron/preload` 为沙箱 preload 导出 `createNativeTextureReceiver`。打包此入口时将 Electron 保持为外部依赖，并在启动生产前安装文档唯一的接收器。每个视图最多注册一个监听器。取消订阅和撤销只停止未来交付；消费者显式释放前仍持有已交付租约。无消费者、提取帧失败或监听器抛错均会释放导入纹理。调用方负责 IPC 鉴权和应用生命周期。
+
 ## 分发
 
-公开 Kit 包提供 `./native-render`、`./native-render/sdk`、`./native-render/verify` 和 `./native-render/examples/direct2d`。以 SDK JSON 所在目录为根解析 `header`、`sources` 和 `staticLibraries[target]`。原生渲染无需 LibreOffice 引擎，只使用此功能时可用 `--omit=optional` 安装 Kit。正常安装和运行使用包内插件，不编译或下载额外原生二进制。Direct2D 生产者入口已编译为 JavaScript；显式诊断构建在调用方临时目录产出引擎插件，再通过 `addonPath` 传入。
+公开 Kit 包独立提供 Node SDK、SDK 元数据、校验器、browser 和 Electron 入口。`./native-render/examples/direct2d` 导出编译后的 Direct2D 生产者；`./native-render/examples/node-producer` 和 `./native-render/examples/electron-baseline` 定位可执行诊断示例。以 SDK JSON 所在目录为根解析 `header`、`sources` 和 `staticLibraries[target]`。原生渲染无需 LibreOffice 引擎，只使用此功能时可用 `--omit=optional` 安装 Kit。正常安装和运行使用包内插件，不编译或下载额外原生二进制。Direct2D 生产者入口已编译为 JavaScript；显式诊断构建在调用方临时目录产出引擎插件，再通过 `addonPath` 传入。
+
+浏览器绘制器、display、窗口几何、Electron 适配器探测及通用纹理所有权测试源自 DeepSeek Harness 提交 `21261bee8b9a820c62c9e42cade3ff644b747a29` 的 `packages/client/native-render` 与 `apps/desktop`。通用生产者和基线诊断源自该提交的 `apps/desktop/tests/native-render-{gpu,node-gpu}`。单元测试随实现维护；DSH 保留产品集成测试。SDK 元数据通过 `examples.gpuProducer` 和 `examples.direct2dReference` 提供 C 示例路径。基线诊断在输出旁创建唯一 profile；启动器仅在 Electron 退出后删除该目录。
 
 MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 1 及引擎 ABI 版本 1、2 保持不变。

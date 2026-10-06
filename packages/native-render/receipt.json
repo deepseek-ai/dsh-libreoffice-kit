@@ -5,8 +5,8 @@
   "files": {
     "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
     "CMakeLists.txt": "75799ae743e6157ef2aa2c0f3c0b19361977b66bc8d61362320dfa0edec39493",
-    "sdk.json": "37ee3cbd7d3d11ca8cef7570688e5ada756f50584a8fafdc559e4ebb4c693fda",
-    "scripts/metadata.mjs": "7e13dda0d4deb8f0d13a7a5073d9f6b4f87cf2fefde4f670a08db84f0fd04f14",
+    "sdk.json": "33d246de460d891da97d17fb81b24a6588f9a9c6f74728f4843a07bd840574ee",
+    "scripts/metadata.mjs": "4a36cb584582e87341c15b1cb5822b276006c76d86b6ff593e0b0e3cf92e05b8",
     "webgpu-dependencies.json": "99fd5b4763f3621ffe72290ca5ddaa9c26f8d2404b54c9158f20f6fd29a403c2",
     "scripts/build-webgpu.mjs": "e0e3f20c1bcffe7a61c6d7de4d9398661dd22c28f6305caed8fe6bb2d0b01c1a",
     "include/dsh_render.h": "df9996b78481167007c0223c803dc38d72793fa23ed1e6cf4b713ce0291ae6a0",

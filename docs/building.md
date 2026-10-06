@@ -69,7 +69,7 @@ macOS x64 can be cross-built on ARM64 with `--cross`; Windows ARM64 cross-builds
 ## Validate and package
 
 Run `pnpm verify:metadata`, `pnpm test`, and `pnpm test:packaging` for source checks.
-Build the adapter with `pnpm build:adapter`. Engine-backed tests additionally need
+Run `pnpm test:presentation:coverage` for the browser/Electron implementation tests. Build the adapter with `pnpm build:adapter`. Engine-backed tests additionally need
 `LIBREOFFICE_RUNTIME_ENTRY` pointing to the built adapter and an installed matching
 engine. A metadata declaration alone does not qualify an engine.
 
@@ -126,7 +126,7 @@ Collect the staged engines with `scripts/archive-engine.mjs` and `scripts/restor
 
 Create the matching `libreoffice-kit-v<version>` tag without moving an existing tag. Verify the source with `release-source-tag.mjs`, then manually attach the candidate engine `.tar.xz` archives, complete adapter `.tgz`, `release.json`, and a `dependencies.tar.gz` containing `dependencies/` to a GitHub Release at that commit. Prerelease versions require a GitHub prerelease. Existing same-named assets with different bytes must not be replaced. No build or upload workflow is needed.
 
-Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. Its existing five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. Native hosts additionally consume the installed native-render API, verify no-engine communication and shutdown, and run the serialized transport, producer, Worker, timeout, credit and window lifecycle tests. Windows prepares an interactive desktop and retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
+Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. Its existing five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. Native hosts additionally consume the installed native-render API, verify no-engine communication and shutdown, and run the serialized transport, producer, Worker, timeout, credit and window lifecycle tests, plus the installed browser/Main/sandboxed-preload shared-texture presentation chain. Windows prepares an interactive desktop and retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
 
 Run `scripts/verify-release-host.mjs` on matching local hosts as well (`--wasm-only` on Linux), with the candidate commit as `GITHUB_SHA` and the Node headers, Windows import library and Electron test dependency required by the SDK fixtures. Download the successful host receipts and run `scripts/collect-release-evidence.mjs` only when all five receipts identify the same source, candidate and adapter bytes. The receipts establish their executed engine and SDK checks; Web/Desktop product acceptance and display measurements are recorded separately.
 

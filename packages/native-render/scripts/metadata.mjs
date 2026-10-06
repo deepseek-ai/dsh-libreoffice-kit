@@ -17,7 +17,13 @@ export const webgpuSources = ['CMakeLists.txt', 'sdk.json', 'scripts/metadata.mj
   'scripts/build-webgpu.mjs', 'include/dsh_render.h', 'include/dsh_render_engine.h', 'include/dsh_render_node.h',
   'include/dsh_webgpu.h', 'src/producer.cc', 'src/producer-internal.h', 'src/transport.cc', 'src/transport.h',
   'src/relay-transport.inc', 'src/webgpu.cc'];
+export const presentationFiles = ['browser/index', 'browser/types', 'browser/painters', 'browser/display', 'browser/window-painter',
+  'electron/index', 'electron/adapter', 'electron/transfer', 'electron/preload']
+  .flatMap(file => [`lib/${file}.js`, `lib/${file}.d.ts`]);
+export const exampleFiles = ['examples/gpu/producer.cc', 'examples/direct2d/c-producer.cc',
+  'examples/direct2d/node-producer.mjs', 'examples/electron-baseline/main.mjs'];
 export const payloadFiles = [
+  ...presentationFiles, ...exampleFiles,
   'index.mjs', 'index.d.ts', 'verify.mjs', 'verify.d.mts', 'receipt.json',
   'LICENSE', 'README.md', 'README.zh.md', ...buildSources,
   'scripts/verify-prebuilds.mjs',
@@ -37,6 +43,7 @@ export function updateSdkMetadata(root = sdkRoot) {
   const kit = JSON.parse(readFileSync(kitFile, 'utf8'));
   const sdk = { version: kit.version, protocolVersion: 1, header: 'include/dsh_render.h',
     sources: ['src/transport.cc', 'src/producer.cc'], cxxStandard: 17, platforms: targets,
+    examples: { gpuProducer: 'examples/gpu/producer.cc', direct2dReference: 'examples/direct2d/c-producer.cc' },
     staticLibraries: Object.fromEntries(targets.map(target => [target,
       `prebuilds/${target}/${target.startsWith('win32-') ? 'dsh_render_sdk.lib' : 'libdsh_render_sdk.a'}`])),
     buildSources };

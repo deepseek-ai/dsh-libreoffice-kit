@@ -23,6 +23,16 @@ import { verifyNativeRenderPackage } from '@deepseek-ai/libreoffice-kit/native-r
 export function connect(options: Direct2DProducerOptions): NativeRenderProducer {
   return createDirect2DProducer(options, error => { throw error; });
 }
+import { NativeFrameDisplay, type NativeFrameLease, type NativeCapture } from '@deepseek-ai/libreoffice-kit/native-render/browser';
+type ViewId = string & { readonly applicationView: unique symbol };
+export async function present(lease: NativeFrameLease<ViewId>): Promise<NativeCapture<ViewId>> {
+  const display = await NativeFrameDisplay.create<ViewId>('canvas2d', () => {});
+  try {
+    display.setGeneration(lease.metadata.generation);
+    await display.present(lease);
+    return await display.capture({ version: lease.metadata.generation, width: 1, height: 1, visible: true, deviceScaleFactor: 1 });
+  } finally { await display.dispose(); }
+}
 export const verify: (directory: string, target: { platform: string; arch: string }) => Promise<void> = verifyNativeRenderPackage;
 `);
     const result = spawnSync(process.execPath, [createRequire(import.meta.url).resolve('typescript/bin/tsc'), '--ignoreConfig',

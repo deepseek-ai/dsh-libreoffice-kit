@@ -35,12 +35,16 @@ test('a packed SDK exposes its declarations and compiled Direct2D producer outsi
   const entry = join(installed, 'node_modules/@deepseek-ai/libreoffice-kit');
   const output = execFileSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
+    import { NativeFrameDisplay, createNativeFramePainter, createNativeWindowPainter } from '@deepseek-ai/libreoffice-kit/native-render/browser';
     import { createBudget } from '@deepseek-ai/libreoffice-kit/native-render';
     import { createDirect2DProducer } from '@deepseek-ai/libreoffice-kit/native-render/examples/direct2d';
     import { verifyNativeRenderPackage } from '@deepseek-ai/libreoffice-kit/native-render/verify';
     assert.equal(typeof createBudget, 'function'); assert.equal(typeof createDirect2DProducer, 'function');
     assert.equal(typeof verifyNativeRenderPackage, 'function');
     assert(import.meta.resolve('@deepseek-ai/libreoffice-kit/native-render/sdk').endsWith('/native-render/sdk.json'));
+    assert.equal(typeof NativeFrameDisplay.create, 'function');
+    assert.equal(typeof createNativeFramePainter, 'function');
+    assert.equal(typeof createNativeWindowPainter, 'function');
     console.log('exports loaded');
   `], { cwd: entry, encoding: 'utf8', timeout: 10000, env: { ...process.env, PATH: '', NODE_OPTIONS: '' } });
   assert.equal(output.trim(), 'exports loaded');

@@ -8,6 +8,9 @@ import { pathToFileURL } from 'node:url';
 import { sdkRoot } from './metadata.mjs';
 
 export function buildNativeRenderJavaScript(root = sdkRoot) {
+  const presentation = spawnSync(process.execPath, [createRequire(import.meta.url).resolve('typescript/bin/tsc'), '--project', join(root, 'tsconfig.presentation.json')], { cwd: root, stdio: 'inherit' });
+  if (presentation.error) throw presentation.error;
+  if (presentation.status !== 0 || presentation.signal) throw new Error(`Presentation TypeScript build failed (${presentation.status}/${presentation.signal})`);
   const output = mkdtempSync(join(tmpdir(), 'kit-native-render-js-'));
   try {
     const compiler = createRequire(import.meta.url).resolve('typescript/bin/tsc');

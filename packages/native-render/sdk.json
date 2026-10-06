@@ -13,6 +13,10 @@
     "win32-x64",
     "win32-arm64"
   ],
+  "examples": {
+    "gpuProducer": "examples/gpu/producer.cc",
+    "direct2dReference": "examples/direct2d/c-producer.cc"
+  },
   "staticLibraries": {
     "darwin-arm64": "prebuilds/darwin-arm64/libdsh_render_sdk.a",
     "darwin-x64": "prebuilds/darwin-x64/libdsh_render_sdk.a",

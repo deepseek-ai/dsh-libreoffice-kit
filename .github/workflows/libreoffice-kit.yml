@@ -66,6 +66,7 @@ jobs:
       - name: Test source packages
         run: pnpm test
       - run: pnpm test:coverage
+      - run: pnpm test:presentation:coverage
       - run: pnpm build:adapter
 
   published-render:

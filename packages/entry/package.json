@@ -41,7 +41,21 @@
     "./native-render/examples/direct2d": {
       "types": "./native-render/examples/direct2d/producer.d.ts",
       "default": "./native-render/examples/direct2d/producer.js"
-    }
+    },
+    "./native-render/browser": {
+      "types": "./native-render/lib/browser/index.d.ts",
+      "default": "./native-render/lib/browser/index.js"
+    },
+    "./native-render/electron": {
+      "types": "./native-render/lib/electron/index.d.ts",
+      "default": "./native-render/lib/electron/index.js"
+    },
+    "./native-render/electron/preload": {
+      "types": "./native-render/lib/electron/preload.d.ts",
+      "default": "./native-render/lib/electron/preload.js"
+    },
+    "./native-render/examples/node-producer": "./native-render/examples/direct2d/node-producer.mjs",
+    "./native-render/examples/electron-baseline": "./native-render/examples/electron-baseline/main.mjs"
   },
   "files": [
     "README.zh.md",
@@ -106,7 +120,29 @@
     "native-render/prebuilds/win32-x64/manifest.json",
     "native-render/prebuilds/win32-arm64/render.node",
     "native-render/prebuilds/win32-arm64/dsh_render_sdk.lib",
-    "native-render/prebuilds/win32-arm64/manifest.json"
+    "native-render/prebuilds/win32-arm64/manifest.json",
+    "native-render/lib/browser/index.js",
+    "native-render/lib/browser/index.d.ts",
+    "native-render/lib/browser/types.js",
+    "native-render/lib/browser/types.d.ts",
+    "native-render/lib/browser/painters.js",
+    "native-render/lib/browser/painters.d.ts",
+    "native-render/lib/browser/display.js",
+    "native-render/lib/browser/display.d.ts",
+    "native-render/lib/browser/window-painter.js",
+    "native-render/lib/browser/window-painter.d.ts",
+    "native-render/lib/electron/index.js",
+    "native-render/lib/electron/index.d.ts",
+    "native-render/lib/electron/adapter.js",
+    "native-render/lib/electron/adapter.d.ts",
+    "native-render/lib/electron/transfer.js",
+    "native-render/lib/electron/transfer.d.ts",
+    "native-render/lib/electron/preload.js",
+    "native-render/lib/electron/preload.d.ts",
+    "native-render/examples/gpu/producer.cc",
+    "native-render/examples/direct2d/c-producer.cc",
+    "native-render/examples/direct2d/node-producer.mjs",
+    "native-render/examples/electron-baseline/main.mjs"
   ],
   "dependencies": {
     "fflate": "0.8.2",
