@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0-alpha4",
+  "version": "0.2.0-alpha5",
   "protocolVersion": 1,
   "header": "include/dsh_render.h",
   "sources": [

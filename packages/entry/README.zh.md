@@ -6,14 +6,14 @@
 
 二进制 `.doc`、`.xls`、`.ppt` 输入必须是 OLE 复合文档，例如 Office 97–2003 文件。不支持改后缀的 RTF/HTML 和 `.wps`。二进制输入的 `missingFonts` 为空，因为其字体表由 LibreOffice 读取，而不是由 OOXML 检查器读取。
 
-Node API 与各平台引擎独立指定版本。0.2.0-alpha4 候选版使用 macOS 和 Windows 引擎 0.2.0-alpha4，并保留未改动的 WASM 引擎 0.2.0-alpha2。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。
+Node API 与各平台引擎独立指定版本。0.2.0-alpha5 候选版使用 0.2.0-alpha5 的 macOS、Windows 与 WASM 引擎。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。
 
 ## 安装与使用
 
-使用 Node.js 22.19.0 或更新版本。以下命令适用于已发布的 alpha4 包；未发布的候选包需先从源码构建并验证：
+使用 Node.js 22.19.0 或更新版本。以下命令适用于已发布的 alpha5 包；未发布的候选包需先从源码构建并验证：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha4
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha5
 ```
 
 npm 在 macOS/Windows ARM64 或 x64 上安装匹配的原生引擎，在 Linux 上安装共享 WASM 引擎。macOS 和 Windows 必须具有对应原生包；包缺失或无效时，`createConverter` 以 `unavailable` 拒绝，不会切换到 WASM。Linux 使用 WASM，除非显式安装了兼容的原生开发包。转换失败不会切换引擎。
@@ -72,7 +72,7 @@ Windows 上，引擎可执行文件或程序目录路径达到 260 个字符时�
 
 `renderBackend` 选择原生绘制后端。默认 `"auto"` 启用 LibreOffice 的 Skia Ganesh GPU 路径（Windows 用 Vulkan，macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，`getInfo().renderBackend` 返回实际使用的后端，便于调用方显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 在加载文档前初始化原生 Dawn device，并把最终输出设备直接绑定到 SDK 借用的纹理；`"raster"` 强制 CPU 绘制。`graphiteCacheBytes` 默认 128 MiB，分别分配给 Graphite context 和 recorder 缓存；正在使用或执行中的 GPU 分配以及 SDK 显示纹理不计入该缓存预算。强制指定的后端创建失败会拒绝打开文档；共享绘制失败不会切换后端或关闭文档。调用方可以导出当前内存文档，再显式打开 raster 替代进程。
 
-从 0.1.3 迁移到 0.2.0 预览版时，需要同时更新 Node adapter 和其精确匹配的平台引擎；0.1.3 引擎不能处理新增的编辑器启动选项。省略 `renderBackend` 时，现有转换和 CPU 编辑调用保持原有行为。在打开桌面文档时显式选择 `graphite`，共享 receiver 连接、输入顺序和释放责任保持一致。切换后端需要新进程：先导出当前内存快照，在旧编辑器关闭前用 `renderBackend: "raster"` 打开替代进程，并由调用方恢复视图。快照保留文档内容，但不保留旧的撤销/重做历史或正在运行的放映。导出或替代进程初始化失败时，应保留旧编辑器及其未保存文档。
+从 0.1.3 迁移到 0.2.0 预览版时，需要同时更新 Node adapter 和其精确匹配的平台引擎；0.1.3 引擎不能处理新增的编辑器启动选项。现有转换调用保持原有行为；需要此前 CPU 路径的编辑器调用必须设置 `renderBackend: "raster"`，因为省略它现在会选择 `"auto"`。打开桌面文档时可显式选择 `graphite`，共享 receiver 连接、输入顺序和释放责任保持一致。切换后端需要新进程：先导出当前内存快照，在旧编辑器关闭前用 `renderBackend: "raster"` 打开替代进程，并由调用方恢复视图。快照保留文档内容，但不保留旧的撤销/重做历史或正在运行的放映。导出或替代进程初始化失败时，应保留旧编辑器及其未保存文档。
 
 Graphite 后端不可用的设备会拒绝初始化；Linux 原生开发引擎仅支持 raster。共享绘制借用的 WebGPU 对象留在原生文档进程内，不通过 Node 或浏览器传递 device。GPU 提交和完成由 Dawn 管理，跨进程共享访问、帧配额和消费者释放仍由原生 SDK 管理。单独提交 WebGPU queue 不表示显示消费者已使用完该图像。
 
@@ -86,7 +86,7 @@ Graphite 后端不可用的设备会拒绝初始化；Linux 原生开发引擎�
 
 `input()` 和 `dispatch()` 按顺序提交输入与允许的编辑命令；`exportSnapshot()` 返回包含格式和修订号的原格式字节，调用方负责保存。打开时会复制输入字节，编辑和导出不会覆盖调用方源文件。只读文档拒绝修改和快照导出。取消信号结束文档生命周期；即使操作失败，也应调用 `close()` 等待清理。
 
-需要共享图像的桌面应用可通过 `processId` 绑定可信原生接收端，再调用 `attachSurfaceTransport()`、`renderSurface()` 或 `presentationSurface()`。回复只包含关联信息，图像由独立 SDK 传输；接收端在显示消费者完成使用后释放帧。`waitForInput()` 可让命令或导出等待对应输入序号；`detachSurfaceTransport()` 保留文档；设备健康时可继续请求 RGBA 输出，但它不会更换后端，Graphite 的像素请求仍需要回读。raster 后端仍绘制 CPU 缓冲区，Windows 再将其上传到共享纹理；Graphite 共享输出跳过最终目标的 CPU 回读。文档功能仍可能要求内部位图回读或素材上传。
+需要共享图像的桌面应用可通过 `processId` 绑定可信原生接收端，再调用 `attachSurfaceTransport()`、`renderSurface()` 或 `presentationSurface()`。回复只包含关联信息，图像由独立 SDK 传输；接收端在显示消费者完成使用后释放帧。`waitForInput()` 可让命令或导出等待对应输入序号；`detachSurfaceTransport()` 保留文档；设备健康时可继续请求 RGBA 输出，但它不会更换后端，Graphite 的像素请求仍需要回读。Raster 与 Ganesh 都沿用先把 tile 回读到 CPU 缓冲区、再由 SDK 上传到共享纹理的路径；Graphite 共享输出跳过最终目标的 CPU 回读。文档功能仍可能要求内部位图回读或素材上传。
 
 连续放映流仅在幻灯片请求 canvas 更新时申请并提交帧。静止或暂停时保留最后一张图像，不消耗额外帧额度。等待可用额度期间会保留变化，下一次成功提交包含最新状态及动画末帧。启动流或更改视口会强制输出一帧。显式调用 `presentationFrame()` 和 `presentationSurface()` 仍每次返回一帧；文档视图仅在显式请求时绘制。
 

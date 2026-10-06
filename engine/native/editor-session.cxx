@@ -263,6 +263,8 @@ std::string take(char* value)
 extern "C" const char* dsh_native_render_backend()
 {
 #if HAVE_FEATURE_SKIA
+    // isVCLSkiaEnabled() also probes the GPU by building a temporary window context and forces
+    // the raster method when denylisted drivers or a missing context cannot start Skia on GPU.
     return SkiaHelper::isVCLSkiaEnabled() && SkiaHelper::renderMethodToUse() != SkiaHelper::RenderRaster
         ? "ganesh" : "raster";
 #else

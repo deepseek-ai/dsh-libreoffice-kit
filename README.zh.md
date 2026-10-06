@@ -8,7 +8,7 @@ kind: "package-library"
 
 ## 当前目标
 
-**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.0-alpha4` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
+**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.0-alpha5` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
 
 当前优先保证文档排版和文字可读，让调用方能明确控制可用字体与替换策略，并让应用可以打包引擎、离线运行。精简也服务于这个目标：保留文档导入、排版、绘图和 PDF 导出所需的能力，移除与转换无关的桌面功能和资源。
 
@@ -18,10 +18,10 @@ API 支持 Office 导出与重算，以及 Office/PDF 输入的直接 PNG 渲染
 
 ## 快速开始
 
-需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.0-alpha4` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
+需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.0-alpha5` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha4
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha5
 ```
 
 此包安装 `dsoffice` 命令。使用本地安装的命令：
@@ -57,7 +57,7 @@ try {
 
 `@deepseek-ai/libreoffice-kit/editor` 为每份 DOCX、XLSX 或 PPTX 文档启动一个原生进程。应用提供文档字节和自己的界面，显式启用编辑，绘制文档图块或 Impress 播放帧，并保存原格式快照。关闭文档会等待进程退出及私有文件清理。所有权、像素格式和可选共享表面传输见[编辑器 API](packages/entry/README.zh.md#原生编辑器)。
 
-在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan，macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。Node adapter 和桌面原生引擎使用 alpha4，WASM 保留 alpha2。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
+在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。Node adapter 和五个发布引擎统一使用 alpha5。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
 
 ## 字体控制
 
