@@ -1,0 +1,262 @@
+#include "transport.h"
+#include <algorithm>
+#include <cstring>
+#include <vector>
+#include <limits>
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOSurface/IOSurface.h>
+#include <unistd.h>
+#else
+#define NOMINMAX
+#include <windows.h>
+#include <d3d11_1.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+using Microsoft::WRL::ComPtr;
+#endif
+using namespace dsh_render;
+struct dsh_render_surface {
+  uint32_t width = 0, height = 0, stride = 0;
+  uint64_t bytes = 0, frame_id = 0, allocation_id = 0;
+  enum { pending, granted, available, acquired, submitted } state = pending;
+  dsh_render_client* owner = nullptr;
+#if defined(__APPLE__)
+  IOSurfaceRef surface = nullptr;
+  ~dsh_render_surface() { if (surface) CFRelease(surface); }
+#else
+  ComPtr<ID3D11Texture2D> texture;
+  HANDLE handle = nullptr;
+  ~dsh_render_surface() { if (handle) CloseHandle(handle); }
+#endif
+};
+struct dsh_render_client {
+  std::unique_ptr<Channel> channel;
+  std::mutex pool_mutex;
+  std::vector<std::unique_ptr<dsh_render_surface>> surfaces;
+  uint32_t max_frames = 0;
+  uint64_t max_bytes = 0, next_allocation = 1;
+  std::string error;
+  std::atomic<bool> stopped{false};
+#if defined(_WIN32)
+  ComPtr<ID3D11Device> device;
+  ComPtr<ID3D11DeviceContext> context;
+#endif
+};
+namespace {
+void copy_error(char* output, size_t size, const char* message) {
+  if (output && size) { std::strncpy(output, message, size - 1); output[size - 1] = 0; }
+}
+bool set_text(Packet& packet, const char* text) {
+  if (!text || std::strlen(text) >= sizeof(packet.text)) return false;
+  std::strcpy(packet.text, text); return true;
+}
+#if defined(__APPLE__)
+void set_number(CFMutableDictionaryRef dictionary, CFStringRef key, int64_t value) {
+  auto number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &value);
+  CFDictionarySetValue(dictionary, key, number); CFRelease(number);
+}
+#else
+bool wait_upload(dsh_render_client* client) {
+  D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0}; ComPtr<ID3D11Query> completion;
+  if (FAILED(client->device->CreateQuery(&desc, &completion))) return false;
+  client->context->End(completion.Get()); client->context->Flush();
+  HRESULT result;
+  while ((result = client->context->GetData(completion.Get(), nullptr, 0, 0)) == S_FALSE) {
+    if (client->stopped) return false;
+    SwitchToThread();
+  }
+  return result == S_OK;
+}
+#endif
+}
+extern "C" {
+dsh_render_client* dsh_render_connect(const char* endpoint_text, char* error, size_t error_size) {
+  try {
+    if (!endpoint_text) throw std::runtime_error("Missing native render endpoint");
+    auto endpoint = parse_endpoint(endpoint_text);
+    auto client = std::make_unique<dsh_render_client>();
+    client->channel = connect_channel(endpoint);
+    Packet packet; packet.kind = hello; std::strcpy(packet.token, endpoint.token.c_str());
+    if (!client->channel->send(packet)) throw std::runtime_error("Cannot send native render handshake");
+    Received received;
+    int result;
+    do { result = client->channel->receive(received, 100); } while (result == 0);
+    if (result < 0 || received.packet.marker != magic || received.packet.version != DSH_RENDER_PROTOCOL_VERSION || received.packet.kind != ready ||
+        !received.packet.max_frames || !received.packet.max_bytes)
+      throw std::runtime_error("Native render receiver rejected handshake");
+    client->max_frames = received.packet.max_frames; client->max_bytes = received.packet.max_bytes;
+#if defined(_WIN32)
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr, 0, D3D11_SDK_VERSION, &client->device, nullptr, &client->context)))
+      throw std::runtime_error("D3D11 hardware device unavailable");
+#endif
+    return client.release();
+  } catch (const std::exception& exception) { copy_error(error, error_size, exception.what()); return nullptr; }
+}
+dsh_render_surface* dsh_render_acquire(dsh_render_client* client, uint32_t width, uint32_t height) {
+  if (!client || client->stopped) return nullptr;
+  std::lock_guard<std::mutex> lock(client->pool_mutex);
+  if (!width || !height || width > 16384 || height > 16384) { client->error = "Native render dimensions outside supported range"; return nullptr; }
+  dsh_render_surface* granted_surface = nullptr;
+  for (auto& surface : client->surfaces) {
+    if (surface->width != width || surface->height != height) continue;
+    if (surface->state == dsh_render_surface::available) {
+      surface->state = dsh_render_surface::acquired; return surface.get();
+    }
+    if (surface->state == dsh_render_surface::pending) return nullptr;
+    if (surface->state == dsh_render_surface::granted) { granted_surface = surface.get(); break; }
+  }
+  if (!granted_surface) {
+    client->surfaces.erase(std::remove_if(client->surfaces.begin(), client->surfaces.end(), [&](auto& surface) {
+      if (surface->state == dsh_render_surface::acquired || surface->state == dsh_render_surface::submitted) return false;
+      Packet packet; packet.kind = deallocate; packet.allocation_id = surface->allocation_id;
+      client->channel->send(packet); return true;
+    }), client->surfaces.end());
+    uint64_t allocated_bytes = 0;
+    for (auto& surface : client->surfaces) allocated_bytes += surface->bytes;
+#if defined(__APPLE__)
+    auto row_bytes = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, static_cast<size_t>(width) * 4);
+    uint64_t required_bytes = IOSurfaceAlignProperty(kIOSurfaceAllocSize, row_bytes * height);
+    const uint64_t page_bytes = static_cast<uint64_t>(getpagesize());
+    required_bytes = (required_bytes + page_bytes - 1) / page_bytes * page_bytes;
+#else
+    uint64_t required_bytes = static_cast<uint64_t>(width) * height * 4;
+#endif
+    if (required_bytes > client->max_bytes) { client->error = "Native render texture exceeds view byte budget"; return nullptr; }
+    if (client->surfaces.size() >= client->max_frames || allocated_bytes + required_bytes > client->max_bytes) return nullptr;
+    auto pending_surface = std::make_unique<dsh_render_surface>();
+    pending_surface->width = width; pending_surface->height = height; pending_surface->owner = client;
+    pending_surface->bytes = required_bytes; pending_surface->allocation_id = client->next_allocation++;
+    Packet request; request.kind = allocate; request.allocation_id = pending_surface->allocation_id; request.max_bytes = required_bytes;
+    if (!client->channel->send(request)) { client->error = "Native render allocation channel closed"; return nullptr; }
+    client->surfaces.push_back(std::move(pending_surface)); return nullptr;
+  }
+  auto surface = granted_surface;
+#if defined(__APPLE__)
+  auto properties = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  set_number(properties, kIOSurfaceWidth, width); set_number(properties, kIOSurfaceHeight, height);
+  set_number(properties, kIOSurfaceAllocSize, surface->bytes);
+  set_number(properties, kIOSurfaceBytesPerElement, 4); set_number(properties, kIOSurfacePixelFormat, 0x42475241);
+  surface->surface = IOSurfaceCreate(properties); CFRelease(properties);
+  if (!surface->surface) { client->error = "IOSurface allocation failed"; return nullptr; }
+  surface->stride = static_cast<uint32_t>(IOSurfaceGetBytesPerRow(surface->surface));
+  surface->bytes = IOSurfaceGetAllocSize(surface->surface);
+#else
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = width; desc.Height = height; desc.MipLevels = 1; desc.ArraySize = 1;
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
+  desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+  desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED;
+  if (FAILED(client->device->CreateTexture2D(&desc, nullptr, &surface->texture))) { client->error = "D3D11 shared texture allocation failed"; return nullptr; }
+  ComPtr<IDXGIResource1> shared;
+  if (FAILED(surface->texture.As(&shared)) || FAILED(shared->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &surface->handle))) { client->error = "DXGI shared handle creation failed"; return nullptr; }
+  surface->stride = width * 4; surface->bytes = static_cast<uint64_t>(width) * height * 4;
+#endif
+  surface->state = dsh_render_surface::acquired;
+  return surface;
+}
+void* dsh_render_surface_native(dsh_render_surface* surface) {
+  if (!surface) return nullptr;
+#if defined(__APPLE__)
+  return surface->surface;
+#else
+  return surface->texture.Get();
+#endif
+}
+void* dsh_render_surface_shared_handle(dsh_render_surface* surface) {
+#if defined(_WIN32)
+  return surface && surface->state == dsh_render_surface::acquired ? surface->handle : nullptr;
+#else
+  (void)surface; return nullptr;
+#endif
+}
+void* dsh_render_device(dsh_render_client* client) {
+#if defined(_WIN32)
+  return client ? client->device.Get() : nullptr;
+#else
+  (void)client; return nullptr;
+#endif
+}
+int dsh_render_write_bgra(dsh_render_surface* surface, const void* pixels, size_t stride) {
+  if (!surface || !pixels || stride < static_cast<size_t>(surface->width) * 4 || stride > UINT32_MAX) return 0;
+  auto client = surface->owner; std::lock_guard<std::mutex> lock(client->pool_mutex);
+  if (surface->state != dsh_render_surface::acquired || client->stopped) return 0;
+#if defined(__APPLE__)
+  if (IOSurfaceLock(surface->surface, 0, nullptr) != kIOReturnSuccess) return 0;
+  auto target = static_cast<unsigned char*>(IOSurfaceGetBaseAddress(surface->surface));
+  for (uint32_t row = 0; row < surface->height; ++row)
+    std::memcpy(target + static_cast<size_t>(row) * surface->stride, static_cast<const unsigned char*>(pixels) + static_cast<size_t>(row) * stride, surface->width * 4);
+  return IOSurfaceUnlock(surface->surface, 0, nullptr) == kIOReturnSuccess;
+#else
+  client->context->UpdateSubresource(surface->texture.Get(), 0, nullptr, pixels, static_cast<UINT>(stride), 0);
+  return wait_upload(client);
+#endif
+}
+int dsh_render_submit(dsh_render_client* client, dsh_render_surface* surface, uint64_t frame_id, const char* metadata_json) {
+  if (!client || !surface || surface->owner != client || !frame_id || frame_id > 9007199254740991ULL || client->stopped) return 0;
+  Packet packet; packet.kind = frame;
+  if (!set_text(packet, metadata_json)) return 0;
+  std::lock_guard<std::mutex> lock(client->pool_mutex);
+  if (surface->state != dsh_render_surface::acquired) return 0;
+  for (auto& other : client->surfaces) if (other->state == dsh_render_surface::submitted && other->frame_id == frame_id) return 0;
+  packet.width = surface->width; packet.height = surface->height; packet.stride = surface->stride;
+  packet.frame_id = frame_id; packet.allocation_id = surface->allocation_id;
+#if defined(__APPLE__)
+  auto resource = reinterpret_cast<uintptr_t>(surface->surface);
+#else
+  auto resource = reinterpret_cast<uintptr_t>(surface->handle);
+#endif
+  if (!client->channel->send(packet, resource)) return 0;
+  surface->frame_id = frame_id; surface->state = dsh_render_surface::submitted; return 1;
+}
+void dsh_render_discard(dsh_render_client* client, dsh_render_surface* surface) {
+  if (!client || !surface || surface->owner != client) return;
+  std::lock_guard<std::mutex> lock(client->pool_mutex);
+  if (surface->state == dsh_render_surface::acquired) surface->state = dsh_render_surface::available;
+}
+int dsh_render_poll(dsh_render_client* client, uint32_t timeout, dsh_render_event* event) {
+  if (!client || !event) return -1;
+  event->kind = 0; event->text[0] = 0;
+  {
+    std::lock_guard<std::mutex> lock(client->pool_mutex);
+    if (!client->error.empty()) { event->kind = -1; copy_error(event->text, sizeof(event->text), client->error.c_str()); return -1; }
+  }
+  Received received;
+  auto result = client->channel->receive(received, std::min(timeout, 100U));
+  if (received.resource) release_resource(received.resource);
+  if (result < 0 || client->stopped) { event->kind = -1; return -1; }
+  if (!result) return 0;
+  if (received.packet.marker != magic || received.packet.version != DSH_RENDER_PROTOCOL_VERSION) { event->kind = -1; return -1; }
+  if (received.packet.kind == release) {
+    std::lock_guard<std::mutex> lock(client->pool_mutex);
+    for (auto& surface : client->surfaces) {
+      if (surface->state == dsh_render_surface::submitted && surface->frame_id == received.packet.frame_id) {
+        surface->state = dsh_render_surface::available; break;
+      }
+    }
+  } else if (received.packet.kind == allocated) {
+    std::lock_guard<std::mutex> lock(client->pool_mutex);
+    for (auto& surface : client->surfaces) {
+      if (surface->allocation_id == received.packet.allocation_id && surface->state == dsh_render_surface::pending) {
+        surface->state = dsh_render_surface::granted; break;
+      }
+    }
+  } else if (received.packet.kind == message && std::memchr(received.packet.text, 0, sizeof(received.packet.text))) {
+    event->kind = 1; std::strcpy(event->text, received.packet.text);
+  } else if (received.packet.kind == goodbye) { client->stopped = true; event->kind = -1; return -1; }
+  else { event->kind = -1; return -1; }
+  return event->kind;
+}
+int dsh_render_send(dsh_render_client* client, const char* json) {
+  if (!client || client->stopped) return 0;
+  Packet packet; packet.kind = message;
+  return set_text(packet, json) && client->channel->send(packet);
+}
+void dsh_render_interrupt(dsh_render_client* client) { if (client) { client->stopped = true; client->channel->interrupt(); } }
+void dsh_render_close(dsh_render_client* client) {
+  if (!client) return;
+  Packet packet; packet.kind = goodbye; client->channel->send(packet);
+  dsh_render_interrupt(client); delete client;
+}
+}

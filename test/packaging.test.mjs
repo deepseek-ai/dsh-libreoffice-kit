@@ -258,6 +258,11 @@ test('native recipes preserve upstream platform differences', () => {
   assert.ok(!configureFlags('darwin-arm64', '/build/tarballs', 8).includes('--disable-gui'));
   assert.ok(!configureFlags('darwin-arm64', '/build/tarballs', 8).includes('--disable-skia'));
   assert.ok(!configureFlags('win32-arm64', '/build/tarballs', 8).includes('--disable-gui'));
+  for (const platform of ['win32-x64', 'win32-arm64']) {
+    const flags = configureFlags(platform, '/build/tarballs', 8);
+    assert.ok(flags.includes('--disable-cli'));
+    assert.ok(flags.find(flag => flag.startsWith('--with-build-platform-configure-options=')).includes('--disable-cli'));
+  }
 });
 
 test('native conversion builds omit desktop content and interactive document services', () => {

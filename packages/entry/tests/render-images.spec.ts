@@ -35,7 +35,7 @@ vi.mock('node:worker_threads', () => ({ Worker: class extends EventEmitter {
   async terminate() { await this.work; if (!this.snapshot) state.terminated = true; return 0 }
 } }))
 const roots: string[] = []
-afterEach(async () => { state.behavior = 'ok'; state.terminated = false; for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
+afterEach(async () => { vi.useRealTimers(); state.behavior = 'ok'; state.terminated = false; state.started = undefined; for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'kit-render-owned-')); roots.push(root)
   const inputPath = join(root, 'in.pdf'); await writeFile(inputPath, '%PDF-1.7 fixture')
@@ -53,10 +53,15 @@ it.each(['fail', 'hang'])('removes the complete owned partial directory after %s
   const request = await fixture(), converter = await createConverter({ ...(behavior === 'hang' ? { timeoutMs: 40 } : {}), fontDirectories: [] })
   state.behavior = behavior
   try {
-    await expect(converter.renderImages(request)).rejects.toThrow(behavior === 'hang' ? /timed out/ : /render failed/)
+    if (behavior === 'hang') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const started = new Promise<void>(resolve => { state.started = resolve })
+    const rejected = expect(converter.renderImages(request)).rejects.toThrow(behavior === 'hang' ? /timed out/ : /render failed/)
+    await started
+    if (behavior === 'hang') await vi.advanceTimersByTimeAsync(40)
+    await rejected
     expect(state.terminated).toBe(true)
     await expect(stat(request.outputDir)).rejects.toMatchObject({ code: 'ENOENT' })
-  } finally { await converter.dispose() }
+  } finally { await converter.dispose(); vi.useRealTimers() }
 })
 it('never removes a pre-existing directory or admits a cancelled request', async () => {
   const request = await fixture(), converter = await createConverter()

@@ -18,7 +18,9 @@ static LibreOfficeKit* lok_init_2(const char* program, const char* profile)
 #include <LibreOfficeKit/LibreOfficeKitInit.h>
 #endif
 #include "../document-operations.hxx"
+#include "load-diagnostics.hxx"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -31,10 +33,12 @@ static LibreOfficeKit* lok_init_2(const char* program, const char* profile)
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
+#include <fcntl.h>
 #else
 #include <unistd.h>
 #endif
@@ -48,7 +52,9 @@ struct ConversionError : std::runtime_error {
 
 struct Request {
     std::string operation = "convert", program, input, output, scratch, profile, format = "pdf", sheet;
-    bool recalculate = false;
+    bool recalculate = false, writable = false;
+    std::string renderBackend = "raster";
+    unsigned long long graphiteCacheBytes = 128 * 1024 * 1024;
     std::vector<std::string> fonts;
     unsigned long long maxOutput = 0;
     unsigned int resolution = 0;
@@ -95,6 +101,19 @@ Request parse(const std::vector<std::string>& args)
             if (value.empty()) throw std::runtime_error("Worksheet name must be nonempty");
             request.sheet = value;
         }
+        else if (option == "--graphite-cache-bytes") {
+            request.graphiteCacheBytes = positiveInteger(value);
+            if (request.graphiteCacheBytes < 2 || request.graphiteCacheBytes > 9007199254740991ULL)
+                throw std::runtime_error("Graphite cache budget is outside the supported integer range");
+        }
+        else if (option == "--render-backend") {
+            if (value != "graphite" && value != "raster") throw std::runtime_error("Unsupported native render backend");
+            request.renderBackend = value;
+        }
+        else if (option == "--writable") {
+            if (value != "true" && value != "false") throw std::runtime_error("Expected boolean editing flag");
+            request.writable = value == "true";
+        }
         else if (option == "--recalculate") {
             if (value != "true" && value != "false") throw std::runtime_error("Expected boolean recalculation flag");
             request.recalculate = value == "true";
@@ -107,11 +126,13 @@ Request parse(const std::vector<std::string>& args)
             request.resolution = static_cast<unsigned int>(resolution);
         } else throw std::runtime_error("Unknown worker argument: " + option);
     }
-    if (request.operation != "convert" && request.operation != "render-images") throw std::runtime_error("Unknown worker operation");
+    if (request.operation != "convert" && request.operation != "render-images"
+        && request.operation != "edit" && request.operation != "probe-editor" && request.operation != "probe-slideshow")
+        throw std::runtime_error("Unknown worker operation");
     for (const auto& path : {request.program, request.input, request.profile})
         if (path.empty() || !fs::u8path(path).is_absolute()) throw std::runtime_error("Worker requires absolute paths");
     if (!request.maxOutput || !request.resolution) throw std::runtime_error("Worker limits are required");
-    if (request.operation == "render-images") {
+    if (request.operation != "convert") {
         if (request.scratch.empty() || !fs::u8path(request.scratch).is_absolute()) throw std::runtime_error("Raster scratch directory must be absolute");
     } else {
         if (request.output.empty() || !fs::u8path(request.output).is_absolute()) throw std::runtime_error("Output path must be absolute");
@@ -122,6 +143,12 @@ Request parse(const std::vector<std::string>& args)
         if (fs::exists(fs::u8path(request.output))) throw std::runtime_error("Output path already exists");
     }
     return request;
+}
+
+std::string pathUtf8(const fs::path& path)
+{
+    const auto bytes = path.u8string();
+    return std::string(bytes.begin(), bytes.end());
 }
 
 std::string fileUrl(const std::string& path)
@@ -186,6 +213,9 @@ void prepareEnvironment(const Request& request)
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
         || !AddDllDirectory(fs::u8path(request.program).c_str()))
         throw ConversionError("unavailable", "Failed to configure Windows library search directories");
+    // Headless document layout uses VCL's display printer, not installed print queues.
+    environment("SAL_DISABLE_PRINTERLIST", "1");
+    environment("SAL_DISABLE_DEFAULTPRINTER", "1");
 #endif
     fs::create_directories(fs::u8path(request.profile));
     environment("SAL_LOK_OPTIONS", "unipoll");
@@ -199,7 +229,7 @@ void prepareEnvironment(const Request& request)
     config.open(fontConfig);
     config << "<?xml version=\"1.0\"?><!DOCTYPE fontconfig SYSTEM \"fonts.dtd\"><fontconfig></fontconfig>\n";
     config.close();
-    environment("FONTCONFIG_FILE", fontConfig.u8string());
+    environment("FONTCONFIG_FILE", pathUtf8(fontConfig));
 #endif
 #if defined(__APPLE__) || defined(_WIN32)
     for (const auto& font : request.fonts) registerFont(font, nullptr);
@@ -215,6 +245,8 @@ OfficePtr createOffice(const Request& request)
     OfficePtr office(lok_init_2(request.program.c_str(), profileUrl.c_str()),
         [](LibreOfficeKit* value) { if (value) value->pClass->destroy(value); });
     if (!office) throw ConversionError("unavailable", "LibreOfficeKit initialization failed");
+    if (request.operation == "edit" || request.operation == "probe-editor")
+        office->pClass->setOptionalFeatures(office.get(), LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK);
 #if !defined(__APPLE__) && !defined(_WIN32)
     for (const auto& font : request.fonts) registerFont(font, office.get());
 #endif
@@ -224,9 +256,19 @@ OfficePtr createOffice(const Request& request)
 DocumentPtr loadDocument(const Request& request, LibreOfficeKit* office)
 {
     const auto input = fileUrl(request.input);
+    const char* diagnosticFlag = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
+    const bool diagnostics = diagnosticFlag && std::strcmp(diagnosticFlag, "1") == 0;
+    const auto report = +[](int type, const char* payload) {
+        std::fprintf(stderr, "officeLoad {\"type\":%d,\"payload\":%s}\n", type, jsonString(payload).c_str());
+        std::fflush(stderr);
+    };
+    dsh::LoadDiagnostics loading(office, diagnostics ? report : nullptr);
+    if (diagnostics) { std::fputs("officeLoad begin\n", stderr); std::fflush(stderr); }
     DocumentPtr document(office->pClass->documentLoadWithOptions(office, input.c_str(), "Batch=true,EnableMacrosExecution=false"),
         [](LibreOfficeKitDocument* value) { if (value) value->pClass->destroy(value); });
-    if (!document) throw std::runtime_error(officeError(office));
+    if (!document) throw std::runtime_error(officeError(office)
+        + (loading.error().empty() ? "" : "; load interaction: " + loading.error()));
+    if (diagnostics) { std::fputs("officeLoad ready\n", stderr); std::fflush(stderr); }
     return document;
 }
 
@@ -422,43 +464,256 @@ void renderImages(const Request& request, FILE* result)
         }
         const auto path = fs::u8path(request.scratch) / ("tile-" + std::to_string(index) + ".rgba");
         writePixels(path, pixels);
-        const auto utf8Path = path.u8string();
         std::ostringstream painted;
         painted << "{\"ok\":true,\"kind\":\"paint\",\"index\":" << index << ",\"path\":"
-                << jsonString(std::string(utf8Path.begin(), utf8Path.end())) << ",\"width\":" << canvasWidth << ",\"height\":" << canvasHeight << '}';
+                << jsonString(pathUtf8(path)) << ",\"width\":" << canvasWidth << ",\"height\":" << canvasHeight << '}';
         line(result, painted.str());
     }
     throw std::runtime_error("Native raster protocol ended before DONE");
 }
+
+#ifdef DSH_STATIC_LOK
+extern "C" bool dsh_native_process_events();
+extern "C" void dsh_native_graphite_initialize(unsigned long long);
+extern "C" void dsh_native_graphite_shutdown();
+extern "C" void dsh_native_editor_session(LibreOfficeKitDocument*, FILE*, unsigned long long, bool);
+extern "C" bool dsh_native_probe_slideshow(LibreOfficeKitDocument*, unsigned char*, int, int);
+
+// The probe owns one document on the initialization thread. Callbacks only
+// record observations; they never re-enter LOK or throw across its C interface.
+struct EditorProbe {
+    bool idle = false;
+    unsigned long callbacks = 0, invalidations = 0;
+
+    static void callback(int type, const char* payload, void* context) noexcept
+    {
+        auto& probe = *static_cast<EditorProbe*>(context);
+        ++probe.callbacks;
+        if (type == LOK_CALLBACK_INVALIDATE_TILES) ++probe.invalidations;
+        if (type == LOK_CALLBACK_UNO_COMMAND_RESULT && payload
+            && std::strstr(payload, "\".uno:ReportWhenIdle\"")
+            && std::strstr(payload, "\"native-editor-probe\"")) probe.idle = true;
+    }
+
+    void settle(LibreOfficeKitDocument* document)
+    {
+        idle = false;
+        document->pClass->postUnoCommand(document, ".uno:ReportWhenIdle",
+            "{\"idleID\":{\"type\":\"string\",\"value\":\"native-editor-probe\"}}", false);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!idle) {
+            if (std::chrono::steady_clock::now() >= deadline)
+                throw std::runtime_error("Native editor idle callback timed out");
+            if (!dsh_native_process_events()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    void command(LibreOfficeKitDocument* document, const char* name)
+    {
+        document->pClass->postUnoCommand(document, name, nullptr, true);
+        settle(document);
+    }
+};
+
+void probeEditor(const Request& request, FILE* result)
+{
+    prepareEnvironment(request);
+    auto office = createOffice(request);
+    EditorProbe probe;
+    auto document = loadDocument(request, office.get());
+    document->pClass->initializeForRendering(document.get(), "{}");
+    document->pClass->registerCallback(document.get(), EditorProbe::callback, &probe);
+    document->pClass->setClientZoom(document.get(), 256, 256, 3840, 3840);
+    document->pClass->setClientVisibleArea(document.get(), 0, 0, 12000, 9000);
+    std::vector<unsigned char> initialPixels(800 * 600 * 4);
+    document->pClass->paintTile(document.get(), initialPixels.data(), 800, 600, 0, 0, 12000, 9000);
+    probe.settle(document.get());
+    const int type = document->pClass->getDocumentType(document.get());
+    const auto directory = fs::u8path(request.scratch);
+    const std::string marker = "NATIVE_EDITOR_CHECK_中文";
+    const auto save = [&](const std::string& name, const char* format) {
+        const auto path = directory / name;
+        if (fs::exists(path)) throw std::runtime_error("Probe output already exists: " + name);
+        const char* options = std::strcmp(format, "txt") == 0 ? "UTF8,LF"
+            : std::strcmp(format, "csv") == 0 ? "44,34,76,1" : nullptr;
+        if (!document->pClass->saveAs(document.get(), fileUrl(pathUtf8(path)).c_str(), format, options))
+            throw std::runtime_error(officeError(office.get()));
+        if (fs::file_size(path) > request.maxOutput) {
+            fs::remove(path);
+            throw ConversionError("output-too-large", "Probe output exceeds maxOutputBytes");
+        }
+    };
+    const auto containsMarker = [&](const std::string& name) {
+        std::ifstream file(directory / name, std::ios::binary);
+        file.exceptions(std::ios::badbit);
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        return text.find(marker) != std::string::npos;
+    };
+    if (type == LOK_DOCTYPE_TEXT || type == LOK_DOCTYPE_SPREADSHEET) {
+        if (type == LOK_DOCTYPE_TEXT) probe.command(document.get(), ".uno:GoToEndOfDoc");
+        if (!document->pClass->paste(document.get(), "text/plain;charset=utf-8", marker.data(), marker.size()))
+            throw std::runtime_error("Native editor paste failed");
+        probe.settle(document.get());
+        const char* textFormat = type == LOK_DOCTYPE_TEXT ? "txt" : "csv";
+        save("inserted.txt", textFormat);
+        if (!containsMarker("inserted.txt")) throw std::runtime_error("Native editor lost inserted text");
+        probe.command(document.get(), ".uno:Undo");
+        save("undone.txt", textFormat);
+        if (containsMarker("undone.txt")) throw std::runtime_error("Native editor undo retained inserted text");
+        probe.command(document.get(), ".uno:Redo");
+        save("redone.txt", textFormat);
+        if (!containsMarker("redone.txt")) throw std::runtime_error("Native editor redo lost inserted text");
+    } else if (type == LOK_DOCTYPE_PRESENTATION) {
+        const int before = document->pClass->getParts(document.get());
+        probe.command(document.get(), ".uno:DuplicatePage");
+        if (document->pClass->getParts(document.get()) != before + 1)
+            throw std::runtime_error("Native editor did not duplicate the slide");
+        probe.command(document.get(), ".uno:Undo");
+        if (document->pClass->getParts(document.get()) != before)
+            throw std::runtime_error("Native editor did not undo slide duplication");
+        probe.command(document.get(), ".uno:Redo");
+        if (document->pClass->getParts(document.get()) != before + 1)
+            throw std::runtime_error("Native editor did not redo slide duplication");
+    } else throw std::runtime_error("Native editor probe requires Writer, Calc or Impress");
+
+    const std::string format = type == LOK_DOCTYPE_TEXT ? "docx" : type == LOK_DOCTYPE_SPREADSHEET ? "xlsx" : "pptx";
+    save("edited." + format, format.c_str());
+    const auto callbackDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (probe.invalidations == 0 && std::chrono::steady_clock::now() < callbackDeadline) {
+        dsh_native_process_events(); std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    line(result, "{\"ok\":true,\"kind\":\"editing\",\"format\":" + jsonString(format)
+        + ",\"callbacks\":" + std::to_string(probe.callbacks) + ",\"invalidations\":" + std::to_string(probe.invalidations) + '}');
+
+    if (type == LOK_DOCTYPE_TEXT) {
+        const auto observe = [&](const char* layout, int width) {
+            document->pClass->setClientZoom(document.get(), 256, 256, 3840, 3840);
+            document->pClass->setClientVisibleArea(document.get(), 0, 0, width * 15, 9000);
+            probe.settle(document.get());
+            long documentWidth = 0, documentHeight = 0;
+            document->pClass->getDocumentSize(document.get(), &documentWidth, &documentHeight);
+            std::vector<unsigned char> pixels(static_cast<size_t>(width) * 600 * 4);
+            document->pClass->paintTile(document.get(), pixels.data(), width, 600, 0, 0, width * 15, 9000);
+            writePixels(directory / (std::string(layout) + '-' + std::to_string(width) + ".rgba"), pixels);
+            line(result, "{\"ok\":true,\"kind\":\"layout\",\"layout\":" + jsonString(layout)
+                + ",\"viewportWidth\":" + std::to_string(width) + ",\"documentWidth\":" + std::to_string(documentWidth)
+                + ",\"documentHeight\":" + std::to_string(documentHeight) + ",\"tileMode\":"
+                + std::to_string(document->pClass->getTileMode(document.get())) + '}');
+        };
+        for (int width : {400, 800, 1200}) observe("print", width);
+    }
+
+    const int expectedParts = document->pClass->getParts(document.get());
+    document->pClass->registerCallback(document.get(), nullptr, nullptr);
+    document.reset();
+    Request reopen = request;
+    reopen.input = pathUtf8(directory / ("edited." + format));
+    document = loadDocument(reopen, office.get());
+    document->pClass->initializeForRendering(document.get(), "{}");
+    document->pClass->registerCallback(document.get(), EditorProbe::callback, &probe);
+    document->pClass->setClientZoom(document.get(), 256, 256, 3840, 3840);
+    document->pClass->setClientVisibleArea(document.get(), 0, 0, 12000, 9000);
+
+    document->pClass->paintTile(document.get(), initialPixels.data(), 800, 600, 0, 0, 12000, 9000);
+    probe.settle(document.get());
+    if (type == LOK_DOCTYPE_PRESENTATION) {
+        if (document->pClass->getParts(document.get()) != expectedParts)
+            throw std::runtime_error("Reopened presentation lost edited slides");
+    } else {
+        save("reopened.txt", type == LOK_DOCTYPE_TEXT ? "txt" : "csv");
+        if (!containsMarker("reopened.txt")) throw std::runtime_error("Reopened document lost inserted text");
+    }
+    document->pClass->registerCallback(document.get(), nullptr, nullptr);
+    line(result, "{\"ok\":true,\"kind\":\"reopened\",\"format\":" + jsonString(format) + '}');
+}
+
+void probeSlideshow(const Request& request, FILE* result)
+{
+    prepareEnvironment(request);
+    auto office = createOffice(request);
+    auto document = loadDocument(request, office.get());
+    document->pClass->initializeForRendering(document.get(), "{}");
+    if (document->pClass->getDocumentType(document.get()) != LOK_DOCTYPE_PRESENTATION)
+        throw std::runtime_error("Native slideshow probe requires Impress");
+    long documentWidth = 0, documentHeight = 0;
+    document->pClass->getDocumentSize(document.get(), &documentWidth, &documentHeight);
+    if (documentWidth <= 0 || documentHeight <= 0) throw std::runtime_error("Invalid slide dimensions");
+    const double scale = std::min(1280.0 / documentWidth, 720.0 / documentHeight);
+    const int width = std::max(1, static_cast<int>(documentWidth * scale));
+    const int height = std::max(1, static_cast<int>(documentHeight * scale));
+    const size_t frameBytes = static_cast<size_t>(width) * height * 4;
+    if (frameBytes * 4 > request.maxOutput) throw std::runtime_error("Slideshow probe exceeds maxOutputBytes");
+    std::vector<unsigned char> frames(frameBytes * 4);
+    if (!dsh_native_probe_slideshow(document.get(), frames.data(), width, height))
+        throw std::runtime_error("Native offscreen slideshow failed; inspect stderr");
+    for (int index = 0; index < 4; ++index) {
+        const std::vector<unsigned char> pixels(frames.begin() + index * frameBytes, frames.begin() + (index + 1) * frameBytes);
+        writePixels(fs::u8path(request.scratch) / ("frame-" + std::to_string(index) + ".rgba"), pixels);
+    }
+    line(result, "{\"ok\":true,\"kind\":\"slideshow-frames\",\"width\":" + std::to_string(width)
+        + ",\"height\":" + std::to_string(height) + ",\"frames\":4}");
+}
+#endif
 
 int execute(const std::vector<std::string>& args)
 {
 #ifdef _WIN32
     int resultFd = _dup(_fileno(stdout));
     if (resultFd < 0 || _dup2(_fileno(stderr), _fileno(stdout)) != 0) return 2;
-    FILE* result = _fdopen(resultFd, "w");
+    // _fdopen preserves the descriptor's translation mode; pixel bytes require binary output.
+    if (_setmode(resultFd, _O_BINARY) == -1) return 2;
+    FILE* result = _fdopen(resultFd, "wb");
+    _setmode(_fileno(stdin), _O_BINARY);
 #else
     int resultFd = dup(fileno(stdout));
     if (resultFd < 0 || dup2(fileno(stderr), fileno(stdout)) < 0) return 2;
     FILE* result = fdopen(resultFd, "w");
 #endif
     if (!result) return 2;
+    FILE* errors = result;
     int code = 0;
     try {
         const auto request = parse(args);
+        if (request.operation == "edit") errors = stderr;
         if (request.operation == "render-images") renderImages(request, result);
+        else if (request.operation == "edit") {
+#ifdef DSH_STATIC_LOK
+            prepareEnvironment(request);
+            environment("SAL_ENABLESKIA", "1");
+            environment("SAL_FORCESKIA", "1");
+            environment("SAL_SKIA", "raster");
+            struct GraphiteLifetime {
+                bool active;
+                explicit GraphiteLifetime(bool enabled, unsigned long long cacheBytes) : active(enabled) { if (active) dsh_native_graphite_initialize(cacheBytes); }
+                ~GraphiteLifetime() { if (active) dsh_native_graphite_shutdown(); }
+            } graphite(request.renderBackend == "graphite", request.graphiteCacheBytes);
+            auto office = createOffice(request);
+            auto document = loadDocument(request, office.get());
+            dsh_native_editor_session(document.get(), result, request.maxOutput, request.writable);
+#else
+            throw std::runtime_error("Native editing requires a static Core build");
+#endif
+        }
+        else if (request.operation == "probe-editor" || request.operation == "probe-slideshow") {
+#ifdef DSH_STATIC_LOK
+            if (request.operation == "probe-editor") probeEditor(request, result);
+            else probeSlideshow(request, result);
+#else
+            throw std::runtime_error("Native editor probe requires a static Core build");
+#endif
+        }
         else {
             convert(request);
             line(result, "{\"ok\":true,\"missingFonts\":[]}");
         }
     } catch (const ConversionError& error) {
-        line(result, std::string("{\"ok\":false,\"code\":") + jsonString(error.code) + ",\"error\":" + jsonString(error.what()) + '}');
+        line(errors, std::string("{\"ok\":false,\"code\":") + jsonString(error.code) + ",\"error\":" + jsonString(error.what()) + '}');
         code = 1;
     } catch (const std::exception& error) {
-        line(result, std::string("{\"ok\":false,\"code\":\"failed\",\"error\":") + jsonString(error.what()) + '}');
+        line(errors, std::string("{\"ok\":false,\"code\":\"failed\",\"error\":") + jsonString(error.what()) + '}');
         code = 1;
     } catch (...) {
-        line(result, "{\"ok\":false,\"code\":\"failed\",\"error\":\"Unknown LibreOfficeKit exception\"}");
+        line(errors, "{\"ok\":false,\"code\":\"failed\",\"error\":\"Unknown LibreOfficeKit exception\"}");
         code = 1;
     }
     std::fclose(result);

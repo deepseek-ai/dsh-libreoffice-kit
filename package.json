@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/libreoffice-kit-workspace",
-  "version": "0.1.5",
+  "version": "0.2.0-alpha3",
   "private": true,
   "type": "module",
   "license": "MPL-2.0",
@@ -22,7 +22,8 @@
     "release:publish": "node scripts/release-publish.mjs",
     "test:adapter": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "typecheck": "tsc -b packages/entry"
+    "typecheck": "tsc -b packages/entry",
+    "test:fuzz:geometry": "node --test test/runtime-editor-geometry.test.mjs"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
@@ -34,7 +35,8 @@
     "tsdown": "^0.22.2",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.8",
+    "fast-check": "4.8.0"
   },
   "repository": {
     "type": "git",

@@ -12,6 +12,7 @@ export interface NativeChild extends EventEmitter {
   stdin: Writable
   stdout: Readable
   stderr: Readable
+  readonly pid?: number | undefined
   readonly exitCode: number | null
   readonly signalCode: NodeJS.Signals | null
   kill(signal: NodeJS.Signals): boolean
@@ -111,6 +112,7 @@ export function spawnNative(executable: string, args: string[], env: NodeJS.Proc
     stdin = stdin
     stdout = output.readable
     stderr = error.readable
+    get pid() { return child.pid }
     get exitCode() { return child.exitCode }
     get signalCode() { return child.signalCode }
     kill(signal: NodeJS.Signals) { return child.kill(signal) }

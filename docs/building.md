@@ -19,7 +19,7 @@ or download an engine.
   be loaded into the current build process. Override `LIBREOFFICE_KIT_CYGWIN`,
   `LIBREOFFICE_KIT_MAKE`, and `LIBREOFFICE_KIT_VISUAL_STUDIO` when required.
 - macOS: select a full Xcode installation and install GNU Make, pkg-config,
-  autoconf, automake, libtool, gperf, bison, flex, gettext, Ninja, nasm and Python.
+  autoconf, automake, libtool, gperf, bison, flex, gettext, CMake, Ninja, nasm and Python.
   Match the host architecture to the target, or use the recipe's explicit,
   supported cross-compilation option. Confirm tool versions against the pinned Core.
 - WASM: `scripts/checkout-wasm.mjs` prepares the pinned Core and Emscripten SDK.
@@ -58,6 +58,14 @@ before relying on this behavior in a release. Cover default and saved printer
 settings, fresh process starts, PDF export, and Writer/Calc/Impress image rendering.
 Keep adapter-level workarounds while compatible older engines still need them.
 
+## Native Graphite dependencies
+
+Desktop native builds compile Graphite into the pinned Core Skia library. `scripts/build-native.mjs` builds Dawn from `engine/native/render-sdk/webgpu-dependencies.json`, installs headers and static libraries under the selected build directory's `dsh-webgpu`, and passes them to gbuild. The SDK source snapshot is included in this repository; building does not require a neighboring application checkout. Windows needs CMake and Ninja in addition to its native Core toolchain, Python and Cygwin. Dependency compilation occurs during the engine build, never during installation or document opening.
+
+Staging verifies SDK source hashes and Dawn artifact hashes, then includes `sources/webgpu-build.json`, corresponding source recipes and dependency licenses in the native package. Windows gbuild receives native drive paths with forward slashes for Dawn headers and libraries. Core links Dawn's `onecore_apiset` dependency for shared-fence handle comparisons, and Dawn uses the system FXC compiler without requesting optional shader-f16 or subgroup features. Build and consume these static archives with a compatible MSVC toolset, linker and runtime; retain compiler and SDK versions with build evidence.
+
+macOS x64 can be cross-built on ARM64 with `--cross`; Windows ARM64 cross-builds require the corresponding MSVC developer environment. A successful cross build establishes artifact generation and binary architecture, not runtime behavior on the target. Qualify the transferred package on the matching architecture. Linux native development builds remain raster-only and reject Graphite initialization.
+
 ## Validate and package
 
 Run `pnpm verify:metadata`, `pnpm test`, and `pnpm test:packaging` for source checks.
@@ -87,6 +95,10 @@ LOK tiles retain 96-DPI coordinates independently of desktop scaling. Check both
 colored fixture regions and their positions with `test/runtime-engine.test.mjs`;
 nonempty PNG output alone does not detect enlarged, clipped content. The worker's
 restricted token, process protocol, and requested output DPI remain unchanged.
+
+Graphite qualification additionally needs a matching macOS or Windows hardware GPU. Check shared Writer, Calc and Impress output against independent raster reference images, including selection, edits, save/reopen, nonzero tile origins, different pixel ratios, translucent assets and animated playback. Record final-target snapshot/readback counters separately from internal bitmap operations. Compilation, metadata checks and CPU conversion tests do not establish GPU interoperability or absence of readback.
+
+Exercise simultaneous producers, retained-frame backpressure, independent credit release, producer exit with a displayed frame and continued peer rendering. Device-loss recovery must verify the explicit raster replacement and preservation of accepted edits; terminating a document process does not exercise that path. Keep the exact source, engine, SDK and toolchain identities with observations. Frontend import, composition and display timing require their own measurements, and evidence from another helper or source revision cannot qualify these bytes.
 
 Use the workspace's `release:pack`, `release:verify-packed-install`, and
 `release:audit` commands on prepared candidate directories. Check each declared

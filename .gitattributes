@@ -2,3 +2,5 @@
 engine/**/*.patch -whitespace -text
 # The printer fixture is an exact upstream patch target on every host.
 test/fixtures/core-printer-policy.cxx -text
+# Source receipts hash the exact vendored SDK bytes on every build host.
+engine/native/render-sdk/** -text

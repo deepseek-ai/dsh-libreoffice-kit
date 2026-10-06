@@ -1,9 +1,11 @@
 /** Build pinned Core and the owned LOK worker; installation never invokes this script. */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { configureFlags, nativeBuildOptions, source, verifyConfigureInput } from '../engine/native/configure.mjs';
-import { corePatchFiles } from '../engine/native/core-patches.mjs';
+import { renderSdkFiles } from '../engine/native/render-sdk.mjs';
+import { corePatchFiles, hasNativePatchSet } from '../engine/native/core-patches.mjs';
 import { verifyBuildPlatform } from '../engine/native/build-platform.mjs';
 import { buildEnvironment as identityEnvironment, buildIdentity } from '../engine/build-identity.mjs';
 import { windowsCoreEnvironment } from '../engine/native/core-environment.mjs';
@@ -36,7 +38,7 @@ function run(command, argv, cwd, env = process.env) {
 }
 const revision = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: core, encoding: 'utf8' });
 if (revision.status !== 0 || revision.stdout.trim() !== source.revision) throw new Error(`Core must be checked out at ${source.revision}`);
-for (const file of corePatchFiles()) {
+if (!hasNativePatchSet(core)) for (const file of corePatchFiles()) {
   const patch = join(root, file);
   const check = (reverse) => spawnSync('git', ['apply', '--check', ...(reverse ? ['--reverse'] : []), patch], { cwd: core, stdio: 'ignore' }).status === 0;
   if (check(false)) run('git', ['apply', patch], core);
@@ -109,19 +111,66 @@ if (!args.includes('--resume')) {
   writeFileSync(identityFile, `${JSON.stringify(identity, null, 2)}\n`);
 }
 if (args.includes('--configure-only')) process.exit(0);
+if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
+  renderSdkFiles(root);
+  const sdk = join(root, 'engine/native/render-sdk');
+  const { buildWebGPU } = await import(pathToFileURL(join(sdk, 'scripts/build-webgpu.mjs')));
+  const prefix = await buildWebGPU({ root: sdk, arch: platform.split('-')[1],
+    output: join(build, 'dsh-webgpu'), cache: join(root, '.build/webgpu-cache'), jobs: Number(parallelism) });
+  // gbuild passes these paths to native compilers/linkers, which cannot resolve /cygdrive paths.
+  const compilerPath = file => process.platform === 'win32' ? file.replaceAll('\\', '/') : file;
+  coreEnvironment.DSH_DAWN_PREFIX = compilerPath(prefix);
+  const library = name => compilerPath(join(prefix, 'lib', platform.startsWith('win32-') ? `${name}.lib` : `lib${name}.a`));
+  coreEnvironment.DSH_DAWN_LIBS = [library('dsh_webgpu'), library('dawn')].map(file => `"${file}"`).join(' ');
+}
+
 {
   const worker = readFileSync(join(root, 'engine/native/worker.cxx'), 'utf8')
     .replace('"../document-operations.hxx"', '"dsh-document-operations.hxx"');
   for (const [name, contents] of [
     ['dsh_native_worker.cxx', worker],
     ['dsh-document-operations.hxx', readFileSync(join(root, 'engine/document-operations.hxx'), 'utf8')],
+    ['load-diagnostics.hxx', readFileSync(join(root, 'engine/native/load-diagnostics.hxx'), 'utf8')],
   ]) {
     const destination = join(core, 'desktop/source/app', name);
     if (!existsSync(destination) || readFileSync(destination, 'utf8') !== contents)
       writeFileSync(destination, contents);
   }
-  run('git', ['add', '--intent-to-add', '--', 'desktop/source/app/dsh_native_worker.cxx',
-    'desktop/source/app/dsh-document-operations.hxx'], core);
+  const slideshow = join(core, 'desktop/source/lib/dsh_slideshow_probe.cxx');
+  const slideshowSource = readFileSync(join(root, 'engine/native/slideshow-probe.cxx'), 'utf8');
+  if (!existsSync(slideshow) || readFileSync(slideshow, 'utf8') !== slideshowSource)
+    writeFileSync(slideshow, slideshowSource);
+  const editor = join(core, 'desktop/source/lib/dsh_editor_session.cxx');
+  const editorSource = readFileSync(join(root, 'engine/native/editor-session.cxx'), 'utf8');
+  if (!existsSync(editor) || readFileSync(editor, 'utf8') !== editorSource) writeFileSync(editor, editorSource);
+  const editorPixels = join(core, 'desktop/source/lib/editor-pixels.hxx');
+  const editorPixelsSource = readFileSync(join(root, 'engine/native/editor-pixels.hxx'), 'utf8');
+  if (!existsSync(editorPixels) || readFileSync(editorPixels, 'utf8') !== editorPixelsSource) writeFileSync(editorPixels, editorPixelsSource);
+  renderSdkFiles(root);
+  for (const [source, name] of [
+    ['engine/native/editor-render.hxx', 'editor-render.hxx'],
+    ['engine/native/render-sdk/include/dsh_render.h', 'dsh_render.h'],
+    ['engine/native/render-sdk/include/dsh_webgpu.h', 'dsh_webgpu.h'],
+    ['engine/native/render-sdk/src/transport.h', 'transport.h'],
+    ['engine/native/render-sdk/src/transport.cc', 'dsh_render_transport.cxx'],
+    ['engine/native/render-sdk/src/producer.cc', 'dsh_render_producer.cxx'],
+  ]) {
+    const contents = readFileSync(join(root, source), 'utf8');
+    const destination = join(core, 'desktop/source/lib', name);
+    if (!existsSync(destination) || readFileSync(destination, 'utf8') !== contents) writeFileSync(destination, contents);
+  }
+  for (const [source, target] of [
+    ['engine/native/graphite.hxx', 'vcl/inc/skia/dsh_graphite.hxx'],
+    ['engine/native/graphite.cxx', 'vcl/skia/dsh_graphite.cxx'],
+  ]) {
+    const contents = readFileSync(join(root, source), 'utf8');
+    const destination = join(core, target);
+    if (!existsSync(destination) || readFileSync(destination, 'utf8') !== contents) writeFileSync(destination, contents);
+  }
+  run('git', ['add', '--intent-to-add', '--', 'vcl/inc/skia/dsh_graphite.hxx', 'vcl/skia/dsh_graphite.cxx', 'desktop/source/lib/dsh_webgpu.h', 'desktop/source/app/dsh_native_worker.cxx',
+    'desktop/source/app/dsh-document-operations.hxx', 'desktop/source/app/load-diagnostics.hxx', 'desktop/source/lib/dsh_slideshow_probe.cxx', 'desktop/source/lib/dsh_editor_session.cxx',
+    'desktop/source/lib/editor-pixels.hxx', 'desktop/source/lib/editor-render.hxx', 'desktop/source/lib/dsh_render.h',
+    'desktop/source/lib/transport.h', 'desktop/source/lib/dsh_render_transport.cxx', 'desktop/source/lib/dsh_render_producer.cxx'], core);
 }
 run(make, ['build', `PARALLELISM=${parallelism}`], build, coreEnvironment);
 const executable = join(build, `libreoffice-kit${process.platform === 'win32' ? '.exe' : ''}`);
