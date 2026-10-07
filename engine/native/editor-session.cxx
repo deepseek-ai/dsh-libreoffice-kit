@@ -149,6 +149,7 @@ struct State {
     bool eof = false, stopped = false;
     std::string failure;
     std::atomic<bool> idle {false};
+    int view = -1;
     std::string commandFailure;
 };
 
@@ -241,6 +242,7 @@ void flushEvents(State& state, FILE* output)
 void settle(State& state, LibreOfficeKitDocument* document, FILE* output)
 {
     state.idle = false;
+    document->pClass->setView(document, state.view);
     document->pClass->postUnoCommand(document, ".uno:ReportWhenIdle",
         "{\"idleID\":{\"type\":\"string\",\"value\":\"editor-barrier\"}}", false);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -253,6 +255,7 @@ void settle(State& state, LibreOfficeKitDocument* document, FILE* output)
         if (!Application::Reschedule(true)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         flushEvents(state, output);
     }
+    document->pClass->setView(document, state.view);
 }
 
 std::string take(char* value)
@@ -372,6 +375,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
     diagnosticStage("editor-initialize-begin");
     document->pClass->initializeForRendering(document, "{}");
     diagnosticStage("editor-initialize-ready");
+    state->view = document->pClass->getView(document);
     document->pClass->registerCallback(document, callback, state.get());
     document->pClass->setViewReadOnly(document, document->pClass->getView(document), !writable);
     int previewView = -1;
@@ -381,7 +385,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
         if (document->pClass->getDocumentType(document) != LOK_DOCTYPE_PRESENTATION)
             throw std::runtime_error("A background part requires a presentation");
         const int part = bounded(value, "part", 0, document->pClass->getParts(document) - 1);
-        const int activeView = document->pClass->getView(document);
+        const int activeView = state->view;
         try {
             if (previewView < 0) {
                 previewView = document->pClass->createView(document);
@@ -397,7 +401,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
     const auto stop = [&] {
         render.reset();
         if (previewView >= 0) {
-            const int activeView = document->pClass->getView(document);
+            const int activeView = state->view;
             document->pClass->destroyView(document, previewView);
             document->pClass->setView(document, activeView);
             previewView = -1;
@@ -418,6 +422,8 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
         ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("nativeRenderProtocol", DSH_RENDER_PROTOCOL_VERSION); info(document, ready); send(output, ready);
         modifications->suppressed = false;
         for (;;) {
+            // Deferred view activation can outlive a background paint; input belongs to the primary view.
+            document->pClass->setView(document, state->view);
 #ifdef SK_GRAPHITE
             office_graphite::retireLostDevice();
 #endif

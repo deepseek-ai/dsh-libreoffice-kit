@@ -54,5 +54,14 @@ test('rendering background slides preserves the active read-only view and select
     await assert.rejects(document.render({ ...rectangle, part: 999 }, 480, 360));
     assert.equal((await document.getInfo()).part, 1);
     await assert.rejects(document.dispatch('Delete'), /read-only/);
+    for (const part of [2, 0, 1]) {
+      await document.setPart(part);
+      await document.setViewport({ ...rectangle, pixelSize: 256, twipSize: 3840 });
+      await document.dispatch('SelectAll');
+      assert.equal((await document.getInfo()).part, part);
+      const activeSelection = events.filter(event => event.kind === 'callback' && event.type === 6).at(-1)?.payload;
+      assert.ok(activeSelection && activeSelection !== 'EMPTY');
+      assert.equal(document.revision, revision);
+    }
   } finally { unsubscribe(); await document.close(); }
 });

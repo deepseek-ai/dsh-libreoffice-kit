@@ -71,7 +71,7 @@ macOS x64 can be cross-built on ARM64 with `--cross`; Windows ARM64 cross-builds
 ## Validate and package
 
 Run `pnpm verify:metadata`, `pnpm test`, and `pnpm test:packaging` for source checks.
-Native installed-package qualification also runs `test/runtime-editor-background.test.mjs`. Its receipt requires `backgroundPreview: true`: painting other presentation parts must preserve the active part, selected objects, content revision and active-page pixels.
+Native installed-package qualification also runs `test/runtime-editor-background.test.mjs`. Its receipt requires `backgroundPreview: true`: painting other presentation parts must preserve the active part, selected objects, content revision and active-page pixels; subsequent page navigation, viewport updates and selection must complete on the primary view.
 Run `pnpm test:presentation:coverage` for the browser/Electron implementation tests. Build the adapter with `pnpm build:adapter`. Engine-backed tests additionally need
 `LIBREOFFICE_RUNTIME_ENTRY` pointing to the built adapter and an installed matching
 engine. A metadata declaration alone does not qualify an engine.

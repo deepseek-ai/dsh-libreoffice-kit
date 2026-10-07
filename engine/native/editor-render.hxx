@@ -177,6 +177,7 @@ public:
     void viewport(int x, int y, int pixels, int twips) { originX = x; originY = y; pixelSize = pixels; twipSize = twips; }
     void pump()
     {
+        document->pClass->setView(document, state.view);
         struct ModificationScope {
             ModificationListener& listener; bool previous;
             explicit ModificationScope(ModificationListener& value) : listener(value), previous(value.suppressed) { listener.suppressed = false; }
