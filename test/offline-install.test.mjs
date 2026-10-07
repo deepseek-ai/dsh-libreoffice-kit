@@ -8,7 +8,7 @@ import { npmFixture } from './archive-fixture.mjs';
 import { installOffline } from '../scripts/install-offline.mjs';
 
 test('offline installation runs scripts without compilers and preserves optional packages', t => {
-  const work = mkdtempSync(join(tmpdir(), 'kit-normal-install-'));
+  const work = mkdtempSync(join(tmpdir(), 'kit-normal~install %-'));
   t.after(() => rmSync(work, { recursive: true, force: true, maxRetries: 3 }));
   const pack = (name, fields = {}, files = {}) => {
     const manifest = { name, version: '1.0.0', ...fields }, file = join(work, `${name}.tgz`);

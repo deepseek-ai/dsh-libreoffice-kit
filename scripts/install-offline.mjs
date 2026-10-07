@@ -1,7 +1,6 @@
 /** Install unmodified packages with their normal lifecycle and optional dependencies. */
 import { copyFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { npmCli, npmEnvironment, run } from './pack-utils.mjs';
 
 /**
@@ -28,8 +27,8 @@ export function installOffline(consumer, adapter, archives, work, { omitOptional
   environment.npm_config_ignore_scripts = 'false';
   mkdirSync(consumer);
   writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module',
-    dependencies: { [adapter.manifest.name]: pathToFileURL(adapter.file).href },
-    overrides: Object.fromEntries(archives.map(record => [record.name, pathToFileURL(record.file).href])),
+    dependencies: { [adapter.manifest.name]: `file:${adapter.file}` },
+    overrides: Object.fromEntries(archives.map(record => [record.name, `file:${record.file}`])),
   }, null, 2) + '\n');
   run(process.execPath, [cli, 'install', '--offline', '--package-lock=false', '--foreground-scripts',
     ...(omitOptional ? ['--omit=optional'] : [])], { cwd: consumer, env: environment, timeout: 300_000 });
