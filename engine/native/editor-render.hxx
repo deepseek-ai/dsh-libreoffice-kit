@@ -6,7 +6,11 @@ public:
     struct Frame {
         std::chrono::steady_clock::time_point drawingStarted;
         dsh_render_surface* raster = nullptr;
+        bool ganesh = false;
 #ifdef SK_GRAPHITE
+        office_ganesh::Target ganeshTarget(int width, int height) const {
+            return { dsh_render_surface_native(raster), dsh_render_surface_shared_handle(raster), width, height };
+        }
         DshWebGPUFrame* graphite = nullptr;
         WGPUTexture texture() const { return graphite ? dsh_webgpu_texture(graphite) : nullptr; }
 #else
@@ -67,6 +71,8 @@ private:
     void requireInputDevice() const
     {
 #ifdef SK_GRAPHITE
+        if (office_ganesh::initialized() && !office_ganesh::healthy())
+            throw InputDeviceLost("Ganesh device lost; input is frozen until CPU retry");
         if (graphiteContext && !office_graphite::healthy()) {
             std::string message = "Graphite device lost; input is frozen until CPU retry";
             if (const auto cause = office_graphite::failure(); !cause.empty()) message += ": " + cause;
@@ -129,7 +135,11 @@ public:
         : document(doc), state(queue), output(stream), writable(canWrite), modifications(listener), playing(std::move(playback))
     {
         char error[256] = {};
-        client = dsh_render_connect(endpoint.c_str(), error, sizeof(error));
+        void* device = nullptr;
+#ifdef SK_GRAPHITE
+        if (std::strcmp(dsh_native_render_backend(), "ganesh") == 0) device = office_ganesh::producerDevice();
+#endif
+        client = dsh_render_connect_with_device(endpoint.c_str(), device, error, sizeof(error));
         if (!client) throw std::runtime_error(error);
         reader = std::thread([this] {
             while (!stopping) {
@@ -243,6 +253,7 @@ public:
     {
         auto frame = std::make_unique<Frame>();
 #ifdef SK_GRAPHITE
+        frame->ganesh = !graphiteContext && std::strcmp(dsh_native_render_backend(), "ganesh") == 0;
         if (graphiteContext) {
             char error[512]{};
             const auto result = dsh_webgpu_acquire(graphiteContext, client, width, height, &frame->graphite, error, sizeof(error));
@@ -293,7 +304,7 @@ public:
             dsh_webgpu_release_frame(surface->graphite);
         } else
 #endif
-        if (!dsh_render_write_bgra(surface->raster, pixels.data(), static_cast<size_t>(width) * 4)
+        if ((!surface->ganesh && !dsh_render_write_bgra(surface->raster, pixels.data(), static_cast<size_t>(width) * 4))
             || !dsh_render_submit(client, surface->raster, ++frameId, text.getStr()))
             throw std::runtime_error("Native shared frame submission failed");
         if (diagnostics) {
@@ -304,7 +315,7 @@ public:
             timing.put("inputSequence", static_cast<int64_t>(sequence));
             timing.put("generation", static_cast<int64_t>(generation));
             timing.put("width", width); timing.put("height", height);
-            timing.put("backend", surface->raster ? "raster" : "graphite");
+            timing.put("backend", surface->ganesh ? "ganesh" : surface->raster ? "raster" : "graphite");
             timing.put("drawSubmitCpuMs", std::chrono::duration<double, std::milli>(drawingFinished - surface->drawingStarted).count());
             timing.put("publishWaitMs", std::chrono::duration<double, std::milli>(published - publishStarted).count());
             std::fprintf(stderr, "officeGraphiteFrame %s\n", timing.finishAndGetAsOString().getStr());

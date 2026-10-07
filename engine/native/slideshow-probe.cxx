@@ -22,6 +22,7 @@
 #include <vcl/virdev.hxx>
 #ifdef SK_GRAPHITE
 #include <skia/dsh_graphite.hxx>
+#include <skia/dsh_ganesh.hxx>
 #endif
 #include <algorithm>
 #include <chrono>
@@ -159,6 +160,12 @@ struct Player {
         if (!canvas->updateScreen(true)) throw std::runtime_error("Offscreen canvas refused to refresh");
     }
 #ifdef SK_GRAPHITE
+    void drawGanesh(const office_ganesh::Target& target)
+    {
+        office_ganesh::OutputScope output(*device);
+        drawPrepared();
+        office_ganesh::copy(*device, target);
+    }
     void drawGraphite(WGPUTexture texture)
     {
         office_graphite::Target target(*device, texture);
@@ -312,6 +319,22 @@ extern "C" SAL_DLLPUBLIC_EXPORT bool dsh_native_probe_slideshow(
 }
 
 #ifdef SK_GRAPHITE
+extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_slideshow_draw_ganesh(void* handle, const office_ganesh::Target* target)
+{
+    SolarMutexGuard guard;
+    static_cast<Player*>(handle)->drawGanesh(*target);
+}
+
+extern "C" SAL_DLLPUBLIC_EXPORT int dsh_native_slideshow_ganesh(void* handle, const office_ganesh::Target* target, int* part)
+{
+    SolarMutexGuard guard;
+    auto& player = *static_cast<Player*>(handle);
+    player.advance();
+    player.drawGanesh(*target);
+    *part = player.part;
+    return player.ended;
+}
+
 extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_slideshow_draw_graphite(void* handle, WGPUTexture texture)
 {
     SolarMutexGuard guard;

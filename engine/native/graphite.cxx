@@ -1,5 +1,6 @@
 // Graphite owns the rendering recorder; DSH supplies the actual WebGPU objects.
 #include <skia/dsh_graphite.hxx>
+#include <skia/dsh_ganesh.hxx>
 #include <skia/gdiimpl.hxx>
 #include <skia/utils.hxx>
 #include <salgdi.hxx>
@@ -180,6 +181,7 @@ sk_sp<SkImage> rasterImage(sk_sp<SkImage> image) {
     return SkImages::RasterFromBitmap(bitmap);
 }
 bool readSurface(sk_sp<SkSurface> surface, SkBitmap& bitmap) {
+    office_ganesh::observeReadback(surface.get());
     if (surface.get() == outputTarget) ++outputReadbacks;
     if (!surface->getCanvas()->recorder()) return surface->readPixels(bitmap, 0, 0);
     auto image = rasterImage(surface->makeImageSnapshot());

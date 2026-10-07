@@ -478,6 +478,7 @@ extern "C" bool dsh_native_process_events();
 extern "C" void dsh_native_graphite_initialize(unsigned long long);
 extern "C" void dsh_native_graphite_shutdown();
 extern "C" const char* dsh_native_render_backend();
+extern "C" void dsh_native_ganesh_initialize(bool);
 extern "C" void dsh_native_editor_session(LibreOfficeKitDocument*, FILE*, unsigned long long, bool);
 extern "C" bool dsh_native_probe_slideshow(LibreOfficeKitDocument*, unsigned char*, int, int);
 
@@ -698,6 +699,10 @@ int execute(const std::vector<std::string>& args)
                 ~GraphiteLifetime() { if (active) dsh_native_graphite_shutdown(); }
             } graphite(request.renderBackend == "graphite", request.graphiteCacheBytes);
             auto office = createOffice(request);
+            if (gpuSkia) {
+                try { dsh_native_ganesh_initialize(request.renderBackend == "ganesh"); }
+                catch (const std::exception& error) { throw ConversionError("unavailable", error.what()); }
+            }
             if (gpuSkia && std::strcmp(dsh_native_render_backend(), "ganesh") != 0) {
                 // The driver denylist, a missing GPU context, or a build without Skia disabled GPU
                 // drawing. `ganesh` fails instead of degrading; `auto` keeps CPU drawing and reports it.

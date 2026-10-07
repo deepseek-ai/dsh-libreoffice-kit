@@ -164,12 +164,16 @@ if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
   for (const [source, target] of [
     ['engine/native/graphite.hxx', 'vcl/inc/skia/dsh_graphite.hxx'],
     ['engine/native/graphite.cxx', 'vcl/skia/dsh_graphite.cxx'],
+    ['engine/native/ganesh.hxx', 'vcl/inc/skia/dsh_ganesh.hxx'],
+    ['engine/native/ganesh.cxx', 'vcl/skia/dsh_ganesh.cxx'],
+    ['engine/native/ganesh-metal.mm', 'vcl/skia/dsh_ganesh_metal.mm'],
+    ['engine/native/ganesh-vulkan.cxx', 'vcl/skia/dsh_ganesh_vulkan.cxx'],
   ]) {
     const contents = readFileSync(join(root, source), 'utf8');
     const destination = join(core, target);
     if (!existsSync(destination) || readFileSync(destination, 'utf8') !== contents) writeFileSync(destination, contents);
   }
-  run('git', ['add', '--intent-to-add', '--', 'vcl/inc/skia/dsh_graphite.hxx', 'vcl/skia/dsh_graphite.cxx', 'desktop/source/lib/dsh_webgpu.h', 'desktop/source/app/dsh_native_worker.cxx',
+  run('git', ['add', '--intent-to-add', '--', 'vcl/inc/skia/dsh_graphite.hxx', 'vcl/skia/dsh_graphite.cxx', 'vcl/inc/skia/dsh_ganesh.hxx', 'vcl/skia/dsh_ganesh.cxx', 'vcl/skia/dsh_ganesh_metal.mm', 'vcl/skia/dsh_ganesh_vulkan.cxx', 'desktop/source/lib/dsh_webgpu.h', 'desktop/source/app/dsh_native_worker.cxx',
     'desktop/source/app/dsh-document-operations.hxx', 'desktop/source/app/load-diagnostics.hxx', 'desktop/source/lib/dsh_slideshow_probe.cxx', 'desktop/source/lib/dsh_editor_session.cxx',
     'desktop/source/lib/editor-pixels.hxx', 'desktop/source/lib/editor-render.hxx', 'desktop/source/lib/dsh_render.h',
     'desktop/source/lib/producer-internal.h', 'desktop/source/lib/transport.h', 'desktop/source/lib/relay-transport.inc', 'desktop/source/lib/dsh_render_transport.cxx', 'desktop/source/lib/dsh_render_producer.cxx'], core);

@@ -8,8 +8,10 @@ import { graphiteWriterFixture } from '../test/graphite-fixtures.mjs';
 import { slideshowFixture } from '../test/native-editor-fixtures.mjs';
 import { EditorTransport } from '../packages/entry/src/editor-transport.ts';
 import { nativeEnvironment } from '../packages/entry/src/native.ts';
-import { observeGraphiteOutput, assertDirectGraphiteOutput, verifyGraphiteCase } from './graphite-output-diagnostics.mjs';
+import { observeGraphiteOutput, assertDirectGraphiteOutput, assertGaneshOutput, compareSharedPixels, compareReferenceGeometry, verifyGraphiteCase } from './graphite-output-diagnostics.mjs';
 import { buildGraphiteObserver } from './build-graphite-observer.mjs';
+const backend = process.env.LIBREOFFICE_SHARED_BACKEND ?? 'graphite';
+assert(['graphite', 'ganesh'].includes(backend), 'Unsupported shared GPU backend');
 const root = fileURLToPath(new URL('..', import.meta.url));
 assert(['darwin', 'win32'].includes(process.platform), 'Shared-frame observation requires macOS or Windows hardware.');
 assert(process.argv.length >= 6 && process.argv.length <= 7, 'Usage: node --import tsx/esm scripts/verify-graphite-shared.mjs <sdk-root> <native-package> <output-parent> <node-include> [case]');
@@ -21,7 +23,7 @@ const displayAdapter = process.env.DSH_RENDER_DISPLAY_ADAPTER ?? null;
 assert(process.platform !== 'win32' || displayAdapter, 'Set DSH_RENDER_DISPLAY_ADAPTER to the observed Windows GPU LUID');
 const parent = resolve(process.argv[4]);
 await mkdir(parent, { recursive: true });
-const out = await mkdtemp(parent + '/graphite-shared-');
+const out = await mkdtemp(parent + `/${backend}-shared-`);
 const { inspect } = buildGraphiteObserver(dsh, out, process.argv[5]);
 const digest = b => createHash('sha256').update(b).digest('hex');
 const engineSha256 = digest(await readFile(resolve(runtime, manifest.engine.executable)));
@@ -47,13 +49,14 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
     let pauseOnIntermediate = false, pauseRequest;
     let transport, receiver, reference, callbackFailure;
     const recordResult = error => writeFile(dir + '/result.json', JSON.stringify({ kind, passed: !error,
-        engineSha256, cases: cases.filter(value => value.kind === kind), error: error?.message }, null, 2) + '\n');
-    const finishDiagnostics = observeGraphiteOutput();
+        engineSha256, backend, cases: cases.filter(value => value.kind === kind), error: error?.message }, null, 2) + '\n');
+    const finishDiagnostics = observeGraphiteOutput(process.stderr, backend);
     const program = resolve(runtime, manifest.engine.programDirectory);
     await verifyGraphiteCase(async () => {
-        transport = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', 'graphite', '--graphite-cache-bytes', '134217728', '--program-directory', program, '--input-path', dir + '/input.' + ext, '--scratch-directory', dir, '--profile-directory', dir + '/profile', '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], { ...nativeEnvironment(dir + '/profile', program), OFFICE_GRAPHITE_DIAGNOSTICS: '1' }, 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024);
+        transport = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', backend, '--graphite-cache-bytes', '134217728', '--program-directory', program, '--input-path', dir + '/input.' + ext, '--scratch-directory', dir, '--profile-directory', dir + '/profile', '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], { ...nativeEnvironment(dir + '/profile', program), OFFICE_GRAPHITE_DIAGNOSTICS: '1' }, 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024);
         transport.onEvent(event => events.push(event));
         const ready = (await transport.opened()).control;
+        assert.equal(ready.renderBackend, backend);
         receiver = createReceiver({ budget, maxFrames: 2, maxBytes, displayAdapter, readbackTimeoutMs: 10000 }, event => { if (event.type === 'frame') {
             frameObservations.push({ frameId: event.frameId, deliveryId: event.deliveryId,
                 adapterId: event.adapterId, presentationAdapterId: event.presentationAdapterId, displayAdapter, transport: event.transport });
@@ -235,8 +238,7 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
         await copyFile(dir + '/input.' + ext, dir + '/raster-input.' + ext);
         reference = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', 'raster', '--program-directory', program, '--input-path', dir + '/raster-input.' + ext, '--scratch-directory', dir, '--profile-directory', dir + '/raster-profile', '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], nativeEnvironment(dir + '/raster-profile', program), 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024);
         const rasterGeometry = (await reference.opened()).control;
-        assert.equal(rasterGeometry.width, ready.width);
-        assert.equal(rasterGeometry.height, ready.height);
+        cases.push({ kind, case: 'independent-raster-geometry', ...compareReferenceGeometry(ready, rasterGeometry, backend) });
         const w = Math.min(ready.width, 14400), h = Math.min(ready.height, 9600);
         for (const [n, x, y, pw, ph] of [['full', 0, 0, 960, 640], ['offset', 300, 240, 640, 480], ['dpr2', 0, 0, 1920, 1280]]) {
             for (const [id, entry] of held) {
@@ -290,13 +292,14 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
                 assert(opaque > 1000 && translucent > 1000, 'Opaque and alpha-blended bitmap checks must both be visible');
                 cases.push({ kind, case: 'translucent-bitmap', opaquePixels: opaque, translucentPixels: translucent });
             }
-            assert.equal(digest(frame.pixels), digest(rgba), kind + ' ' + n + ' shared vs CPU');
             await writeFile(dir + '/' + n + '.bgra', frame.pixels);
-            cases.push({ kind, case: n, frameId: frame.event.frameId, width: pw, height: ph, elapsedMs: performance.now() - start, sharedGraphitePaintTileExact: true, rasterComparison: comparison });
+            await writeFile(dir + '/' + n + '-cpu.bgra', rgba);
+            const sharedComparison = compareSharedPixels(frame.pixels, rgba, backend);
+            cases.push({ kind, case: n, frameId: frame.event.frameId, width: pw, height: ph, elapsedMs: performance.now() - start, sharedPaintTileExact: sharedComparison.byteExact, backend, sharedComparison, rasterComparison: comparison });
         }
         await reference.close();
         reference = undefined;
-        const marker = 'Graphite shared edit 123';
+        const marker = `${backend} shared edit 123`;
         if (kind === 'writer') {
             await transport.request({ op: 'command', command: '.uno:SelectAll' });
             const selected = (await transport.request({ op: 'selection', mime: 'text/plain;charset=utf-8' })).control.text;
@@ -356,9 +359,10 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
         await writeFile(dir + '/frame-observations.json', JSON.stringify({ frames: frameObservations, streamFrames, callbackFailure: callbackFailure?.message }, null, 2) + '\n');
         const samples = finishDiagnostics();
         await writeFile(dir + '/output-diagnostics.json', JSON.stringify(samples, null, 2) + '\n');
-        assertDirectGraphiteOutput(samples);
+        if (backend === 'ganesh') assertGaneshOutput(samples);
+        else assertDirectGraphiteOutput(samples);
         outputDiagnostics.push({ kind, samples });
     }).then(() => recordResult(), async error => { await recordResult(error); throw error; });
 }
-await writeFile(out + '/results.json', JSON.stringify({ platform: manifest.platform, engineSha256, qualification: manifest.qualification ?? 'staged engine package', cases, outputDiagnostics }, null, 2) + '\n');
+await writeFile(out + '/results.json', JSON.stringify({ platform: manifest.platform, backend, engineSha256, qualification: manifest.qualification ?? 'staged engine package', cases, outputDiagnostics }, null, 2) + '\n');
 console.log(out);

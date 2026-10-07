@@ -36,7 +36,7 @@ export class EditorTransport {
       diagnosticPending = lines.pop()!.slice(-65536)
       for (const raw of lines) {
         const line = raw.replace(/\r$/, '')
-        const graphite = env.OFFICE_GRAPHITE_DIAGNOSTICS === '1' && (line.startsWith('officeGraphiteFrame {') || /^officeGraphite (?:[A-Za-z]+=\d+ ?)+$/.test(line))
+        const graphite = env.OFFICE_GRAPHITE_DIAGNOSTICS === '1' && (line.startsWith('officeGraphiteFrame {') || /^office(?:Graphite|Ganesh) (?:[A-Za-z]+=\d+ ?)+$/.test(line))
         const loading = env.OFFICE_LOAD_DIAGNOSTICS === '1' && line.startsWith('officeLoad ')
         if (line.length <= 65536 && (graphite || loading))
           process.stderr.write(`${line}\n`)

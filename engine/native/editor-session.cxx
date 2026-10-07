@@ -38,6 +38,7 @@
 #ifdef SK_GRAPHITE
 #include "dsh_webgpu.h"
 #include <skia/dsh_graphite.hxx>
+#include <skia/dsh_ganesh.hxx>
 #endif
 #include <cmath>
 #include <map>
@@ -48,6 +49,9 @@
 extern "C" void dsh_native_paint_graphite(LibreOfficeKitDocument*, WGPUTexture, int, int, int, int, int, int);
 extern "C" int dsh_native_slideshow_graphite(void*, WGPUTexture, int*);
 extern "C" void dsh_native_slideshow_draw_graphite(void*, WGPUTexture);
+extern "C" void dsh_native_paint_ganesh(LibreOfficeKitDocument*, const office_ganesh::Target*, int, int, int, int, int, int);
+extern "C" int dsh_native_slideshow_ganesh(void*, const office_ganesh::Target*, int*);
+extern "C" void dsh_native_slideshow_draw_ganesh(void*, const office_ganesh::Target*);
 namespace {
 DshWebGPUContext* graphiteContext = nullptr;
 /** Appends the recorded Graphite failure to a fixed message, when the backend recorded one. */
@@ -262,6 +266,9 @@ std::string take(char* value)
 /** Active Skia drawing backend: `ganesh` for Vulkan or Metal, `raster` for the CPU fallback. */
 extern "C" const char* dsh_native_render_backend()
 {
+#ifdef SK_GRAPHITE
+    if (office_ganesh::initialized()) return "ganesh";
+#endif
 #if HAVE_FEATURE_SKIA
     // isVCLSkiaEnabled() also probes the GPU by building a temporary window context and forces
     // the raster method when denylisted drivers or a missing context cannot start Skia on GPU.
@@ -269,6 +276,22 @@ extern "C" const char* dsh_native_render_backend()
         ? "ganesh" : "raster";
 #else
     return "raster";
+#endif
+}
+
+// Initialization precedes document drawing, so Raster fallback cannot mix cached GPU images.
+extern "C" void dsh_native_ganesh_initialize(bool required)
+{
+#ifdef SK_GRAPHITE
+    if (std::strcmp(dsh_native_render_backend(), "ganesh") != 0) return;
+    try { office_ganesh::initialize(); }
+    catch (const std::exception& error) {
+        if (required) throw;
+        SkiaHelper::forceRasterRenderMethod();
+        std::fprintf(stderr, "officeRenderBackendFallback: Ganesh shared-image initialization failed: %s; using raster\n", error.what());
+    }
+#else
+    (void)required;
 #endif
 }
 
@@ -411,6 +434,12 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                         if (surface) {
                             std::vector<unsigned char> pixels;
                             if (surface->texture()) dsh_native_slideshow_draw_graphite(player.get(), surface->texture());
+#ifdef SK_GRAPHITE
+                            else if (surface->ganesh) {
+                                const auto target = surface->ganeshTarget(width, height);
+                                dsh_native_slideshow_draw_ganesh(player.get(), &target);
+                            }
+#endif
                             else {
                                 pixels.resize(static_cast<size_t>(width) * height * 4);
                                 dsh_native_slideshow_draw_bgra(player.get(), pixels.data());
@@ -445,12 +474,15 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
             std::vector<unsigned char> pixels;
             try {
 #ifdef SK_GRAPHITE
-                if (graphiteContext && !office_graphite::healthy()
+                const bool ganeshLost = office_ganesh::initialized() && !office_ganesh::healthy();
+                if ((ganeshLost || (graphiteContext && !office_graphite::healthy()))
                     && operation != "save" && operation != "info" && operation != "selection"
                     && operation != "values" && operation != "inputBarrier"
                     && operation != "detachSurfaceTransport" && operation != "close"
                     && !(operation == "presentation" && value.get<std::string>("action", "") == "stop"))
-                    throw std::runtime_error(withGraphiteCause("Graphite device lost; export the document and retry in a raster process"));
+                    throw std::runtime_error(ganeshLost
+                        ? "Ganesh device lost; export the document and retry in a raster process"
+                        : withGraphiteCause("Graphite device lost; export the document and retry in a raster process"));
 #endif
                 const std::vector<std::string> readOperations { "info", "paint", "viewport", "part", "selection", "values", "close", "mouse", "presentation", "attachSurfaceTransport", "detachSurfaceTransport", "paintSurface", "presentationSurface", "inputBarrier" };
                 const std::vector<std::string> readCommands { ".uno:SelectAll", ".uno:GoToStartOfDoc", ".uno:GoToEndOfDoc", ".uno:GoToCell", ".uno:Copy" };
@@ -482,7 +514,18 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                     const auto& metadata = value.get_child("surface");
                     auto surface = render->acquire(width, height);
                     try {
-                        if (!surface->texture()) pixels.resize(static_cast<size_t>(width) * height * 4);
+                        if (!surface->texture() && !surface->ganesh) pixels.resize(static_cast<size_t>(width) * height * 4);
+#ifdef SK_GRAPHITE
+                        if (surface->ganesh) {
+                            const auto target = surface->ganeshTarget(width, height);
+                            if (presentation) {
+                                int part = 0;
+                                reply.put("ended", dsh_native_slideshow_ganesh(player.get(), &target, &part) != 0);
+                                reply.put("part", part);
+                            } else dsh_native_paint_ganesh(document, &target, width, height,
+                                bounded(value, "x", 0, INT_MAX), bounded(value, "y", 0, INT_MAX), bounded(value, "width", 1, INT_MAX), bounded(value, "height", 1, INT_MAX));
+                        } else
+#endif
                         if (presentation) {
                             int part = 0;
                             reply.put("ended", (surface->texture() ? dsh_native_slideshow_graphite(player.get(), surface->texture(), &part)

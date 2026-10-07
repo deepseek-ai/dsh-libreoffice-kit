@@ -86,18 +86,20 @@ describe('native editor process ownership', () => {
     const closed = transport.close(); child.emit('close', 0)
     await pending; await closed
   })
-  it.each(['1', '0', undefined])('forwards only complete opt-in Graphite diagnostics (%s)', async enabled => {
+  it.each(['1', '0', undefined])('forwards only complete opt-in GPU diagnostics (%s)', async enabled => {
     const env = enabled === undefined ? {} : { OFFICE_GRAPHITE_DIAGNOSTICS: enabled }
     const { child, transport, send } = fixture(1000, env)
     send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await transport.opened()
     const output = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     child.stderr.write('private document path\nofficeGraphiteFrame {"frameId":')
     child.stderr.write('4}\r\nofficeGraphite surfaces=2 readbacks=0\n')
+    child.stderr.write('officeGanesh gpuCopies=1 outputReadbacks=0 outputBitmapExtractions=0\n')
+    child.stderr.write('officeGanesh private path\n')
     child.stderr.write('officeGraphite private path\n' + 'x'.repeat(65537) + '\n')
     child.stderr.write('officeGraphiteFailure: WebGPU device lost (destroyed)\n')
     child.stderr.write('officeGraphiteFrame {"incomplete":')
     expect(output.mock.calls.map(([line]) => line)).toEqual(enabled === '1'
-      ? ['officeGraphiteFrame {"frameId":4}\n', 'officeGraphite surfaces=2 readbacks=0\n'] : [])
+      ? ['officeGraphiteFrame {"frameId":4}\n', 'officeGraphite surfaces=2 readbacks=0\n', 'officeGanesh gpuCopies=1 outputReadbacks=0 outputBitmapExtractions=0\n'] : [])
     const closed = transport.close(); child.emit('close', 0); await closed
   })
   it.each(['1', '0', undefined])('forwards only opt-in load stages and callbacks (%s)', async enabled => {
