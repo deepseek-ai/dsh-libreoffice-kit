@@ -376,8 +376,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "DSH_NODE_INCLUDE=$directory/node-v$version/include/node" >> $env:GITHUB_ENV
           "DSH_NODE_LIB=$library" >> $env:GITHUB_ENV
-          node packages/native-render/node_modules/electron/install.js
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare Electron for native presentation qualification
+        if: runner.os != 'Linux'
+        run: node packages/native-render/node_modules/electron/install.js
       - name: Prepare the hosted Windows ARM64 interactive desktop
         if: runner.os == 'Windows' && runner.arch == 'ARM64' && runner.environment == 'github-hosted'
         shell: pwsh
