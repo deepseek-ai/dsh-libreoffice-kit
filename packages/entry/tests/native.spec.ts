@@ -240,6 +240,27 @@ console.log(JSON.stringify({ ok: true }));\n`))
     })
   })
 
+  it('waits for helper exit and preserves the first document-input pipe failure', async () => {
+    await withTemporaryDirectory(async root => {
+      const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process')
+      let helper: ReturnType<typeof spawn> | undefined
+      vi.mocked(spawn).mockImplementationOnce((file, args, options) => {
+        const child = actual.spawn(process.execPath, [file, ...args], options)
+        helper = child
+        queueMicrotask(() => {
+          child.stdin!.emit('error', new Error('document input pipe failed'))
+          child.stdin!.emit('error', new Error('secondary pipe failure'))
+        })
+        return child
+      })
+      const { engine, profile } = await helperEngine(root, 'setInterval(() => {}, 1000)\n')
+      await expect(runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), profile, [], [], new AbortController().signal))
+        .rejects.toThrow('document input pipe failed')
+      expect(helper?.killed).toBe(true)
+      expect(helper?.signalCode).toBe('SIGKILL')
+    })
+  })
+
   it('kills the helper and rejects with the caller reason on cancellation', async () => {
     await withTemporaryDirectory(async (root) => {
       const { engine, profile } = await helperEngine(root, helperScript('setInterval(() => {}, 1000);\n'))

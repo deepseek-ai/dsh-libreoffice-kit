@@ -30,6 +30,18 @@ describe('native editor process ownership', () => {
     const closed = transport.close(); child.emit('close', 0); await closed
   })
 
+  it('rejects opening when the document prefix cannot be written', async () => {
+    vi.spyOn(PassThrough.prototype, 'write').mockImplementationOnce((...args) => {
+      const callback = args.find(argument => typeof argument === 'function')
+      if (typeof callback === 'function') callback(new Error('document prefix write failed'))
+      return false
+    })
+    const { child, transport } = fixture(1000, {}, Buffer.from('document'))
+    await expect(transport.opened()).rejects.toThrow('document prefix write failed')
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL')
+    child.emit('close', 1); await transport.close()
+  })
+
   it('delivers callbacks and revisions despite throwing or unsubscribed observers', async () => {
     const { child, transport, send } = fixture()
     send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await transport.opened()

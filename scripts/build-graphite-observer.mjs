@@ -7,51 +7,39 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /**
- * Build the maintained Windows helper, which locks the held texture's keyed mutex before readback.
+ * Build the Windows reader in-process so sampling does not launch a process per frame.
  * @param sdk - Current SDK source directory containing test/texture-inspector.cc.
- * @param output - Destination executable; compiler intermediates stay beside it.
- * @returns Executable path and a blocking, test-only BGRA reader for a retained frame.
+ * @param output - Destination addon; compiler intermediates stay beside it.
+ * @param nodeInclude - Matching Node headers; DSH_NODE_LIB supplies the import library.
+ * @returns Addon path and a blocking, test-only BGRA reader for a retained frame.
  */
-function buildWindowsGraphiteObserver(sdk, output) {
+function buildWindowsGraphiteObserver(sdk, output, nodeInclude) {
   assert.equal(process.platform, 'win32');
-  const source = resolve(sdk, 'test/texture-inspector.cc'), executable = resolve(output);
+  const source = resolve(sdk, 'test/texture-inspector.cc'), addon = resolve(output), include = resolve(nodeInclude);
   assert(existsSync(source), 'The SDK must include test/texture-inspector.cc.');
-  mkdirSync(dirname(executable), { recursive: true });
-  const build = spawnSync('cl', ['/nologo', '/std:c++17', '/O2', '/EHsc', '/MD', source,
-    '/Fo' + resolve(dirname(executable), 'inspect.obj'), '/Fe' + executable, '/link', 'd3d11.lib', 'dxgi.lib'],
-  { cwd: dirname(executable), stdio: 'inherit', windowsHide: true });
+  assert(existsSync(resolve(include, 'node_api.h')), 'The Node include directory must contain node_api.h.');
+  assert(process.env.DSH_NODE_LIB && existsSync(process.env.DSH_NODE_LIB), 'Set DSH_NODE_LIB to the matching Node node.lib');
+  mkdirSync(dirname(addon), { recursive: true });
+  const build = spawnSync('cl', ['/nologo', '/std:c++17', '/O2', '/EHsc', '/MD', '/LD',
+    '/DDSH_TEXTURE_OBSERVER_NODE', '/DNAPI_VERSION=8', '/DNODE_GYP_MODULE_NAME=inspect_frame', '/I' + include, source,
+    '/Fo' + resolve(dirname(addon), 'inspect.obj'), '/Fe' + addon, '/link', process.env.DSH_NODE_LIB, 'd3d11.lib', 'dxgi.lib'],
+  { cwd: dirname(addon), stdio: 'inherit', windowsHide: true });
   if (build.error) throw build.error;
   assert.equal(build.status, 0, 'Failed to compile the Windows shared-frame observer');
-  return {
-    executable,
-    inspect(handle, width, height) {
-      assert(Buffer.isBuffer(handle) && handle.length === 8, 'Expected a native texture handle');
-      assert(Number.isSafeInteger(width) && width > 0 && width <= 8192);
-      assert(Number.isSafeInteger(height) && height > 0 && height <= 8192);
-      const result = spawnSync(executable, ['read', String(process.pid), String(handle.readBigUInt64LE())], {
-        timeout: 15000, windowsHide: true, maxBuffer: width * height * 4 + 65536,
-      });
-      if (result.error) throw result.error;
-      assert.equal(result.signal, null, result.stderr?.toString());
-      assert.equal(result.status, 0, result.stderr.toString());
-      assert.equal(result.stdout.length, width * height * 4, 'Shared texture dimensions differ');
-      return result.stdout;
-    },
-  };
+  return { binary: addon, inspect: createRequire(import.meta.url)(addon).inspect };
 }
 
 /**
  * Compile a blocking BGRA reader; the caller must retain each receiver frame until inspect returns.
  * @param sdk - SDK directory containing the maintained Windows texture-inspector source.
  * @param output - Directory for the helper and compiler intermediates.
- * @param nodeInclude - Matching Node headers, required only for the macOS IOSurface addon.
+ * @param nodeInclude - Matching Node headers for the platform observer addon.
  * @returns A synchronous pixel reader, binary path, and macOS visibleWindowCount(pid) observer.
  */
 export function buildGraphiteObserver(sdk, output, nodeInclude) {
   assert(['darwin', 'win32'].includes(process.platform), 'Shared-frame observers support only macOS and Windows.');
   if (process.platform === 'win32') {
-    const observer = buildWindowsGraphiteObserver(sdk, resolve(output, 'inspect.exe'));
-    return { binary: observer.executable, inspect: observer.inspect };
+    return buildWindowsGraphiteObserver(sdk, resolve(output, 'inspect.node'), nodeInclude);
   }
   const source = fileURLToPath(new URL('../test/iosurface-observer.cc', import.meta.url));
   const addon = resolve(output, 'inspect.node'), include = resolve(nodeInclude);
