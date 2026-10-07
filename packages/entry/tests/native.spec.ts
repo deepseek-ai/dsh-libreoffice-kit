@@ -171,7 +171,7 @@ require('node:fs').writeFileSync(args['--output-path'], JSON.stringify({
   defaultPrinter: process.env.SAL_DISABLE_DEFAULTPRINTER,
 }));
 console.log(JSON.stringify({ ok: true }));\n`)
-      await runNative(engine, options, join(root, 'input.docx'), output, profile, [], [], new AbortController().signal)
+      await runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, output, profile, [], [], new AbortController().signal)
       expect(JSON.parse(await readFile(output, 'utf8'))).toEqual({ printers: '1', defaultPrinter: '1' })
     })
   })
@@ -185,7 +185,7 @@ const fs = require('node:fs');
 fs.writeFileSync(args['--output-path'], '%PDF-fixture');
 fs.writeFileSync(${JSON.stringify(join(root, 'arguments.json'))}, JSON.stringify(args));
 console.log(JSON.stringify({ ok: true }));\n`))
-      await runNative(engine, options, join(root, 'input.docx'), output, profile, [], substitutionsArgument, new AbortController().signal, { format: 'csv', recalculate: false, sheet: 'Summary 中文' })
+      await runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, output, profile, [], substitutionsArgument, new AbortController().signal, { format: 'csv', recalculate: false, sheet: 'Summary 中文' })
       expect(await readFile(output, 'utf8')).toBe('%PDF-fixture')
       const recorded = JSON.parse(await readFile(join(root, 'arguments.json'), 'utf8')) as string[]
       expect(recorded).toMatchObject({ '--format': 'csv', '--recalculate': 'false', '--sheet': 'Summary 中文' })
@@ -207,7 +207,7 @@ console.log(JSON.stringify({ ok: true }));\n`))
       ]
       for (const [index, { helper, message }] of cases.entries()) {
         const { engine, profile } = await helperEngine(join(root, `case-${index}`), helper)
-        await expect(runNative(engine, options, join(root, 'input.docx'), output, profile, [], [], new AbortController().signal, { format: 'pdf', recalculate: false }))
+        await expect(runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, output, profile, [], [], new AbortController().signal, { format: 'pdf', recalculate: false }))
           .rejects.toThrow(message)
       }
     })
@@ -226,7 +226,7 @@ console.log(JSON.stringify({ ok: true }));\n`))
         return child
       })
       const { engine, profile } = await helperEngine(root, 'process.exitCode = 1\n')
-      await expect(runNative(engine, options, join(root, 'input.docx'), join(root, 'out.pdf'), profile, [], [], new AbortController().signal, { format: 'pdf', recalculate: false }))
+      await expect(runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), profile, [], [], new AbortController().signal, { format: 'pdf', recalculate: false }))
         .rejects.toMatchObject({ code: 'output-too-large' })
     })
   })
@@ -235,7 +235,7 @@ console.log(JSON.stringify({ ok: true }));\n`))
     await withTemporaryDirectory(async (root) => {
       await mkdir(join(root, 'profile'))
       const engine: NativeEngine = { backend: 'native', root, programDirectory: root, executable: join(root, 'absent-helper') }
-      await expect(runNative(engine, options, join(root, 'input.docx'), join(root, 'out.pdf'), join(root, 'profile'), [], [], new AbortController().signal, { format: 'pdf', recalculate: false }))
+      await expect(runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), join(root, 'profile'), [], [], new AbortController().signal, { format: 'pdf', recalculate: false }))
         .rejects.toMatchObject({ code: 'ENOENT' })
     })
   })
@@ -244,18 +244,18 @@ console.log(JSON.stringify({ ok: true }));\n`))
     await withTemporaryDirectory(async (root) => {
       const { engine, profile } = await helperEngine(root, helperScript('setInterval(() => {}, 1000);\n'))
       const controller = new AbortController()
-      const started = runNative(engine, options, join(root, 'input.docx'), join(root, 'out.pdf'), profile, [],
+      const started = runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), profile, [],
         [{ family: 'Calibri', substitute: 'Carlito' }], controller.signal, { format: 'pdf', recalculate: false })
       controller.abort(new Error('caller stopped the helper'))
       await expect(started).rejects.toThrow(/caller stopped the helper/)
       const aborted = new AbortController()
       aborted.abort(new Error('already stopped'))
-      await expect(runNative(engine, options, join(root, 'input.docx'), join(root, 'out.pdf'), profile, [], [], aborted.signal, { format: 'pdf', recalculate: false }))
+      await expect(runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), profile, [], [], aborted.signal, { format: 'pdf', recalculate: false }))
         .rejects.toThrow(/already stopped/)
       const duringProfile = new AbortController()
       const separate = await helperEngine(join(root, 'during-profile'), helperScript('setInterval(() => {}, 1000);\n'))
       queueMicrotask(() => { duringProfile.abort(new Error('stopped during profile')) })
-      await expect(runNative(separate.engine, options, join(root, 'input.docx'), join(root, 'out.pdf'), separate.profile, [],
+      await expect(runNative(separate.engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), separate.profile, [],
         [{ family: 'Calibri', substitute: 'Carlito' }], duringProfile.signal, { format: 'pdf', recalculate: false }))
         .rejects.toThrow(/stopped during profile/)
     })
@@ -268,7 +268,7 @@ console.log(JSON.stringify({ ok: true }));\n`))
 require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ready');
 setInterval(() => {}, 1000);\n`))
       const controller = new AbortController()
-      const started = runNative(engine, options, join(root, 'input.docx'), join(root, 'out.pdf'), profile, [], [], controller.signal, { format: 'pdf', recalculate: false })
+      const started = runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), profile, [], [], controller.signal, { format: 'pdf', recalculate: false })
       for (let attempt = 0; attempt < 200 && !existsSync(marker); attempt++) await new Promise(resolve => setTimeout(resolve, 20))
       expect(existsSync(marker)).toBe(true)
       controller.abort(new Error('helper stopped while running'))
@@ -281,7 +281,7 @@ setInterval(() => {}, 1000);\n`))
       const fontFile = join(root, 'font.ttf')
       writeFileSync(fontFile, 'font bytes')
       const { engine, profile } = await helperEngine(root, helperScript('console.log(JSON.stringify({ ok: true }));\n'))
-      await runNative(engine, options, join(root, 'input.docx'), join(root, 'out.pdf'), profile, [fontFile], [], new AbortController().signal, { format: 'pdf', recalculate: false })
+      await runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), profile, [fontFile], [], new AbortController().signal, { format: 'pdf', recalculate: false })
     })
   })
 })

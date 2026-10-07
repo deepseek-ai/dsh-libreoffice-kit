@@ -78,7 +78,6 @@ function plan(ready: NativeReady, request: ImageRenderSpec): { count: number; re
 export async function renderImagesWithNative(request: {
   readonly engine: NativeEngine
   readonly options: ResolvedOptions
-  readonly inputPath: string
   readonly source: Uint8Array
   readonly scratch: string
   readonly profile: string
@@ -88,14 +87,14 @@ export async function renderImagesWithNative(request: {
   readonly operation: ImageRenderSpec
   readonly signal: AbortSignal
 }): Promise<RenderImagesResult> {
-  const { engine, options, inputPath, source, scratch, profile, fonts, substitutions, missingFonts, operation, signal } = request
+  const { engine, options, source, scratch, profile, fonts, substitutions, missingFonts, operation, signal } = request
   signal.throwIfAborted()
   await mkdir(profile, { mode: 0o700 })
   await prepareNativeFontProfile(profile, substitutions)
   return withNativeEngine<RenderImagesResult>(engine, profile, async engine => {
     signal.throwIfAborted()
     const child = spawnNative(engine.executable, ['--operation', 'render-images', '--program-directory', engine.programDirectory,
-      '--input-path', inputPath, '--scratch-directory', scratch, '--profile-directory', profile,
+      '--input-bytes', String(source.byteLength), '--input-format', operation.extension, '--scratch-directory', scratch, '--profile-directory', profile,
       '--max-output-bytes', String(options.maxOutputBytes), '--max-image-resolution', String(options.maxImageResolution),
       ...fonts.flatMap(path => ['--font-file', path])],
     nativeEnvironment(profile, engine.programDirectory))
@@ -114,6 +113,8 @@ export async function renderImagesWithNative(request: {
     })
     const abort = (): void => { stopped ??= signal.reason; child.kill('SIGKILL') }
     signal.addEventListener('abort', abort, { once: true })
+    child.stdin.on('error', error => { stopped ??= error; child.kill('SIGKILL') })
+    child.stdin.write(source)
     const next = async (): Promise<string> => {
       signal.throwIfAborted()
       if (lines.length > 0) return lines.shift()!

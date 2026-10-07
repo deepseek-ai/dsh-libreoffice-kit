@@ -10,6 +10,7 @@
 #ifdef DSH_STATIC_LOK
 #include <LibreOfficeKit/LibreOfficeKit.h>
 extern "C" LibreOfficeKit* libreofficekit_hook_2(const char*, const char*);
+extern "C" LibreOfficeKitDocument* dsh_native_document_load_bytes(LibreOfficeKit*, const unsigned char*, int, const char*);
 static LibreOfficeKit* lok_init_2(const char* program, const char* profile)
 {
     return libreofficekit_hook_2(program, profile);
@@ -52,6 +53,9 @@ struct ConversionError : std::runtime_error {
 
 struct Request {
     std::string operation = "convert", program, input, output, scratch, profile, format = "pdf", sheet;
+    unsigned long long inputBytes = 0;
+    std::string inputFormat;
+    std::vector<unsigned char> source;
     bool recalculate = false, writable = false;
     std::string renderBackend = "auto";
     unsigned long long graphiteCacheBytes = 128 * 1024 * 1024;
@@ -93,6 +97,11 @@ Request parse(const std::vector<std::string>& args)
         if (option == "--operation") request.operation = value;
         else if (option == "--program-directory") request.program = value;
         else if (option == "--input-path") request.input = value;
+        else if (option == "--input-bytes") {
+            request.inputBytes = positiveInteger(value);
+            if (request.inputBytes > std::numeric_limits<int>::max()) throw std::runtime_error("Document stream exceeds int32");
+        }
+        else if (option == "--input-format") request.inputFormat = value;
         else if (option == "--output-path") request.output = value;
         else if (option == "--scratch-directory") request.scratch = value;
         else if (option == "--profile-directory") request.profile = value;
@@ -130,7 +139,10 @@ Request parse(const std::vector<std::string>& args)
     if (request.operation != "convert" && request.operation != "render-images"
         && request.operation != "edit" && request.operation != "probe-editor" && request.operation != "probe-slideshow")
         throw std::runtime_error("Unknown worker operation");
-    for (const auto& path : {request.program, request.input, request.profile})
+    if ((request.inputBytes != 0) == !request.input.empty()) throw std::runtime_error("Exactly one document input is required");
+    if (!request.input.empty() && !fs::u8path(request.input).is_absolute()) throw std::runtime_error("Input path must be absolute");
+    if (request.inputBytes && request.inputFormat.empty()) throw std::runtime_error("Document stream format is required");
+    for (const auto& path : {request.program, request.profile})
         if (path.empty() || !fs::u8path(path).is_absolute()) throw std::runtime_error("Worker requires absolute paths");
     if (!request.maxOutput || !request.resolution) throw std::runtime_error("Worker limits are required");
     if (request.operation != "convert") {
@@ -256,7 +268,7 @@ OfficePtr createOffice(const Request& request)
 
 DocumentPtr loadDocument(const Request& request, LibreOfficeKit* office)
 {
-    const auto input = fileUrl(request.input);
+    const auto input = request.source.empty() ? fileUrl(request.input) : std::string("private:stream");
     const char* diagnosticFlag = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
     const bool diagnostics = diagnosticFlag && std::strcmp(diagnosticFlag, "1") == 0;
     const auto report = +[](int type, const char* payload) {
@@ -265,7 +277,21 @@ DocumentPtr loadDocument(const Request& request, LibreOfficeKit* office)
     };
     dsh::LoadDiagnostics loading(office, diagnostics ? report : nullptr);
     if (diagnostics) { std::fputs("officeLoad begin\n", stderr); std::fflush(stderr); }
-    DocumentPtr document(office->pClass->documentLoadWithOptions(office, input.c_str(), "Batch=true,EnableMacrosExecution=false"),
+    LibreOfficeKitDocument* loaded = nullptr;
+    if (!request.source.empty()) {
+#ifdef DSH_STATIC_LOK
+        loaded = dsh_native_document_load_bytes(office, request.source.data(), static_cast<int>(request.source.size()), "Batch=true,EnableMacrosExecution=false");
+#else
+        char* loadedPath = nullptr;
+        void* handle = lok_dlopen(request.program.c_str(), &loadedPath);
+        std::free(loadedPath);
+        using LoadBytes = LibreOfficeKitDocument* (*)(LibreOfficeKit*, const unsigned char*, int, const char*);
+        auto loadBytes = handle ? reinterpret_cast<LoadBytes>(lok_dlsym(handle, "dsh_native_document_load_bytes")) : nullptr;
+        if (!loadBytes) throw ConversionError("unavailable", "LibreOffice memory-loading extension is unavailable");
+        loaded = loadBytes(office, request.source.data(), static_cast<int>(request.source.size()), "Batch=true,EnableMacrosExecution=false");
+#endif
+    } else loaded = office->pClass->documentLoadWithOptions(office, input.c_str(), "Batch=true,EnableMacrosExecution=false");
+    DocumentPtr document(loaded,
         [](LibreOfficeKitDocument* value) { if (value) value->pClass->destroy(value); });
     if (!document) throw std::runtime_error(officeError(office)
         + (loading.error().empty() ? "" : "; load interaction: " + loading.error()));
@@ -368,7 +394,7 @@ void renderImages(const Request& request, FILE* result)
 {
     prepareEnvironment(request);
     auto office = createOffice(request);
-    const bool pdf = fs::u8path(request.input).extension() == ".pdf";
+    const bool pdf = request.inputBytes ? request.inputFormat == "pdf" : fs::u8path(request.input).extension() == ".pdf";
     DocumentPtr document(nullptr, [](LibreOfficeKitDocument* value) { if (value) value->pClass->destroy(value); });
     PdfApi api;
     void* pdfDocument = nullptr;
@@ -376,9 +402,12 @@ void renderImages(const Request& request, FILE* result)
     int tileMode = LOK_TILEMODE_RGBA;
     if (pdf) {
         api = pdfApi(request);
-        std::ifstream input(fs::u8path(request.input), std::ios::binary);
-        input.exceptions(std::ios::badbit | std::ios::failbit);
-        std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        std::vector<unsigned char> bytes = request.source;
+        if (bytes.empty()) {
+            std::ifstream input(fs::u8path(request.input), std::ios::binary);
+            input.exceptions(std::ios::badbit | std::ios::failbit);
+            bytes.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        }
         pdfDocument = api.open(bytes.data(), static_cast<int>(bytes.size()), "");
         if (!pdfDocument) throw ConversionError("invalid-document", "PDFium could not open the PDF");
         const int count = api.count(pdfDocument);
@@ -611,6 +640,8 @@ void probeEditor(const Request& request, FILE* result)
     document.reset();
     Request reopen = request;
     reopen.input = pathUtf8(directory / ("edited." + format));
+    reopen.source.clear();
+    reopen.inputBytes = 0;
     document = loadDocument(reopen, office.get());
     document->pClass->initializeForRendering(document.get(), "{}");
     document->pClass->registerCallback(document.get(), EditorProbe::callback, &probe);
@@ -676,7 +707,12 @@ int execute(const std::vector<std::string>& args)
     FILE* errors = result;
     int code = 0;
     try {
-        const auto request = parse(args);
+        auto request = parse(args);
+        if (request.inputBytes) {
+            request.source.resize(static_cast<size_t>(request.inputBytes));
+            std::cin.read(reinterpret_cast<char*>(request.source.data()), static_cast<std::streamsize>(request.source.size()));
+            if (!std::cin) throw std::runtime_error("Truncated document input stream");
+        }
         if (request.operation == "edit") errors = stderr;
         if (request.operation == "render-images") renderImages(request, result);
         else if (request.operation == "edit") {

@@ -11,6 +11,7 @@ import { documentFixture } from './document-fixture.ts'
 const fixture = vi.hoisted(() => ({
   engine: vi.fn(), opened: vi.fn(), request: vi.fn(), close: vi.fn(),
   acquire: vi.fn(), executable: '', args: [] as string[], signal: undefined as AbortSignal | undefined,
+  source: undefined as Uint8Array | undefined,
   event: undefined as ((event: EditorEvent) => void) | undefined,
 }))
 vi.mock('../src/engine.ts', () => ({ resolveEngine: fixture.engine }))
@@ -27,8 +28,8 @@ vi.mock('../src/native.ts', async importOriginal => ({
 }))
 vi.mock('../src/editor-transport.ts', () => ({ EditorTransport: class {
   processId = 4321
-  constructor(executable: string, args: string[], _env: object, _timeout: number, _limit: number, signal: AbortSignal) {
-    fixture.executable = executable; fixture.args = args; fixture.signal = signal
+  constructor(executable: string, args: string[], _env: object, _timeout: number, _limit: number, signal: AbortSignal, _control: number, source: Uint8Array) {
+    fixture.source = source; fixture.executable = executable; fixture.args = args; fixture.signal = signal
   }
   opened = fixture.opened
   request = fixture.request
@@ -93,12 +94,15 @@ it.each(['ganesh', 'graphite', 'raster'] as const)(
     expect((await open()).initialInfo.renderBackend).toBe(renderBackend)
   })
 
-it('owns private input and font copies until joined closure', async () => {
+it('owns input bytes in memory and font files until joined closure', async () => {
   const source = new Uint8Array(bytes)
   const document = await open({ bytes: source, writable: true })
   const directory = scratch()
   source.fill(0)
-  expect(await readFile(join(directory, 'document.docx'))).toEqual(Buffer.from(bytes))
+  expect(fixture.source).toEqual(Buffer.from(bytes))
+  expect(fixture.args).not.toContain('--input-path')
+  expect(fixture.args[fixture.args.indexOf('--input-bytes') + 1]).toBe(String(bytes.byteLength))
+  expect(existsSync(join(directory, 'document.docx'))).toBe(false)
   expect(await readFile(join(directory, 'fonts/fixture.ttf'))).toEqual(Buffer.from([1]))
   expect(document).toMatchObject({ writable: true, processId: 4321, missingFonts: ['Fixture'], revision: 0 })
   const exited = Promise.withResolvers<void>()

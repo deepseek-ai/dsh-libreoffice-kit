@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isMain } from './platform-matrix.mjs';
 import { assessDocumentPixels } from './verify-native-editing.mjs';
+import { renderTileMosaic } from './verify-tile-mosaic.mjs';
 import { documentFixture } from '../test/runtime-fixture.mjs';
 import { slideshowFixture } from '../test/native-editor-fixtures.mjs';
 
@@ -78,15 +79,11 @@ async function main() {
         assert.deepEqual(frame.pixels, first.pixels, 'Viewport changes altered page text layout');
       }
       report.checks.fixedPageLayout = true;
-      const whole = await document.render({ x: 0, y: 0, width: 15360, height: 15360 }, 1024, 1024);
-      const mosaic = new Uint8Array(whole.pixels.length);
-      for (let row = 0; row < 2; row++) for (let column = 0; column < 2; column++) {
-        const tile = await document.render({ x: column * 7680, y: row * 7680, width: 7680, height: 7680 }, 512, 512);
-        for (let y = 0; y < 512; y++) mosaic.set(tile.pixels.subarray(y * 512 * 4, (y + 1) * 512 * 4), ((row * 512 + y) * 1024 + column * 512) * 4);
-      }
-      await writeFile(join(output, 'document-whole.rgba'), whole.pixels);
+      const { whole, mosaic } = await renderTileMosaic(async ({ pixelWidth, pixelHeight, ...area }) =>
+        (await document.render(area, pixelWidth, pixelHeight)).pixels, 512, 7680);
+      await writeFile(join(output, 'document-whole.rgba'), whole);
       await writeFile(join(output, 'document-mosaic.rgba'), mosaic);
-      assert.deepEqual(mosaic, whole.pixels, 'Tile origins and raster scale must match a whole-area render');
+      assert.deepEqual(new Uint8Array(mosaic), new Uint8Array(whole), 'Tile origins and raster scale must match a whole-area render');
       report.checks.tileContinuity = true;
       const revision = document.revision;
       for (const key of [1024, 1025, 1026, 1027, 1028, 1029, 1030, 1031, 1281, 1282])

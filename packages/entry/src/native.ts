@@ -109,7 +109,7 @@ export async function withNativeEngine<T>(engine: NativeEngine, profile: string,
  * Run one native conversion and await bounded result transport.
  * @param engine - Resolved native engine installation.
  * @param options - Validated conversion limits.
- * @param input - Private source path inside the conversion scratch directory.
+ * @param input - Owned source bytes and their format; sent directly to the native memory loader.
  * @param output - Private PDF path inside the conversion scratch directory.
  * @param profile - Conversion-owned profile directory.
  * @param fonts - Installed font files the helper may load.
@@ -118,7 +118,7 @@ export async function withNativeEngine<T>(engine: NativeEngine, profile: string,
  * @param operation - Validated output format, recalculation, and worksheet selection.
  * @throws ConversionError for a reported conversion failure, and the abort reason for cancellation.
  */
-export async function runNative(engine: NativeEngine, options: ResolvedOptions, input: string, output: string, profile: string,
+export async function runNative(engine: NativeEngine, options: ResolvedOptions, input: { bytes: Uint8Array; format: string }, output: string, profile: string,
   fonts: readonly string[], substitutions: readonly FontSubstitution[], signal: AbortSignal,
   operation: Pick<ConversionSpec, 'format' | 'recalculate' | 'sheet'> = { format: 'pdf', recalculate: false }): Promise<void> {
   signal.throwIfAborted()
@@ -127,12 +127,11 @@ export async function runNative(engine: NativeEngine, options: ResolvedOptions, 
   return withNativeEngine(engine, profile, async engine => {
     signal.throwIfAborted()
     const env = nativeEnvironment(profile, engine.programDirectory)
-    const child = spawnNative(engine.executable, ['--program-directory', engine.programDirectory, '--input-path', input,
+    const child = spawnNative(engine.executable, ['--program-directory', engine.programDirectory, '--input-bytes', String(input.bytes.byteLength), '--input-format', input.format,
       '--output-path', output, '--profile-directory', profile, '--max-output-bytes', String(options.maxOutputBytes),
       '--max-image-resolution', String(options.maxImageResolution), '--format', operation.format, '--recalculate', String(operation.recalculate),
       ...(operation.sheet === undefined ? [] : ['--sheet', operation.sheet]), ...fonts.flatMap(path => ['--font-file', path])],
     env)
-    child.stdin.end()
     let stdout = ''
     let stderr = ''
     let failure: Error | undefined
@@ -145,6 +144,8 @@ export async function runNative(engine: NativeEngine, options: ResolvedOptions, 
       if (stdout.length > 65_536) { failure ??= new Error('LibreOffice helper exceeded its response limit.'); child.kill('SIGKILL') }
     })
     child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-65_536) })
+    child.stdin.on('error', error => { failure ??= error; child.kill('SIGKILL') })
+    child.stdin.end(input.bytes)
     try {
       const code = await new Promise<number | null>((resolve, reject) => {
         child.once('error', (error) => { failure ??= error })

@@ -70,6 +70,8 @@ Windows 上，引擎可执行文件或程序目录路径达到 260 个字符时�
 
 `@deepseek-ai/libreoffice-kit/editor` 通过 `openDocument()` 打开常驻的 DOCX、XLSX 或 PPTX 文档。调用方负责访问授权、输入字节、绘制和保存快照；`close()` 会等待原生进程退出。编辑需要设置 `writable: true`。编辑器不提供浏览器文档模型或 LibreOffice 桌面窗口。
 
+原生文档加载将自有 bytes 通过 helper 的 stdin 传入可寻址的 UNO `InputStream`，以 `private:stream` 打开，不创建输入文档文件。转换和图像渲染读取一次调用方输入路径，将 bytes 传给检查 worker 和原生加载器。标准 LibreOfficeKit 加载接口只接受 URL，无法传入流；内置 Core 增加私有内存加载入口，缺少该入口会明确失败，不回退到写文件。配置与字体文件、保存与导出输出，以及 LibreOffice 内部修复或存储临时文件另行管理；这不代表完全没有文件系统活动。WASM 使用内存文件系统。
+
 `renderBackend` 选择原生绘制后端。默认 `"auto"` 启用 LibreOffice 的 Skia Ganesh GPU 路径（Windows 用 Vulkan，macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，`getInfo().renderBackend` 返回实际使用的后端，便于调用方显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 在加载文档前初始化原生 Dawn device，并把最终输出设备直接绑定到 SDK 借用的纹理；`"raster"` 强制 CPU 绘制。`graphiteCacheBytes` 默认 128 MiB，分别分配给 Graphite context 和 recorder 缓存；正在使用或执行中的 GPU 分配以及 SDK 显示纹理不计入该缓存预算。强制指定的后端创建失败会拒绝打开文档；共享绘制失败不会切换后端或关闭文档。调用方可以导出当前内存文档，再显式打开 raster 替代进程。
 
 从 0.1.3 迁移到 0.2.0 预览版时，需要同时更新 Node adapter 和其精确匹配的平台引擎；0.1.3 引擎不能处理新增的编辑器启动选项。现有转换调用保持原有行为；需要此前 CPU 路径的编辑器调用必须设置 `renderBackend: "raster"`，因为省略它现在会选择 `"auto"`。打开桌面文档时可显式选择 `graphite`，共享 receiver 连接、输入顺序和释放责任保持一致。切换后端需要新进程：先导出当前内存快照，在旧编辑器关闭前用 `renderBackend: "raster"` 打开替代进程，并由调用方恢复视图。快照保留文档内容，但不保留旧的撤销/重做历史或正在运行的放映。导出或替代进程初始化失败时，应保留旧编辑器及其未保存文档。

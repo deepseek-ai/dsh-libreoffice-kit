@@ -8,17 +8,28 @@ const processFixture = vi.hoisted(() => ({ spawnNative: vi.fn() }))
 vi.mock('../src/native-process.ts', () => ({ spawnNative: processFixture.spawnNative }))
 import { EditorTransport } from '../src/editor-transport.ts'
 
-function fixture(timeout = 1000, env: Record<string, string> = {}) {
+function fixture(timeout = 1000, env: Record<string, string> = {}, source?: Uint8Array) {
   const child = Object.assign(new EventEmitter(), { pid: 4321 as number | undefined, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() })
   processFixture.spawnNative.mockReturnValue(child)
   const controller = new AbortController()
-  const transport = new EditorTransport('/engine', [], env, timeout, 16, controller.signal)
+  const transport = new EditorTransport('/engine', [], env, timeout, 16, controller.signal, 1024 * 1024, source)
   const send = (record: object) => child.stdout.write(encodeEditorRequest(record))
   return { child, transport, controller, send }
 }
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
 describe('native editor process ownership', () => {
+  it('sends binary document bytes before command frames without line or JSON encoding', async () => {
+    const source = Buffer.from([0, 10, 13, 255, 80, 75])
+    const { child, transport, send } = fixture(1000, {}, source)
+    expect(child.stdin.read()).toEqual(source)
+    send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await transport.opened()
+    const reply = transport.request({ op: 'info' })
+    expect(child.stdin.read()).toEqual(encodeEditorRequest({ op: 'info', id: 1 }))
+    send({ kind: 'reply', id: 1, ok: true }); await reply
+    const closed = transport.close(); child.emit('close', 0); await closed
+  })
+
   it('delivers callbacks and revisions despite throwing or unsubscribed observers', async () => {
     const { child, transport, send } = fixture()
     send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await transport.opened()

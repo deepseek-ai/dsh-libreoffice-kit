@@ -1,6 +1,7 @@
 // Test-only synchronous readback of an IOSurface retained by the calling receiver.
 #include <node_api.h>
 #include <IOSurface/IOSurface.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <cstdint>
 #include <cstring>
 
@@ -48,11 +49,38 @@ static napi_value inspect(napi_env env, napi_callback_info info) {
   return result;
 }
 
+// Count visible windows owned by the renderer process without exposing window titles.
+static napi_value visibleWindowCount(napi_env env, napi_callback_info info) {
+  napi_value args[1];
+  size_t argc = 1;
+  int32_t pid = 0;
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 ||
+      napi_get_value_int32(env, args[0], &pid) != napi_ok || pid <= 0)
+    return fail(env, "Expected a renderer process id");
+  auto windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+  if (!windows) return fail(env, "Cannot inspect visible native windows");
+  uint32_t count = 0;
+  for (CFIndex index = 0; index < CFArrayGetCount(windows); ++index) {
+    auto window = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(windows, index));
+    auto owner = static_cast<CFNumberRef>(CFDictionaryGetValue(window, kCGWindowOwnerPID));
+    int32_t ownerPid = 0;
+    if (owner && CFNumberGetValue(owner, kCFNumberSInt32Type, &ownerPid) && ownerPid == pid) ++count;
+  }
+  CFRelease(windows);
+  napi_value result;
+  if (napi_create_uint32(env, count, &result) != napi_ok)
+    return fail(env, "Cannot return native window count");
+  return result;
+}
+
 static napi_value initialize(napi_env env, napi_value exports) {
   napi_value function;
   if (napi_create_function(env, "inspect", NAPI_AUTO_LENGTH, inspect, nullptr, &function) != napi_ok ||
       napi_set_named_property(env, exports, "inspect", function) != napi_ok)
     return fail(env, "Cannot initialize IOSurface observer");
+  if (napi_create_function(env, "visibleWindowCount", NAPI_AUTO_LENGTH, visibleWindowCount, nullptr, &function) != napi_ok ||
+      napi_set_named_property(env, exports, "visibleWindowCount", function) != napi_ok)
+    return fail(env, "Cannot initialize native window observer");
   return exports;
 }
 

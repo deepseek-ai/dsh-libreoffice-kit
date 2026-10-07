@@ -45,7 +45,7 @@ function buildWindowsGraphiteObserver(sdk, output) {
  * @param sdk - SDK directory containing the maintained Windows texture-inspector source.
  * @param output - Directory for the helper and compiler intermediates.
  * @param nodeInclude - Matching Node headers, required only for the macOS IOSurface addon.
- * @returns A synchronous inspect(handle, width, height) function and the helper's binary path.
+ * @returns A synchronous pixel reader, binary path, and macOS visibleWindowCount(pid) observer.
  */
 export function buildGraphiteObserver(sdk, output, nodeInclude) {
   assert(['darwin', 'win32'].includes(process.platform), 'Shared-frame observers support only macOS and Windows.');
@@ -58,12 +58,13 @@ export function buildGraphiteObserver(sdk, output, nodeInclude) {
   assert(existsSync(resolve(include, 'node_api.h')), 'The Node include directory must contain node_api.h.');
   const args = ['-std=c++17', '-O2', '-shared', '-undefined', 'dynamic_lookup',
     '-DNAPI_VERSION=8', '-DNODE_GYP_MODULE_NAME=inspect_frame', '-I' + include,
-    source, '-framework', 'IOSurface', '-o', addon];
+    source, '-framework', 'IOSurface', '-framework', 'CoreGraphics', '-o', addon];
   mkdirSync(dirname(addon), { recursive: true });
   const result = spawnSync('clang++', args, { cwd: dirname(addon), stdio: 'inherit' });
   if (result.error) throw result.error;
   assert.equal(result.status, 0, 'clang++ failed to build the IOSurface observer');
-  return { binary: addon, inspect: createRequire(import.meta.url)(addon).inspect };
+  const observer = createRequire(import.meta.url)(addon);
+  return { binary: addon, inspect: observer.inspect, visibleWindowCount: observer.visibleWindowCount };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

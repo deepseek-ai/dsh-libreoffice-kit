@@ -1,5 +1,5 @@
 /** Native, one-process-per-document editing. Batch conversion and Web WASM APIs are independent. */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -136,7 +136,7 @@ const snapshots = new FontSnapshotState()
 const readCommands = new Set<EditorCommand>(['SelectAll', 'GoToStartOfDoc', 'GoToEndOfDoc', 'GoToCell', 'Copy'])
 
 /**
- * Open an isolated native document, preparing fonts and a private source copy.
+ * Open an isolated native document from an owned, seekable memory stream, preparing its fonts.
  * @param request - Validated-format bytes and explicit editing permission.
  * @returns A live document; the caller must close it even after process failure.
  * @throws If the matching native engine is missing, the input is invalid, or opening times out.
@@ -163,8 +163,8 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
   let prepared: Awaited<ReturnType<typeof prepareNativeEngine>> | undefined
   try {
     const metadata = inspectDocument(source, request.format, options)
-    const input = join(scratch, `document.${request.format}`), profile = join(scratch, 'profile'), fontsDirectory = join(scratch, 'fonts')
-    await Promise.all([writeFile(input, source, { flag: 'wx', mode: 0o600 }), mkdir(profile, { mode: 0o700 }), mkdir(fontsDirectory, { mode: 0o700 })])
+    const profile = join(scratch, 'profile'), fontsDirectory = join(scratch, 'fonts')
+    await Promise.all([mkdir(profile, { mode: 0o700 }), mkdir(fontsDirectory, { mode: 0o700 })])
     const fontSnapshot = await snapshots.acquire(options, signal)
     const fonts = createFontLoader(options, metadata, (name, bytes) => {
       const path = join(fontsDirectory, name); writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 }); return path
@@ -174,10 +174,10 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
     prepared = await prepareNativeEngine(engine, profile)
     const selected = prepared.engine
     transport = new EditorTransport(selected.executable, ['--operation', 'edit', '--program-directory', selected.programDirectory,
-      '--render-backend', renderBackend, '--graphite-cache-bytes', String(graphiteCacheBytes), '--input-path', input, '--scratch-directory', scratch, '--profile-directory', profile, '--writable', String(writable),
+      '--render-backend', renderBackend, '--graphite-cache-bytes', String(graphiteCacheBytes), '--input-bytes', String(source.byteLength), '--input-format', request.format, '--scratch-directory', scratch, '--profile-directory', profile, '--writable', String(writable),
       '--max-output-bytes', String(options.maxOutputBytes), '--max-image-resolution', String(options.maxImageResolution),
       ...fonts.files.flatMap(path => ['--font-file', path])], nativeEnvironment(profile, selected.programDirectory), options.timeoutMs,
-      Math.min(options.maxOutputBytes, 4096 * 4096 * 4), signal, Math.max(1024 * 1024, options.maxOutputBytes))
+      Math.min(options.maxOutputBytes, 4096 * 4096 * 4), signal, Math.max(1024 * 1024, options.maxOutputBytes), source)
     const process = transport
     const initialInfo = info(await process.opened())
     let revision = 0, closing = false, disposal: Promise<void> | undefined, queuedBytes = 0

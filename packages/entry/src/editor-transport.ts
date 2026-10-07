@@ -20,7 +20,7 @@ export class EditorTransport {
   private readonly startupTimer: ReturnType<typeof setTimeout>
 
   constructor(executable: string, args: string[], env: Record<string, string>,
-    private readonly timeoutMs: number, maxPixelBytes: number, private readonly signal: AbortSignal, maxControlBytes = 1024 * 1024) {
+    private readonly timeoutMs: number, maxPixelBytes: number, private readonly signal: AbortSignal, maxControlBytes = 1024 * 1024, source?: Uint8Array) {
     signal.throwIfAborted()
     this.child = spawnNative(executable, args, env)
     const reader = new EditorFrameReader(maxPixelBytes, frame => this.receive(frame), maxControlBytes)
@@ -54,6 +54,7 @@ export class EditorTransport {
     this.abort = () => this.fail(signal.reason instanceof Error ? signal.reason : new Error('Editor cancelled.'))
     signal.addEventListener('abort', this.abort, { once: true })
     this.startupTimer = setTimeout(() => this.fail(new Error('Native editor initialization timed out.')), timeoutMs)
+    if (source) this.child.stdin.write(source, error => { if (error) this.fail(error) })
   }
 
   private fail(error: Error): void {

@@ -1,7 +1,7 @@
 /** Cancellable CPU work and WASM conversion run outside the Node event loop. */
 import { parentPort, workerData } from 'node:worker_threads'
 import type { MessagePort } from 'node:worker_threads'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inspectDocument } from './document.ts'
 import { createFontLoader, preloadFonts } from './font-loader.ts'
@@ -15,9 +15,9 @@ import type { Engine } from './engine.ts'
 import type { FontFace } from './fonts.ts'
 import type { ResolvedOptions } from './options.ts'
 
-/** Worker input: inspected paths, validated limits, the resolved engine, and the current font snapshot. */
+/** Worker input: owned source bytes, validated limits, the resolved engine, and the current font snapshot. */
 export interface WorkerRequest {
-  readonly inputPath: string
+  readonly bytes: Uint8Array
   readonly extension: string
   readonly operation: ConversionSpec | ImageRenderSpec
   readonly options: ResolvedOptions
@@ -43,8 +43,7 @@ function requireParentPort(port: MessagePort | null): MessagePort {
 const port = requireParentPort(parentPort)
 
 try {
-  const { inputPath, extension, operation, options, engine, scratch, fontFaces, fontCache } = workerData as WorkerRequest
-  const bytes = readFileSync(inputPath)
+  const { bytes, extension, operation, options, engine, scratch, fontFaces, fontCache } = workerData as WorkerRequest
   const images = 'kind' in operation && operation.kind === 'images'
   if (images && extension === 'pdf' && new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-')
     throw new ConversionError('invalid-document', 'Input does not contain a PDF header.')

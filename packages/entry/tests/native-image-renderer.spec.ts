@@ -33,7 +33,15 @@ const readline = require('node:readline')
 const pathApi = require('node:path')
 const args = process.argv.slice(2)
 const value = name => args[args.indexOf(name) + 1]
-const pdf = value('--input-path').endsWith('.pdf')
+const pdf = value('--input-format') === 'pdf'
+const stream = new (require('node:stream').PassThrough)()
+let remaining = Number(value('--input-bytes'))
+process.stdin.on('data', chunk => {
+  const length = Math.min(remaining, chunk.length)
+  remaining -= length
+  if (chunk.length > length) stream.write(chunk.subarray(length))
+})
+process.stdin.on('end', () => stream.end())
 fs.writeFileSync(pathApi.join(value('--scratch-directory'), 'environment.json'), JSON.stringify({
   printers: process.env.SAL_DISABLE_PRINTERLIST,
   defaultPrinter: process.env.SAL_DISABLE_DEFAULTPRINTER,
@@ -44,7 +52,7 @@ console.log(JSON.stringify(pdf
     info: JSON.stringify({ name: 'RTL', visible: 1, rtllayout: 1, lastcolumn: 0, lastrow: 0 }),
     geometry: JSON.stringify({ columns: { sizes: '150:16383', hidden: '0:16383', filtered: '0:16383' }, rows: { sizes: '150:1048575', hidden: '0:1048575', filtered: '0:1048575' } }) }] })
     : "{ ok: true, kind: 'ready', documentType: 'text', tileMode: 0, writerRectangles: '0,0,150,150' }"}))
-readline.createInterface({ input: process.stdin }).on('line', line => {
+readline.createInterface({ input: stream }).on('line', line => {
   if (line === 'DONE') { console.log(JSON.stringify({ ok: true, kind: 'done' })); process.exit(0) }
   const [, index, , width, height] = line.split(' ').map(Number)
   const path = pathApi.join(value('--scratch-directory'), 'tile-' + index + '.rgba')
@@ -55,7 +63,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   const operation = resolveImageRender({ inputPath, outputDir, dpi: 96 })
   const result = await renderImagesWithNative({
     engine: { backend: 'native', root, programDirectory: root, executable: helper },
-    options: resolveOptions({ fontDirectories: [] }), inputPath, source: await readFile(inputPath),
+    options: resolveOptions({ fontDirectories: [] }), source: await readFile(inputPath),
     scratch, profile, fonts: [], substitutions: [], missingFonts: [], operation,
     signal: new AbortController().signal,
   })
@@ -96,7 +104,7 @@ require('node:readline').createInterface({ input: process.stdin }).once('line', 
   })
   const operation = renderImagesWithNative({
     engine: { backend: 'native', root, programDirectory: root, executable: helper },
-    options: resolveOptions({ fontDirectories: [] }), inputPath, source: new Uint8Array(),
+    options: resolveOptions({ fontDirectories: [] }), source: new Uint8Array(),
     scratch, profile, fonts: [], substitutions: [], missingFonts: [],
     operation: resolveImageRender({ inputPath, outputDir, dpi: 96 }), signal: new AbortController().signal,
   })

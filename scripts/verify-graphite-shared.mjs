@@ -10,6 +10,7 @@ import { EditorTransport } from '../packages/entry/src/editor-transport.ts';
 import { nativeEnvironment } from '../packages/entry/src/native.ts';
 import { observeGraphiteOutput, assertDirectGraphiteOutput, assertGaneshOutput, compareSharedPixels, compareReferenceGeometry, verifyGraphiteCase } from './graphite-output-diagnostics.mjs';
 import { buildGraphiteObserver } from './build-graphite-observer.mjs';
+import { compareTileMosaic, renderTileMosaic } from './verify-tile-mosaic.mjs';
 const backend = process.env.LIBREOFFICE_SHARED_BACKEND ?? 'graphite';
 assert(['graphite', 'ganesh'].includes(backend), 'Unsupported shared GPU backend');
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -24,7 +25,7 @@ assert(process.platform !== 'win32' || displayAdapter, 'Set DSH_RENDER_DISPLAY_A
 const parent = resolve(process.argv[4]);
 await mkdir(parent, { recursive: true });
 const out = await mkdtemp(parent + `/${backend}-shared-`);
-const { inspect } = buildGraphiteObserver(dsh, out, process.argv[5]);
+const { inspect, visibleWindowCount } = buildGraphiteObserver(dsh, out, process.argv[5]);
 const digest = b => createHash('sha256').update(b).digest('hex');
 const engineSha256 = digest(await readFile(resolve(runtime, manifest.engine.executable)));
 const cases = [], outputDiagnostics = [];
@@ -43,19 +44,32 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
         await writeFile(dir + '/input.' + ext, graphiteWriterFixture());
     else
         await copyFile(root + '/test/fixtures/color-blocks.' + ext, dir + '/input.' + ext);
+    const sourceBytes = await readFile(dir + '/input.' + ext);
     const frames = [], events = [], held = new Map(), frameObservations = [];
     const streamFrames = [];
     let streaming = false, latestStream;
     let pauseOnIntermediate = false, pauseRequest;
-    let transport, receiver, reference, callbackFailure;
+    let transport, receiver, reference, callbackFailure, windowTimer;
+    const windowSamples = [];
+    const observeWindows = () => {
+        if (!visibleWindowCount) return;
+        try {
+            const count = visibleWindowCount(transport.processId);
+            windowSamples.push(count);
+            assert.equal(count, 0, 'Headless Office renderer displayed a native window');
+        } catch (error) { callbackFailure ??= error; }
+    };
     const recordResult = error => writeFile(dir + '/result.json', JSON.stringify({ kind, passed: !error,
         engineSha256, backend, cases: cases.filter(value => value.kind === kind), error: error?.message }, null, 2) + '\n');
     const finishDiagnostics = observeGraphiteOutput(process.stderr, backend);
     const program = resolve(runtime, manifest.engine.programDirectory);
     await verifyGraphiteCase(async () => {
-        transport = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', backend, '--graphite-cache-bytes', '134217728', '--program-directory', program, '--input-path', dir + '/input.' + ext, '--scratch-directory', dir, '--profile-directory', dir + '/profile', '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], { ...nativeEnvironment(dir + '/profile', program), OFFICE_GRAPHITE_DIAGNOSTICS: '1' }, 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024);
+        transport = new EditorTransport(resolve(runtime, manifest.engine.executable), ['--operation', 'edit', '--render-backend', backend, '--graphite-cache-bytes', '134217728', '--program-directory', program, '--input-bytes', String(sourceBytes.byteLength), '--input-format', ext, '--scratch-directory', dir, '--profile-directory', dir + '/profile', '--writable', 'true', '--max-output-bytes', '67108864', '--max-image-resolution', '4096'], { ...nativeEnvironment(dir + '/profile', program), OFFICE_GRAPHITE_DIAGNOSTICS: '1' }, 30000, 4096 * 4096 * 4, new AbortController().signal, 128 * 1024 * 1024, sourceBytes);
+        if (visibleWindowCount) windowTimer = setInterval(observeWindows, 25);
         transport.onEvent(event => events.push(event));
         const ready = (await transport.opened()).control;
+        observeWindows();
+        if (callbackFailure) throw callbackFailure;
         assert.equal(ready.renderBackend, backend);
         receiver = createReceiver({ budget, maxFrames: 2, maxBytes, displayAdapter, readbackTimeoutMs: 10000 }, event => { if (event.type === 'frame') {
             frameObservations.push({ frameId: event.frameId, deliveryId: event.deliveryId,
@@ -188,6 +202,10 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
             await pauseRequest;
             if (callbackFailure) throw callbackFailure;
             assert(streamFrames.slice(initialCount).some(frame => frame.pixel[2] >= 60 && frame.pixel[2] <= 200));
+            // Command replies and texture delivery use separate channels; an ordered
+            // explicit frame drains animation frames submitted before the pause.
+            await transport.request({ op: 'presentationSurface', surface: { requestId: 'paused-barrier', generation: 1 } });
+            await waitUntil(() => streamFrames.some(frame => frame.metadata.requestId === 'paused-barrier'), 'Paused snapshot must pass the ordered frame stream');
             const pausedStreamPixel = currentPixel();
             assert(pausedStreamPixel[2] > 20 && pausedStreamPixel[2] < 235, 'Stream pause must retain an intermediate animation state');
             idleIntervals.push(await idle('paused'));
@@ -297,6 +315,26 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
             const sharedComparison = compareSharedPixels(frame.pixels, rgba, backend);
             cases.push({ kind, case: n, frameId: frame.event.frameId, width: pw, height: ph, elapsedMs: performance.now() - start, sharedPaintTileExact: sharedComparison.byteExact, backend, sharedComparison, rasterComparison: comparison });
         }
+        for (const [name, edge, twips] of [['mosaic', 512, 7680], ['mosaic-dpr2', 1024, 7680], ['mosaic-zoom', 1024, 6144]]) {
+            await transport.request({ op: 'viewport', x: 0, y: 0, width: twips * 2, height: twips * 2, pixelSize: edge, twipSize: twips });
+            let serial = 0;
+            const { whole, mosaic } = await renderTileMosaic(async geometry => {
+                for (const [id] of held) receiver.release(id);
+                held.clear();
+                const requestId = `${name}-${++serial}`;
+                await transport.request({ op: 'paintSurface', ...geometry, surface: { requestId, generation: 1 } });
+                const deadline = Date.now() + 10000;
+                while (!frames.length || JSON.parse(frames.at(-1).event.metadata).requestId !== requestId) {
+                    if (callbackFailure) throw callbackFailure;
+                    if (Date.now() > deadline) throw new Error('Tile mosaic frame deadline');
+                    await new Promise(resolve => setTimeout(resolve, 5));
+                }
+                return frames.at(-1).pixels;
+            }, edge, twips);
+            await writeFile(`${dir}/${name}-whole.bgra`, whole);
+            await writeFile(`${dir}/${name}-tiles.bgra`, mosaic);
+            cases.push({ kind, case: name, width: edge * 2, height: edge * 2, ...compareTileMosaic(mosaic, whole), passed: true });
+        }
         await reference.close();
         reference = undefined;
         const marker = `${backend} shared edit 123`;
@@ -349,6 +387,7 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
         await writeFile(dir + '/events.json', JSON.stringify(events, null, 2));
         console.log(kind, 'passed');
     }, async () => {
+        clearInterval(windowTimer);
         if (receiver) {
             for (const [id] of held)
                 receiver.release(id);
@@ -356,12 +395,14 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
         }
         await reference?.close();
         await transport?.close();
-        await writeFile(dir + '/frame-observations.json', JSON.stringify({ frames: frameObservations, streamFrames, callbackFailure: callbackFailure?.message }, null, 2) + '\n');
+        await writeFile(dir + '/frame-observations.json', JSON.stringify({ frames: frameObservations, streamFrames, windowSamples, callbackFailure: callbackFailure?.message }, null, 2) + '\n');
         const samples = finishDiagnostics();
         await writeFile(dir + '/output-diagnostics.json', JSON.stringify(samples, null, 2) + '\n');
         if (backend === 'ganesh') assertGaneshOutput(samples);
         else assertDirectGraphiteOutput(samples);
         outputDiagnostics.push({ kind, samples });
+        if (callbackFailure) throw callbackFailure;
+        if (visibleWindowCount) cases.push({ kind, case: 'headless-native-windows', samples: windowSamples.length, maxVisibleWindows: Math.max(...windowSamples), passed: true });
     }).then(() => recordResult(), async error => { await recordResult(error); throw error; });
 }
 await writeFile(out + '/results.json', JSON.stringify({ platform: manifest.platform, backend, engineSha256, qualification: manifest.qualification ?? 'staged engine package', cases, outputDiagnostics }, null, 2) + '\n');
