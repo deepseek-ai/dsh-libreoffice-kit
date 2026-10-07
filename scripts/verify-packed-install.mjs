@@ -1,16 +1,16 @@
 /** Rehearse consumer installation without registry access or source-checkout resolution. */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { npm, npmEnvironment, pnpm, run } from './pack-utils.mjs';
+import { npmEnvironment, pnpm, run } from './pack-utils.mjs';
 import { assert, sha256, verifyEnginePackage } from './verify-artifacts.mjs';
 import { auditMacOS } from './audit-macos.mjs';
 import { verifyKitPackage } from './verify-kit.mjs';
 import { hostTarget, isMain, kitDirectory, readJson, root, tarballName } from './platform-matrix.mjs';
 import { materializeEngineArchive } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
-import { dependencySupportsHost } from './pack-dependencies.mjs';
+import { installOffline } from './install-offline.mjs';
 
 /**
  * Resolve the adapter tarball the rehearsal installs: the candidate directory's
@@ -55,31 +55,19 @@ export function verifyPackedInstall(directory, options = {}) {
   }
   const work = mkdtempSync(join(tmpdir(), 'libreoffice-kit-install-'));
   try {
-    const installs = selected.map(record => ({ ...record, file: materializeEngineArchive(directory, record, join(work, 'engines')) }));
+    const installs = release.packages.map(record => ({ ...record, file: materializeEngineArchive(directory, record, join(work, 'engines')) }));
     const adapter = packAdapter(directory, work);
     const consumer = join(work, 'consumer');
-    mkdirSync(consumer);
-    writeFileSync(join(consumer, 'package.json'), `${JSON.stringify({ name: 'libreoffice-kit-install-smoke', version: '0.0.0', private: true, type: 'module',
-      overrides: Object.fromEntries(selected.map(record => [record.name, `$${record.name}`])),
-      dependencies: Object.fromEntries(installs.map(record => [record.name, `file:${record.file}`])
-        .concat(release.dependencies.filter(record => dependencySupportsHost(record))
-          .map(record => [record.name, `file:${join(directory, record.file)}`]))
-        .concat([[adapter.manifest.name, `file:${adapter.file}`]])),
-    }, null, 2)}\n`);
-    npm(['install', '--offline', '--ignore-scripts', '--package-lock=false', '--omit=optional'], consumer, work);
+    const archives = [...installs, ...release.dependencies.map(record => ({ ...record, file: join(directory, record.file) }))];
+    installOffline(consumer, adapter, archives, work);
     for (const record of selected) verifyEnginePackage(join(consumer, 'node_modules', ...record.name.split('/')));
     const macOS = !wasmOnly && process.platform === 'darwin' ? auditMacOS(join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`)) : undefined;
     verifyKitPackage(join(consumer, 'node_modules', ...adapter.manifest.name.split('/')), true);
     let nativeRender;
     if (!wasmOnly) {
       const sdkConsumer = join(work, 'sdk-consumer');
-      mkdirSync(sdkConsumer);
-      writeFileSync(join(sdkConsumer, 'package.json'), `${JSON.stringify({ private: true, type: 'module',
-        dependencies: Object.fromEntries(release.dependencies.filter(record => dependencySupportsHost(record))
-          .map(record => [record.name, `file:${join(directory, record.file)}`])
-          .concat([[adapter.manifest.name, `file:${adapter.file}`]])),
-      })}\n`);
-      npm(['install', '--offline', '--ignore-scripts', '--package-lock=false', '--omit=optional'], sdkConsumer, work);
+      installOffline(sdkConsumer, adapter, archives, work, { omitOptional: true });
+      assert(!existsSync(join(sdkConsumer, 'node_modules/koffi')), 'SDK-only installation contains Office pipe dependencies');
       for (const engine of release.packages)
         assert(!existsSync(join(sdkConsumer, 'node_modules', ...engine.name.split('/'))), 'SDK-only installation contains an Office engine');
       const installedKit = join(sdkConsumer, 'node_modules', ...adapter.manifest.name.split('/'));
@@ -101,7 +89,7 @@ export function verifyPackedInstall(directory, options = {}) {
       if (options.nativeRenderLifecycle) {
         const sdkRoot = join(root, 'packages/native-render');
         const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'stream-engine', 'relay-credit', 'keyed-producer', 'installed-presentation'];
-        diagnostics.run('sdk-lifecycle', process.execPath, ['--test', '--test-concurrency=1', ...tests.map(name => `test/${name}.test.mjs`)], {
+        run(process.execPath, ['--test', '--test-concurrency=1', ...tests.map(name => `test/${name}.test.mjs`)], {
           cwd: sdkRoot, timeout: 900_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
             DSH_NATIVE_RENDER_PACKAGE_ROOT: join(installedKit, 'native-render') },
         });
@@ -171,7 +159,7 @@ export function verifyPackedInstall(directory, options = {}) {
     // Record the installed adapter so a receipt proves which build converted.
     const adapterRecord = { name: adapter.manifest.name, version: adapter.manifest.version,
       file: basename(adapter.file), sha256: sha256(adapter.file) };
-    return { ...result, ...(windowsLongPaths ? { windowsLongPaths, windowsLongCli } : {}), ...(macOS ? { macOS } : {}), ...(nativeRender ? { nativeRender } : {}), adapter: adapterRecord, installedOutsideRepository: true, network: 'offline', ...(keep ? { retainedInstallation: keep } : {}) };
+    return { ...result, ...(windowsLongPaths ? { windowsLongPaths, windowsLongCli } : {}), ...(macOS ? { macOS } : {}), ...(nativeRender ? { nativeRender } : {}), adapter: adapterRecord, installedOutsideRepository: true, network: 'offline', installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, ...(keep ? { retainedInstallation: keep } : {}) };
   } finally { rmSync(work, { recursive: true, force: true, maxRetries: 3 }); }
 }
 

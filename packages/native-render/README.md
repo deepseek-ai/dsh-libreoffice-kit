@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 The `@deepseek-ai/libreoffice-kit/native-render` package connects an authorized native producer to Electron Main without routing pixels through DSH Host. This public Kit subpath contains Node/TypeScript producer and receiver APIs backed by the same Electron-independent C/C++ SDK. Its payload includes explicitly listed C/C++ build sources; source globs and source maps are excluded. macOS uses IOSurface with Mach port transfer; Windows uses D3D11 shared NT handles and an owner-only named pipe. Separate browser and Electron subpaths provide presentation and texture ownership; consumers own authorization and application commands.
 
+Installing Kit with `--omit=optional` provides the SDK without Office engines or the Windows Office pipe dependency Koffi. Normal installation retains both optional dependency selections. Neither SDK installation nor SDK communication compiles or downloads binaries.
+
 ## Receiver
 
 Create one `createBudget(maxBytes)` per window and pass it to every `createReceiver({ maxFrames, maxBytes, budget, displayAdapter, readbackTimeoutMs, framePolicy }, onEvent)`. Start the owned producer through its normal application lifecycle, bind its PID once with `bindProducer(pid)`, and pass the private `endpoint` directly to that producer. The endpoint contains authentication credentials and must never reach the Renderer or logs.

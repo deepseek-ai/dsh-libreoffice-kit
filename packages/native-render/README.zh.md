@@ -4,6 +4,8 @@
 
 `@deepseek-ai/libreoffice-kit/native-render` 将经过授权的原生生产者连接到 Electron Main，像素不经过 DSH Host。这个公开子路径提供 Node/TypeScript 生产者与接收者，以及不依赖 Electron 的 C/C++ SDK。包内明确列出可供编译的源码；macOS 使用 IOSurface 与 Mach 端口传递，Windows 使用 D3D11 共享 NT 句柄和仅拥有者可访问的命名管道。独立 browser 与 Electron 子路径提供呈现和纹理所有权管理；消费方负责鉴权和应用控制协议。
 
+使用 `--omit=optional` 安装 Kit 可仅使用 SDK，不安装 Office 引擎或 Windows Office 管道依赖 Koffi。普通安装保留这些可选依赖的选择规则。SDK 安装和通信均不编译或下载二进制。
+
 ## 接收端
 
 每个窗口创建一个 `createBudget(maxBytes)`，传给窗口内所有 `createReceiver({ maxFrames, maxBytes, budget, displayAdapter, readbackTimeoutMs, framePolicy }, onEvent)`。通过应用已有生命周期启动生产者，仅调用一次 `bindProducer(pid)` 绑定其 PID，并直接向生产者提供私有 `endpoint`。端点包含认证凭据，不得进入 Renderer 或日志。

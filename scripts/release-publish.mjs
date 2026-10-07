@@ -54,6 +54,8 @@ export function validatePublication(directory, env = process.env, { target = 'gi
     validateReleaseSource(record.source, source.version, source.commit);
     assert(record.source.pullRequest === source.pullRequest, `Host receipt belongs to a different release PR: ${platform}`);
     const conversion = record[platform === 'wasm' ? 'wasm' : 'native'];
+    assert(conversion?.installScripts === true && conversion.compilerFreeInstall === true
+      && conversion.optionalDependenciesPreserved === true, `Missing normal compiler-free installation evidence: ${platform}`);
     assert(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].every(format => conversion?.formats?.[format]?.backend === (platform === 'wasm' ? 'wasm' : 'native')
       && conversion.formats[format].pdfBytes > 100), `Missing Office format conversion evidence: ${platform}`);
     assertRenderingEvidence(conversion?.rendering, platform === 'wasm' ? 'wasm' : 'native');
@@ -71,7 +73,8 @@ export function validatePublication(directory, env = process.env, { target = 'gi
   }
   auditReleaseCandidate(directory, release, undefined, { target });
   const adapter = candidateAdapter(directory, release);
-  assert(JSON.stringify(Object.keys(adapter.optionalDependencies ?? {}).sort()) === JSON.stringify([...expected].sort()), 'Candidate adapter engine matrix differs');
+  assert(JSON.stringify(Object.keys(adapter.optionalDependencies ?? {}).sort()) === JSON.stringify([...expected, 'koffi'].sort()), 'Candidate adapter engine matrix differs');
+  assert(adapter.optionalDependencies.koffi === '3.1.1' && adapter.dependencies?.koffi === undefined, 'Candidate adapter must keep Windows Koffi optional');
   for (const record of release.packages)
     assert(adapter.optionalDependencies[record.name] === record.version, `Candidate adapter engine version differs: ${record.name}`);
   return release;

@@ -10,7 +10,7 @@ import { engineFamilyVersion, verifyKitMetadata } from '../scripts/verify-kit.mj
 
 function resolvedManifest() {
   const manifest = structuredClone(kitManifest());
-  for (const name of Object.keys(manifest.optionalDependencies)) manifest.optionalDependencies[name] = engineVersion(name.slice('@deepseek-ai/libreoffice-kit-'.length));
+  for (const name of Object.keys(manifest.optionalDependencies).filter(name => name !== 'koffi')) manifest.optionalDependencies[name] = engineVersion(name.slice('@deepseek-ai/libreoffice-kit-'.length));
   return manifest;
 }
 
@@ -18,7 +18,7 @@ test('pnpm packs exact engine versions for prepared local archives and keeps dev
   const manifest = resolvedManifest();
   const before = structuredClone(manifest);
   const packed = packKitManifest(manifest);
-  for (const name of Object.keys(manifest.optionalDependencies)) {
+  for (const name of Object.keys(manifest.optionalDependencies).filter(name => name !== 'koffi')) {
     assert.equal(packed.optionalDependencies[name], engineVersion(name.slice('@deepseek-ai/libreoffice-kit-'.length)));
   }
   assert.equal(packed.dependencies.fflate, manifest.dependencies.fflate);

@@ -51,12 +51,12 @@ function fixture(t, platforms = releaseTargets([]), version = readJson(join(root
   save('release.json', release);
   const releaseManifestSha256 = sha256(join(directory, 'release.json'));
   const adapterFile = tarballName({ ...kitManifest(), version });
-  const packedAdapter = { ...kitManifest(), version, optionalDependencies: Object.fromEntries(packages.map(record => [record.name, record.version])) };
+  const packedAdapter = { ...kitManifest(), version, optionalDependencies: { ...Object.fromEntries(packages.map(record => [record.name, record.version])), koffi: '3.1.1' } };
   writeFileSync(join(directory, adapterFile), npmFixture(packedAdapter, { 'package/lib/index.js': 'export const fixture = true;' }));
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
   const evidence = { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
     platform, source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
-    [platform === 'wasm' ? 'wasm' : 'native']: { adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
+    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
       rendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
@@ -437,4 +437,15 @@ test('each host qualification retains the candidate PR identity', t => {
   evidence.platforms[0].source = { ...evidence.source, pullRequest: 73 };
   save('verification.json', evidence);
   assert.throws(() => validatePublication(directory, env), /different release PR/);
+});
+
+test('publication rejects receipts that omit ordinary installation evidence', t => {
+  const { directory, env, evidence, save } = fixture(t);
+  for (const flag of ['installScripts', 'compilerFreeInstall', 'optionalDependenciesPreserved']) {
+    const invalid = structuredClone(evidence);
+    const first = invalid.platforms[0];
+    delete first[first.platform === 'wasm' ? 'wasm' : 'native'][flag];
+    save('verification.json', invalid);
+    assert.throws(() => validatePublication(directory, env), /Missing normal compiler-free installation evidence/);
+  }
 });

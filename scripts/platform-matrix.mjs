@@ -74,7 +74,7 @@ export function hostTarget(platform = process.platform, arch = process.arch, rep
 
 /** The adapter declares released native packages; targets also contains unfinished build recipes. */
 export function kitNativeTargets(manifest) {
-  return Object.keys(manifest.optionalDependencies ?? {}).filter(name => name !== wasmName).map((name) => {
+  return Object.keys(manifest.optionalDependencies ?? {}).filter(name => name !== wasmName && name !== 'koffi').map((name) => {
     const platform = name.slice(enginePrefix.length + 1);
     if (!name.startsWith(`${enginePrefix}-`) || !Object.hasOwn(targets, platform)) throw new Error(`Unknown native optional dependency: ${name}`);
     return platform;

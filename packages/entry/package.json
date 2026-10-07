@@ -122,7 +122,6 @@
   "dependencies": {
     "fflate": "0.8.2",
     "fontkit": "2.0.4",
-    "koffi": "3.1.1",
     "saxes": "6.0.0"
   },
   "optionalDependencies": {
@@ -130,7 +129,8 @@
     "@deepseek-ai/libreoffice-kit-darwin-x64": "workspace:*",
     "@deepseek-ai/libreoffice-kit-wasm": "workspace:*",
     "@deepseek-ai/libreoffice-kit-win32-arm64": "workspace:*",
-    "@deepseek-ai/libreoffice-kit-win32-x64": "workspace:*"
+    "@deepseek-ai/libreoffice-kit-win32-x64": "workspace:*",
+    "koffi": "3.1.1"
   },
   "bin": {
     "dsoffice": "./lib/cli.js"

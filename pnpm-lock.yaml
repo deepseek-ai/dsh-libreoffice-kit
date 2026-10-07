@@ -59,9 +59,6 @@ importers:
       fontkit:
         specifier: 2.0.4
         version: 2.0.4
-      koffi:
-        specifier: 3.1.1
-        version: 3.1.1
       saxes:
         specifier: 6.0.0
         version: 6.0.0
@@ -81,6 +78,9 @@ importers:
       '@deepseek-ai/libreoffice-kit-win32-x64':
         specifier: workspace:*
         version: link:../win32-x64
+      koffi:
+        specifier: 3.1.1
+        version: 3.1.1
 
   packages/linux-arm64-glibc: {}
 
@@ -2139,6 +2139,7 @@ snapshots:
       '@koromix/koffi-win32-arm64': 3.1.1
       '@koromix/koffi-win32-ia32': 3.1.1
       '@koromix/koffi-win32-x64': 3.1.1
+    optional: true
 
   lightningcss-android-arm64@1.33.0:
     optional: true

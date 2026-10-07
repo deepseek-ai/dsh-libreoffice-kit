@@ -118,6 +118,8 @@ test('the installed adapter preserves the canonical optional list and pins prepa
   assert.equal(manifest.optionalDependencies[wasmName], url(wasmName));
   for (const native of kitNativeTargets(source)) assert.equal(manifest.optionalDependencies[`${enginePrefix}-${native}`], url(`${enginePrefix}-${native}`));
   for (const name of ['fflate', 'fontkit', 'saxes']) assert.equal(manifest.dependencies[name], source.dependencies[name]);
+  assert.equal(manifest.optionalDependencies.koffi, '3.1.1');
+  assert.equal(manifest.dependencies.koffi, undefined);
   verifyKitMetadata(manifest, true);
   const missing = structuredClone(manifest);
   delete missing.optionalDependencies[`${enginePrefix}-darwin-arm64`];
