@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { releaseSource, requireUnpublishedSource, resolveReleaseSource, validateReleaseSource, verifyReleaseSourceTag } from '../scripts/release-source-tag.mjs';
 import { sourceRepository } from '../scripts/platform-matrix.mjs';
 
@@ -134,4 +139,49 @@ test('occupied versions, uncertain registry responses and invalid source metadat
     () => ({ status: 0, stdout: '{}' }),
     () => ({ status: 0, stdout: JSON.stringify({ encoding: 'base64', content: Buffer.from(JSON.stringify({ name: 'wrong', version: f.source.version })).toString('base64') }) }),
   ]) assert.throws(() => requireUnpublishedSource(f.source, () => assert.fail('No registry query for invalid metadata'), read));
+});
+
+test('standalone unpublished preflight reaches all six registry checks without an import-cycle deadlock', t => {
+  const f = fixture();
+  const directory = mkdtempSync(join(tmpdir(), 'kit-preflight-cli-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const requests = [
+    `git/ref/tags/${f.source.tag}`, `contents/packages/entry/package.json?ref=${f.source.commit}`,
+    `compare/${f.source.commit}...master`, `commits/${f.source.commit}/pulls?per_page=100`,
+  ];
+  const responses = Object.fromEntries(requests.map(path => {
+    const endpoint = `repos/${sourceRepository}/${path}`;
+    return [endpoint, f.read(['api', endpoint]).stdout];
+  }));
+  for (const platform of ['entry', 'darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm']) {
+    const manifest = { name: `@deepseek-ai/libreoffice-kit${platform === 'entry' ? '' : `-${platform}`}`, version: f.source.version };
+    responses[`repos/${sourceRepository}/contents/packages/${platform}/package.json?ref=${f.source.commit}`]
+      = JSON.stringify({ encoding: 'base64', content: Buffer.from(JSON.stringify(manifest)).toString('base64') });
+  }
+  const calls = join(directory, 'registry.jsonl'), preload = join(directory, 'preload.mjs');
+  writeFileSync(preload, String.raw`
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { appendFileSync } from 'node:fs';
+const responses = ${JSON.stringify(responses)};
+childProcess.spawnSync = (command, args) => {
+  if (command === 'gh' && args[0] === 'api' && responses[args[1]])
+    return { status: 0, stdout: responses[args[1]], stderr: '' };
+  if (command === 'npm' && args[0] === 'view') {
+    appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\n');
+    return { status: 1, stdout: JSON.stringify({ error: { code: 'E404' } }), stderr: '' };
+  }
+  throw new Error('Unexpected preflight command');
+};
+syncBuiltinESMExports();
+`);
+  const result = spawnSync(process.execPath, ['--import', preload,
+    fileURLToPath(new URL('../scripts/release-source-tag.mjs', import.meta.url)), f.source.tag, '--require-unpublished'],
+  { encoding: 'utf8', timeout: 30000 });
+  assert.equal(result.error, undefined);
+  assert.equal(result.signal, null);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), f.source);
+  const inspected = readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)[1]);
+  assert.equal(new Set(inspected).size, 6);
 });

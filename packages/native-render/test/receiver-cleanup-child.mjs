@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 
-const { createBudget, createReceiver } = await import(process.env.RECEIVER_TEST_SDK_URL ?? '../index.mjs');
+const { createBudget, createReceiver } = await import(process.env.RECEIVER_TEST_SDK_URL ?? './sdk-fixture.mjs');
 const create = (displayAdapter = process.platform === 'win32' ? '0:1' : null, callback = () => {}) => createReceiver({
   maxFrames: 3,
   maxBytes: 256 * 1024 ** 2,

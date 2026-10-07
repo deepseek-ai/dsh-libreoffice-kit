@@ -13,6 +13,14 @@ on:
         description: Optional uploaded release candidate for exact-byte offline qualification
         type: string
         default: ''
+      candidate_macos_x64_runner:
+        description: JSON runner labels for macOS x64 qualification with a hardware GPU and Rosetta
+        type: string
+        default: '["self-hosted", "macOS", "libreoffice-kit-native-macos"]'
+      candidate_windows_x64_runner:
+        description: JSON runner labels for Windows x64 qualification on an interactive hardware-GPU desktop
+        type: string
+        default: '["self-hosted", "Windows", "X64", "libreoffice-kit-native-windows"]'
 permissions:
   contents: read
 jobs:
@@ -241,8 +249,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-15, macos-15-intel, windows-2022, windows-11-arm]
-    runs-on: ${{ matrix.runner }}
+        include:
+          - { runner: ubuntu-24.04, arch: x64 }
+          - { runner: macos-15, arch: arm64 }
+          - { runner: macos-15-intel, arch: x64 }
+          - { runner: windows-2022, arch: x64 }
+          - { runner: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner == 'macos-15-intel' && fromJSON(inputs.candidate_macos_x64_runner) || matrix.runner == 'windows-2022' && fromJSON(inputs.candidate_windows_x64_runner) || matrix.runner }}
     timeout-minutes: 30
     steps:
       - name: Check out the dispatch policy
@@ -253,6 +266,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          architecture: ${{ matrix.arch }}
       - name: Resolve the candidate source
         id: source
         env:
@@ -268,6 +282,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          architecture: ${{ matrix.arch }}
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - name: Download the manually built candidate
         shell: bash

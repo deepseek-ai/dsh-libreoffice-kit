@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { assert } from './verify-artifacts.mjs';
 import { isMain, releaseTag, sourceRepository } from './platform-matrix.mjs';
+import { npmVersionState } from './publish-npm-release.mjs';
 
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
@@ -113,7 +114,6 @@ if (isMain(import.meta.url)) {
     uploaded: values.uploaded,
   });
   if (values['require-unpublished']) {
-    const { npmVersionState } = await import('./publish-npm-release.mjs');
     requireUnpublishedSource(source, npmVersionState);
   }
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
