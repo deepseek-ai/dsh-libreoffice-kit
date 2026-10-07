@@ -177,7 +177,8 @@ syncBuiltinESMExports();
 `);
   const result = spawnSync(process.execPath, ['--import', preload,
     fileURLToPath(new URL('../scripts/release-source-tag.mjs', import.meta.url)), f.source.tag, '--require-unpublished'],
-  { encoding: 'utf8', timeout: 30000 });
+  { encoding: 'utf8', timeout: 30000, env: { ...process.env, GITHUB_ACTIONS: 'true',
+    GITHUB_REF: `refs/heads/${f.pr.head.ref}`, GITHUB_SHA: f.source.commit, GITHUB_OUTPUT: join(directory, 'github-output') } });
   assert.equal(result.error, undefined);
   assert.equal(result.signal, null);
   assert.equal(result.status, 0, result.stderr);
