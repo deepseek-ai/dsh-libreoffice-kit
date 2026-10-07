@@ -508,6 +508,7 @@ extern "C" void dsh_native_graphite_initialize(unsigned long long);
 extern "C" void dsh_native_graphite_shutdown();
 extern "C" const char* dsh_native_render_backend();
 extern "C" void dsh_native_ganesh_initialize(bool);
+extern "C" void dsh_native_editor_loading(FILE*);
 extern "C" void dsh_native_editor_session(LibreOfficeKitDocument*, FILE*, unsigned long long, bool);
 extern "C" bool dsh_native_probe_slideshow(LibreOfficeKitDocument*, unsigned char*, int, int);
 
@@ -746,6 +747,7 @@ int execute(const std::vector<std::string>& args)
                     throw ConversionError("unavailable", "Skia GPU rendering is unavailable on this device");
                 std::fprintf(stderr, "officeRenderBackendFallback: requested auto Skia GPU, using raster\n");
             }
+            dsh_native_editor_loading(result);
             auto document = loadDocument(request, office.get());
             dsh_native_editor_session(document.get(), result, request.maxOutput, request.writable);
 #else

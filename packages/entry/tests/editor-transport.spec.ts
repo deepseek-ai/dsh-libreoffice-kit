@@ -8,11 +8,11 @@ const processFixture = vi.hoisted(() => ({ spawnNative: vi.fn() }))
 vi.mock('../src/native-process.ts', () => ({ spawnNative: processFixture.spawnNative }))
 import { EditorTransport } from '../src/editor-transport.ts'
 
-function fixture(timeout = 1000, env: Record<string, string> = {}, source?: Uint8Array) {
+function fixture(timeout = 1000, env: Record<string, string> = {}, source?: Uint8Array, progress?: (stage: 'document') => void) {
   const child = Object.assign(new EventEmitter(), { pid: 4321 as number | undefined, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() })
   processFixture.spawnNative.mockReturnValue(child)
   const controller = new AbortController()
-  const transport = new EditorTransport('/engine', [], env, timeout, 16, controller.signal, 1024 * 1024, source)
+  const transport = new EditorTransport('/engine', [], env, timeout, 16, controller.signal, 1024 * 1024, source, progress)
   const send = (record: object) => child.stdout.write(encodeEditorRequest(record))
   return { child, transport, controller, send }
 }
@@ -61,7 +61,7 @@ describe('native editor process ownership', () => {
   it.each([
     { kind: 'event', type: 'invalid', payload: '' }, { kind: 'event', type: 1, payload: false },
     { kind: 'revision', revision: -1 }, { kind: 'revision', revision: 'invalid' },
-    { kind: 'reply', id: 99, ok: true },
+    { kind: 'reply', id: 99, ok: true }, { kind: 'loading', stage: 'document' },
   ])('fails pending work on malformed or uncorrelated output: %j', async record => {
     const { child, transport, send } = fixture()
     send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await transport.opened()
@@ -229,4 +229,43 @@ describe('native editor process ownership', () => {
       child.emit('close', 0); await failed; await transport.close()
     }
   })
+})
+
+
+it('reports document import before readiness without completing the opening request', async () => {
+  const progress = vi.fn()
+  const { child, transport, send } = fixture(1000, {}, undefined, progress)
+  let ready = false
+  const opened = transport.opened().then(() => { ready = true })
+  send({ kind: 'loading', stage: 'document' })
+  await Promise.resolve()
+  expect(progress).toHaveBeenCalledWith('document')
+  expect(ready).toBe(false)
+  send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await opened
+  const closed = transport.close(); child.emit('close', 0); await closed
+})
+
+it.each([undefined, 'document', 'invalid'])('contains progress observers and rejects invalid startup stages (%s)', async stage => {
+  const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  const { child, transport, send } = fixture(1000, {}, undefined, () => { throw 'observer failed' })
+  if (stage === 'document') {
+    send({ kind: 'loading', stage })
+    expect(warning).toHaveBeenCalledWith('observer failed')
+    send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await transport.opened()
+  } else {
+    const opened = expect(transport.opened()).rejects.toThrow('Invalid native loading stage')
+    send({ kind: 'loading', stage }); await opened
+  }
+  const closed = transport.close(); child.emit('close', 0); await closed
+})
+
+
+it('reports an Error from a loading observer as a warning', async () => {
+  const failure = new Error('observer')
+  const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  const { child, transport, send } = fixture(1000, {}, undefined, () => { throw failure })
+  send({ kind: 'loading', stage: 'document' })
+  expect(warning).toHaveBeenCalledWith(failure)
+  send({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1 }); await transport.opened()
+  const closed = transport.close(); child.emit('close', 0); await closed
 })

@@ -21,6 +21,12 @@ export type EditorInput =
 /** Document region in twips. */
 export interface EditorRectangle { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
+/** A tile may target a slide without changing the active view or its selection. */
+export interface EditorPaintRectangle extends EditorRectangle {
+  /** Zero-based presentation part; omitted for the active view or Writer page coordinates. */
+  readonly part?: number
+}
+
 /** Pixel/twip scale and actual visible document area. */
 export interface EditorViewport extends EditorRectangle {
   readonly pixelSize: number

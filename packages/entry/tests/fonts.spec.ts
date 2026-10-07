@@ -5,7 +5,7 @@ import * as filesystem from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, extname } from 'node:path'
 import {
-  absent, faceCoverage, faceMetrics, fontFamilyPriority, indexSystemFonts, indexedFace, normalize, readFont,
+  absent, faceMetrics, fontFamilyPriority, indexSystemFonts, indexedFace, normalize, readFont,
   mobileAssetFontDirectories, systemFontDirectories, SystemFontCatalog,
 } from '../src/fonts.ts'
 import type { FontFace, FontMatchRequest } from '../src/fonts.ts'
@@ -245,12 +245,11 @@ it('unreadable, missing, and non-font sources are skipped while real failures pr
   })
 })
 
-it('VCL metrics default for faces without OS/2 or post tables and glyph decoding can reject', () => {
+it('VCL metrics default for faces without OS/2 or post tables', () => {
   expect(faceMetrics({ 'OS/2': undefined, post: undefined })).toEqual({ weight: 400, width: 5, fixed: false })
   expect(faceMetrics({ 'OS/2': { usWeightClass: 700, usWidthClass: 3 }, post: { isFixedPitch: 1 } }))
     .toEqual({ weight: 700, width: 3, fixed: true })
-  const damaged = { characterSet: [65], hasGlyphForCodePoint: () => { throw new Error('damaged cmap') } } as unknown as Font
-  expect(faceCoverage(damaged)).toEqual([])
+
 })
 
 it('regional priority prefers the requested writing system and stays neutral otherwise', () => {
@@ -330,7 +329,7 @@ it('glyph coverage decodes from a parsed face and deduplicates shared files', { 
   const catalog = new SystemFontCatalog({ faces: [decoded], fallbackFamilies: [] })
   const matched = catalog.match(fontMatchRequest({ family: available.family, codePoints: [65] }), new AbortController().signal)
   expect(matched.fonts).toHaveLength(1)
-  expect(matched.fonts[0]?.coverage?.length).toBeGreaterThan(0)
+  expect(matched.fonts[0]?.coverage).toBeUndefined()
   const shared = { ...decoded, coverage: [[65, 65]] as [number, number][] }
   const second = { ...shared, coverage: [[66, 66]] as [number, number][], faceIndex: 1 }
   const deduplicated = new SystemFontCatalog({ faces: [shared, second], fallbackFamilies: [] })

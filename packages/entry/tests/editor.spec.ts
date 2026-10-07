@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   engine: vi.fn(), opened: vi.fn(), request: vi.fn(), close: vi.fn(),
   acquire: vi.fn(), executable: '', args: [] as string[], signal: undefined as AbortSignal | undefined,
   source: undefined as Uint8Array | undefined,
+  progress: undefined as ((stage: 'document') => void) | undefined,
   event: undefined as ((event: EditorEvent) => void) | undefined,
 }))
 vi.mock('../src/engine.ts', () => ({ resolveEngine: fixture.engine }))
@@ -28,7 +29,8 @@ vi.mock('../src/native.ts', async importOriginal => ({
 }))
 vi.mock('../src/editor-transport.ts', () => ({ EditorTransport: class {
   processId = 4321
-  constructor(executable: string, args: string[], _env: object, _timeout: number, _limit: number, signal: AbortSignal, _control: number, source: Uint8Array) {
+  constructor(executable: string, args: string[], _env: object, _timeout: number, _limit: number, signal: AbortSignal, _control: number, source: Uint8Array, progress?: (stage: 'document') => void) {
+    fixture.progress = progress
     fixture.source = source; fixture.executable = executable; fixture.args = args; fixture.signal = signal
   }
   opened = fixture.opened
@@ -200,10 +202,14 @@ it('routes viewport, selection, shared images and presentation controls without 
   await document.dispatch('Bold', { Bold: { type: 'boolean', value: true } })
   const request = { requestId: 'image', generation: 1 }
   expect(await document.renderSurface(rectangle, 10, 10, request)).toMatchObject({ shared: true, requestId: 'image', part: 0 })
+  await document.renderSurface({ ...rectangle, part: 2 }, 10, 10, request)
+  expect(fixture.request).toHaveBeenLastCalledWith({ ...rectangle, part: 2, op: 'paintSurface', pixelWidth: 10, pixelHeight: 10, surface: request })
   expect(await document.presentationSurface(request)).toMatchObject({ shared: true })
   await document.presentation({ action: 'stop' })
   fixture.request.mockResolvedValue(frame({ pixelWidth: 1, pixelHeight: 1, revision: 1, pixelFormat: 'rgba-straight' }, Buffer.alloc(4)))
   expect((await document.render(rectangle, 1, 1)).pixels).toHaveLength(4)
+  await document.render({ ...rectangle, part: 1 }, 1, 1)
+  expect(fixture.request).toHaveBeenLastCalledWith({ ...rectangle, part: 1, op: 'paint', pixelWidth: 1, pixelHeight: 1 })
   expect((await document.presentationFrame()).pixels).toHaveLength(4)
 })
 
@@ -302,4 +308,18 @@ it('removes private files when document inspection or font preparation fails', a
   fixture.acquire.mockRejectedValue(new Error('font snapshot failed'))
   await expect(open()).rejects.toThrow('font snapshot failed')
   expect(fixture.opened).not.toHaveBeenCalled()
+})
+
+
+it('reports font preparation, process startup, and native document import in order', async () => {
+  const progress = vi.fn()
+  fixture.opened.mockImplementation(async () => { fixture.progress?.('document'); return frame(geometry) })
+  await open({ onProgress: progress })
+  expect(progress.mock.calls.flat()).toEqual(['fonts', 'engine', 'document'])
+})
+
+it.each([new Error('observer'), 'observer'])('observer failure does not abort opening (%s)', async failure => {
+  const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  await open({ onProgress: () => { throw failure } })
+  expect(warning).toHaveBeenCalledTimes(2)
 })

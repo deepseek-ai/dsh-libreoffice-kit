@@ -16,11 +16,13 @@ export class EditorTransport {
   private sequence = 0
   private stderr = ''
   private closing = false
+  private initialized = false
   private readonly abort: () => void
   private readonly startupTimer: ReturnType<typeof setTimeout>
 
   constructor(executable: string, args: string[], env: Record<string, string>,
-    private readonly timeoutMs: number, maxPixelBytes: number, private readonly signal: AbortSignal, maxControlBytes = 1024 * 1024, source?: Uint8Array) {
+    private readonly timeoutMs: number, maxPixelBytes: number, private readonly signal: AbortSignal, maxControlBytes = 1024 * 1024, source?: Uint8Array,
+    private readonly onProgress?: (stage: 'document') => void) {
     signal.throwIfAborted()
     this.child = spawnNative(executable, args, env)
     const reader = new EditorFrameReader(maxPixelBytes, frame => this.receive(frame), maxControlBytes)
@@ -79,6 +81,11 @@ export class EditorTransport {
 
   private receive(frame: EditorFrame): void {
     const c = frame.control
+    if (c.kind === 'loading') {
+      if (c.stage !== 'document' || frame.pixels.length !== 0 || this.initialized) throw new Error('Invalid native loading stage.')
+      try { this.onProgress?.(c.stage) } catch (error) { process.emitWarning(error instanceof Error ? error : String(error)) }
+      return
+    }
     if (c.kind === 'event' && Number.isSafeInteger(c.type) && typeof c.payload === 'string' && frame.pixels.length === 0) {
       this.emit({ kind: 'callback', type: c.type as number, payload: c.payload }); return
     }
@@ -91,7 +98,7 @@ export class EditorTransport {
     if (c.kind === 'ready') {
       if (c.protocol !== 4 || c.nativeRenderProtocol !== 1 || frame.pixels.length !== 0)
         throw new Error('Native editor requires editor protocol 4 and native render protocol 1.')
-      clearTimeout(this.startupTimer); this.ready.resolve(frame); return
+      this.initialized = true; clearTimeout(this.startupTimer); this.ready.resolve(frame); return
     }
     if (c.kind !== 'reply' || typeof c.id !== 'number' || typeof c.ok !== 'boolean') throw new Error('Invalid native editor reply.')
     const pending = this.pending.get(c.id)

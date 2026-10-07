@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { releaseSource, resolveReleaseSource, validateReleaseSource, verifyReleaseSourceTag } from '../scripts/release-source-tag.mjs';
+import { releaseSource, requireUnpublishedSource, resolveReleaseSource, validateReleaseSource, verifyReleaseSourceTag } from '../scripts/release-source-tag.mjs';
 import { sourceRepository } from '../scripts/platform-matrix.mjs';
 
 function fixture({ version = '0.2.0-alpha4', onMaster = false, annotated = false, draft = true } = {}) {
@@ -104,4 +104,34 @@ test('ambiguous PRs and failed reads never grant publication access', () => {
   assert.throws(() => resolveReleaseSource('another/repository', f.source.tag, () => assert.fail('no API access')), /repositories differ/);
   for (const version of ['0.2.0-alpha..4', '../0.2.0', '0.2.0+metadata', '01.2.0'])
     assert.throws(() => resolveReleaseSource(sourceRepository, `libreoffice-kit-v${version}`, () => assert.fail('no API access')), /exact Kit release tag/);
+});
+
+function unpublishedFixture() {
+  const source = releaseSource('0.2.0-alpha5', '1'.repeat(40), 63), names = [];
+  const read = args => {
+    assert.ok(args[1].endsWith(`?ref=${source.commit}`));
+    const platform = args[1].match(/packages\/([^/]+)\/package.json/)[1];
+    const manifest = { name: `@deepseek-ai/libreoffice-kit${platform === 'entry' ? '' : `-${platform}`}`, version: source.version };
+    return { status: 0, stdout: JSON.stringify({ encoding: 'base64', content: Buffer.from(JSON.stringify(manifest)).toString('base64') }) };
+  };
+  return { source, read, names };
+}
+
+test('candidate preflight checks all six source-pinned package versions', () => {
+  const f = unpublishedFixture();
+  requireUnpublishedSource(f.source, manifest => { f.names.push(manifest.name); return { kind: 'absent' }; }, f.read);
+  assert.deepEqual(f.names, ['@deepseek-ai/libreoffice-kit', ...['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm'].map(platform => `@deepseek-ai/libreoffice-kit-${platform}`)]);
+});
+
+test('occupied versions, uncertain registry responses and invalid source metadata stop candidate preflight', () => {
+  const f = unpublishedFixture();
+  for (const occupied of ['@deepseek-ai/libreoffice-kit', '@deepseek-ai/libreoffice-kit-wasm'])
+    assert.throws(() => requireUnpublishedSource(f.source, manifest => ({ kind: manifest.name === occupied ? 'present' : 'absent' }), f.read), /already published/);
+  const failure = new Error('Registry unavailable');
+  assert.throws(() => requireUnpublishedSource(f.source, () => { throw failure; }, f.read), error => error === failure);
+  for (const read of [
+    () => ({ status: 1 }),
+    () => ({ status: 0, stdout: '{}' }),
+    () => ({ status: 0, stdout: JSON.stringify({ encoding: 'base64', content: Buffer.from(JSON.stringify({ name: 'wrong', version: f.source.version })).toString('base64') }) }),
+  ]) assert.throws(() => requireUnpublishedSource(f.source, () => assert.fail('No registry query for invalid metadata'), read));
 });

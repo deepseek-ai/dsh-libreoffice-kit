@@ -65,6 +65,7 @@ export function validatePublication(directory, env = process.env, { target = 'gi
     assert(conversion?.embeddedGraphics?.pdfInEmf === true,
       `Missing embedded PDF graphic conversion evidence: ${platform}`);
     if (platform !== 'wasm') {
+      assert(conversion.backgroundPreview === true, `Missing independent background slide evidence: ${platform}`);
       const sdk = conversion.nativeRender;
       assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
         && sdk.lifecycle === true && sdk.typescriptConsumer === true && sdk.officeEnginesInstalled === 0

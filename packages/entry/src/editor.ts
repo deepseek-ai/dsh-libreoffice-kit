@@ -14,8 +14,11 @@ import { createFontLoader, preloadFonts } from './font-loader.ts'
 import { nativeEnvironment, prepareNativeEngine, prepareNativeFontProfile } from './native.ts'
 import { EditorTransport } from './editor-transport.ts'
 import { editorInteger as number, decodeEditorPixels as pixels, type EditorFrame } from './editor-protocol.ts'
-import type { EditorArguments, EditorCommand, EditorEvent, EditorInfo, EditorInput, EditorPixels, EditorRectangle, EditorViewport, OfficeFormat, PresentationControl } from './editor-types.ts'
-export type { EditorArguments, EditorCommand, EditorEvent, EditorInfo, EditorInput, EditorPixels, EditorRectangle, EditorViewport, OfficeFormat, PresentationControl } from './editor-types.ts'
+import type { EditorArguments, EditorCommand, EditorEvent, EditorInfo, EditorInput, EditorPixels, EditorRectangle, EditorPaintRectangle, EditorViewport, OfficeFormat, PresentationControl } from './editor-types.ts'
+export type { EditorArguments, EditorCommand, EditorEvent, EditorInfo, EditorInput, EditorPixels, EditorRectangle, EditorPaintRectangle, EditorViewport, OfficeFormat, PresentationControl } from './editor-types.ts'
+
+/** Native loading phases before the document becomes available for rendering. */
+export type EditorLoadingStage = 'fonts' | 'engine' | 'document'
 
 /** Caller-owned bytes are copied before opening; native export never overwrites the caller's source. */
 export interface OpenDocumentOptions {
@@ -34,6 +37,8 @@ export interface OpenDocumentOptions {
   readonly writable?: boolean
   /** Cancels the whole document lifetime; call close() to await filesystem cleanup. */
   readonly signal?: AbortSignal
+  /** Reports actual loading phases; observer failures are warnings and do not abort loading. */
+  readonly onProgress?: (stage: EditorLoadingStage) => void
   /** The converter's font/size settings and per-operation timeout also govern editing. */
   readonly options?: ConverterOptions
 }
@@ -76,7 +81,7 @@ export interface EditorDocument {
   /** Wait for the canonical direct-input sequence before the next business operation. */
   waitForInput(sequence: number): Promise<void>
   /** Render a document tile into a shared BGRA surface; no pixel bytes cross stdout. */
-  renderSurface(rectangle: EditorRectangle, pixelWidth: number, pixelHeight: number, surface: EditorSurfaceRequest): Promise<EditorSurfaceResult>
+  renderSurface(rectangle: EditorPaintRectangle, pixelWidth: number, pixelHeight: number, surface: EditorSurfaceRequest): Promise<EditorSurfaceResult>
   /** Submit one animated presentation image through the shared SDK transport. */
   presentationSurface(surface: EditorSurfaceRequest): Promise<EditorSurfaceResult>
   /** Read current dimensions, parts, and page rectangles after queued operations. */
@@ -90,7 +95,7 @@ export interface EditorDocument {
   /** Change the current sheet or slide and return its dimensions. */
   setPart(part: number): Promise<EditorInfo>
   /** Render one document rectangle at the requested physical pixel dimensions. */
-  render(rectangle: EditorRectangle, pixelWidth: number, pixelHeight: number): Promise<EditorPixels>
+  render(rectangle: EditorPaintRectangle, pixelWidth: number, pixelHeight: number): Promise<EditorPixels>
   /** Read the native selection as text or HTML without changing the document. */
   getSelection(mime: 'text/plain;charset=utf-8' | 'text/html'): Promise<string>
   /** Query Calc geometry or font names; the returned JSON follows LibreOfficeKit's documented command. */
@@ -143,6 +148,9 @@ const readCommands = new Set<EditorCommand>(['SelectAll', 'GoToStartOfDoc', 'GoT
  */
 export async function openDocument(request: OpenDocumentOptions): Promise<EditorDocument> {
   if (!['docx', 'xlsx', 'pptx'].includes(request.format)) throw new TypeError('Native editing requires DOCX, XLSX, or PPTX.')
+  const progress = (stage: EditorLoadingStage): void => {
+    try { request.onProgress?.(stage) } catch (error) { process.emitWarning(error instanceof Error ? error : String(error)) }
+  }
   const options = resolveOptions(request.options)
   if (!(request.bytes instanceof Uint8Array) || request.bytes.byteLength < 1 || request.bytes.byteLength > options.maxInputBytes)
     throw new RangeError('Editor input exceeds maxInputBytes or is empty.')
@@ -162,6 +170,7 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
   let transport: EditorTransport | undefined
   let prepared: Awaited<ReturnType<typeof prepareNativeEngine>> | undefined
   try {
+    progress('fonts')
     const metadata = inspectDocument(source, request.format, options)
     const profile = join(scratch, 'profile'), fontsDirectory = join(scratch, 'fonts')
     await Promise.all([mkdir(profile, { mode: 0o700 }), mkdir(fontsDirectory, { mode: 0o700 })])
@@ -171,13 +180,14 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
     }, fontSnapshot.faces)
     preloadFonts(fonts, options, metadata, true)
     await prepareNativeFontProfile(profile, fonts.substitutions)
+    progress('engine')
     prepared = await prepareNativeEngine(engine, profile)
     const selected = prepared.engine
     transport = new EditorTransport(selected.executable, ['--operation', 'edit', '--program-directory', selected.programDirectory,
       '--render-backend', renderBackend, '--graphite-cache-bytes', String(graphiteCacheBytes), '--input-bytes', String(source.byteLength), '--input-format', request.format, '--scratch-directory', scratch, '--profile-directory', profile, '--writable', String(writable),
       '--max-output-bytes', String(options.maxOutputBytes), '--max-image-resolution', String(options.maxImageResolution),
       ...fonts.files.flatMap(path => ['--font-file', path])], nativeEnvironment(profile, selected.programDirectory), options.timeoutMs,
-      Math.min(options.maxOutputBytes, 4096 * 4096 * 4), signal, Math.max(1024 * 1024, options.maxOutputBytes), source)
+      Math.min(options.maxOutputBytes, 4096 * 4096 * 4), signal, Math.max(1024 * 1024, options.maxOutputBytes), source, progress)
     const process = transport
     const initialInfo = info(await process.opened())
     let revision = 0, closing = false, disposal: Promise<void> | undefined, queuedBytes = 0

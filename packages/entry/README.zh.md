@@ -70,6 +70,8 @@ Windows 上，引擎可执行文件或程序目录路径达到 260 个字符时�
 
 `@deepseek-ai/libreoffice-kit/editor` 通过 `openDocument()` 打开常驻的 DOCX、XLSX 或 PPTX 文档。调用方负责访问授权、输入字节、绘制和保存快照；`close()` 会等待原生进程退出。编辑需要设置 `writable: true`。编辑器不提供浏览器文档模型或 LibreOffice 桌面窗口。
 
+`openDocument({ onProgress })` 在各加载阶段开始时报告 `fonts`、`engine` 和 `document`。观察函数抛错会转为警告。只有返回的 Promise 完成后才能开始绘制；该回调不会让 LibreOffice 导入变为渐进式。
+
 原生文档加载将自有 bytes 通过 helper 的 stdin 传入可寻址的 UNO `InputStream`，以 `private:stream` 打开，不创建输入文档文件。转换和图像渲染读取一次调用方输入路径，将 bytes 传给检查 worker 和原生加载器。标准 LibreOfficeKit 加载接口只接受 URL，无法传入流；内置 Core 增加私有内存加载入口，缺少该入口会明确失败，不回退到写文件。配置与字体文件、保存与导出输出，以及 LibreOffice 内部修复或存储临时文件另行管理；这不代表完全没有文件系统活动。WASM 使用内存文件系统。
 
 `renderBackend` 选择原生绘制后端。默认 `"auto"` 启用 LibreOffice 的 Skia Ganesh GPU 路径（Windows 用 Vulkan，macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，`getInfo().renderBackend` 返回实际使用的后端，便于调用方显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 在加载文档前初始化原生 Dawn device，并把最终输出设备直接绑定到 SDK 借用的纹理；`"raster"` 强制 CPU 绘制。`graphiteCacheBytes` 默认 128 MiB，分别分配给 Graphite context 和 recorder 缓存；正在使用或执行中的 GPU 分配以及 SDK 显示纹理不计入该缓存预算。强制指定的后端创建失败会拒绝打开文档；共享绘制失败不会切换后端或关闭文档。调用方可以导出当前内存文档，再显式打开 raster 替代进程。
@@ -84,11 +86,13 @@ Graphite 后端不可用的设备会拒绝初始化；Linux 原生开发引擎�
 
 `setViewport()` 接收以 twip 为单位的实际可见区域和客户端像素／twip 比例。Writer 以打印布局打开；缩放和调整视口大小会保持纸张尺寸与换行。Impress 在文字选择的绘制和点击命中计算中使用当前单元格的行高设置，支持合并单元格与垂直对齐。
 
+`render()` 和 `renderSurface()` 的绘制矩形可携带从零开始的 `part`，用于后台渲染幻灯片。此请求按需创建同一文档的只读视图，保留活动页和选区，并在接收后续输入前恢复活动视图。Word 页面使用其文档矩形坐标。两种绘制都要求先停止演示播放；打开文档仍需完成原生导入和分页后才能开始渲染。
+
 `render()` 和 `presentationFrame()` 返回紧密排列、非预乘的 RGBA，使用后续渲染不会复用的独立缓冲区。原生 worker 原地转换文档图块；不透明的幻灯片播放帧本身已使用此格式。适配器校验尺寸和显式像素格式，不复制或转换返回的像素。
 
 `input()` 和 `dispatch()` 按顺序提交输入与允许的编辑命令；`exportSnapshot()` 返回包含格式和修订号的原格式字节，调用方负责保存。打开时会复制输入字节，编辑和导出不会覆盖调用方源文件。只读文档拒绝修改和快照导出。取消信号结束文档生命周期；即使操作失败，也应调用 `close()` 等待清理。
 
-需要共享图像的桌面应用可通过 `processId` 绑定可信原生接收端，再调用 `attachSurfaceTransport()`、`renderSurface()` 或 `presentationSurface()`。回复只包含关联信息，图像由独立 SDK 传输；接收端在显示消费者完成使用后释放帧。`waitForInput()` 可让命令或导出等待对应输入序号；`detachSurfaceTransport()` 保留文档；设备健康时可继续请求 RGBA 输出，但它不会更换后端，Graphite 的像素请求仍需要回读。Raster 与 Ganesh 都沿用先把 tile 回读到 CPU 缓冲区、再由 SDK 上传到共享纹理的路径；Graphite 共享输出跳过最终目标的 CPU 回读。文档功能仍可能要求内部位图回读或素材上传。
+需要共享图像的桌面应用可通过 `processId` 绑定可信原生接收端，再调用 `attachSurfaceTransport()`、`renderSurface()` 或 `presentationSurface()`。回复只包含关联信息，图像由独立 SDK 传输；接收端在显示消费者完成使用后释放帧。`waitForInput()` 可让命令或导出等待对应输入序号；`detachSurfaceTransport()` 保留文档；设备健康时可继续请求 RGBA 输出，但它不会更换后端，Graphite 的像素请求仍需要回读。Raster 将 tile 回读到 CPU 缓冲区，再上传到 SDK 纹理。Ganesh 复用 LibreOffice 的 GPU 上下文，通过 Metal blit 或 Vulkan 外部内存复制将最终图像送入 SDK 纹理；Windows 在与 Vulkan 设备匹配的 D3D11 适配器上分配纹理。Ganesh 和 Graphite 的共享输出均跳过最终目标的 CPU 回读。文档功能仍可能要求内部位图回读或素材上传。
 
 连续放映流仅在幻灯片请求 canvas 更新时申请并提交帧。静止或暂停时保留最后一张图像，不消耗额外帧额度。等待可用额度期间会保留变化，下一次成功提交包含最新状态及动画末帧。启动流或更改视口会强制输出一帧。显式调用 `presentationFrame()` 和 `presentationSurface()` 仍每次返回一帧；文档视图仅在显式请求时绘制。
 
@@ -96,7 +100,7 @@ Graphite 后端不可用的设备会拒绝初始化；Linux 原生开发引擎�
 
 Node API 通过 `ENGINE_VERSION` 报告其发布版本；`ENGINE_VERSIONS` 独立固定各平台的引擎版本。npm 安装预编译引擎；安装和转换阶段均不会编译 LibreOffice 或额外下载引擎资源。每个引擎包的 `sources/` 和 `licenses/` 保留匹配的源码配方、补丁、构建信息和第三方许可声明。
 
-默认值和所有选项记录在随包发布的 `lib/types/index.d.ts` 类型声明中。字体目录使用所选操作系统的常规系统/用户路径。索引会跳过缺失或受保护的来源，并传播其他文件系统错误。`fontkit` 索引原始字体文件并选择已安装的字面和字形覆盖；它不重写字体。每次操作都会重新发现字体候选并验证缓存中的文件身份。一次操作使用一份有序元数据快照；快照变化后字体匹配条目失效。检测到转换期间字体变化时，操作会失败并删除其输出。原始字体字节和解码后的字形覆盖都只在本次转换内有效。精确的 family 匹配优先于 `fontFallbacks`。`missingFonts` 包含可读文档 XML 中声明但缺失的 family，不包含无关的引擎默认值。未命名缺失 family 的缺字并不构成完整的文档可访问性报告。
+默认值和所有选项记录在随包发布的 `lib/types/index.d.ts` 类型声明中。字体目录使用所选操作系统的常规系统/用户路径。索引会跳过缺失或受保护的来源，并传播其他文件系统错误。`fontkit` 索引原始字体文件并选择已安装的字面和字形覆盖；它不重写字体。每次操作都会重新发现字体候选并验证缓存中的文件身份。一次操作使用一份有序元数据快照；快照变化后字体匹配条目失效。检测到转换期间字体变化时，操作会失败并删除其输出。字形匹配仅查询请求中的 Unicode 码点，同一物理字体集合中的各字面共享一次解码。码点查询结果只在本次操作内保留，开始检查下一文件前释放当前解析对象；不会遍历所有字形，也不会跨文档缓存字体字节。精确的 family 匹配优先于 `fontFallbacks`。`missingFonts` 包含可读文档 XML 中声明但缺失的 family，不包含无关的引擎默认值。未命名缺失 family 的缺字并不构成完整的文档可访问性报告。
 
 ### 字体元数据缓存
 

@@ -358,6 +358,22 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
             for (const type of [0, 1])
                 await transport.request({ op: 'mouse', type, x: 1500, y: 1500, count: 1, buttons: 1, modifiers: 0 });
             assert(events.some(event => event.kind === 'callback' && event.type === 6 && event.payload.includes('handles')));
+            const active = (await transport.request({ op: 'info' })).control;
+            const selected = events.filter(event => event.kind === 'callback' && event.type === 6).at(-1).payload;
+            const eventCount = events.length;
+            for (const id of held.keys()) receiver.release(id);
+            held.clear();
+            await transport.request({ op: 'paintSurface', part: 0, x: 0, y: 0, width: w, height: h,
+                pixelWidth: 640, pixelHeight: 480, surface: { requestId: 'background-slide', generation: 1 } });
+            const deadline = Date.now() + 10000;
+            while (!frames.some(frame => JSON.parse(frame.event.metadata).requestId === 'background-slide')) {
+                if (Date.now() > deadline) throw new Error('Background shared frame deadline');
+                await new Promise(resolve => setTimeout(resolve, 5));
+            }
+            assert.equal((await transport.request({ op: 'info' })).control.part, active.part);
+            for (const event of events.slice(eventCount).filter(event => event.kind === 'callback' && event.type === 6))
+                assert.equal(event.payload, selected, 'Background shared painting changed the active selection');
+            cases.push({ kind, case: 'background-shared-selection', passed: true });
             await transport.request({ op: 'command', command: '.uno:DuplicatePage' });
         }
         const edited = (await transport.request({ op: 'info' })).control;

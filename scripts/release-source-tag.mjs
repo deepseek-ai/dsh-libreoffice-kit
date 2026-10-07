@@ -89,14 +89,33 @@ export function verifyReleaseSourceTag(repository, tag, source, run = githubRele
   return actual;
 }
 
+/** Verify the six package versions at the selected source; only explicit registry absence permits a candidate. */
+export function requireUnpublishedSource(source, inspect, run = githubReleaseRead) {
+  const packages = ['entry', 'darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm'];
+  for (const platform of packages) {
+    const response = run(['api', `repos/${source.repository}/contents/packages/${platform}/package.json?ref=${source.commit}`], true);
+    assert(response.status === 0, 'Read release package metadata failed');
+    const file = JSON.parse(response.stdout);
+    assert(file.encoding === 'base64' && typeof file.content === 'string', 'Release package metadata is unavailable');
+    const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
+    const name = `@deepseek-ai/libreoffice-kit${platform === 'entry' ? '' : `-${platform}`}`;
+    assert(manifest.name === name && manifest.version === source.version, 'Release package name or version differs from source');
+    assert(inspect(manifest).kind === 'absent', `Release version is already published: ${name}@${source.version}`);
+  }
+}
+
 if (isMain(import.meta.url)) {
-  const { values, positionals } = parseArgs({ options: { 'pull-request': { type: 'string' }, uploaded: { type: 'boolean' } }, allowPositionals: true });
-  assert(positionals.length === 1, 'Usage: node scripts/release-source-tag.mjs <tag> [--pull-request <number>] [--uploaded]');
+  const { values, positionals } = parseArgs({ options: { 'pull-request': { type: 'string' }, uploaded: { type: 'boolean' }, 'require-unpublished': { type: 'boolean' } }, allowPositionals: true });
+  assert(positionals.length === 1, 'Usage: node scripts/release-source-tag.mjs <tag> [--pull-request <number>] [--uploaded] [--require-unpublished]');
   const source = resolveReleaseSource(sourceRepository, positionals[0], githubReleaseRead, {
     ...(values['pull-request'] === undefined ? {} : { pullRequest: Number(values['pull-request']) }),
     ...(process.env.GITHUB_ACTIONS === 'true' ? { dispatchRef: process.env.GITHUB_REF, dispatchCommit: process.env.GITHUB_SHA } : {}),
     uploaded: values.uploaded,
   });
+  if (values['require-unpublished']) {
+    const { npmVersionState } = await import('./publish-npm-release.mjs');
+    requireUnpublishedSource(source, npmVersionState);
+  }
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
     `commit=${source.commit}\nversion=${source.version}\nrelease-id=${source.releaseId ?? ''}\nsource=${JSON.stringify(source)}\n`);
   console.log(JSON.stringify(source));

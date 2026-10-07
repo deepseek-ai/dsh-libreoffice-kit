@@ -56,7 +56,7 @@ function fixture(t, platforms = releaseTargets([]), version = readJson(join(root
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
   const evidence = { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
     platform, source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
-    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
+    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
       rendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
@@ -102,6 +102,16 @@ test('publication requires embedded graphics evidence from every installed engin
   delete evidence.platforms[0].native.embeddedGraphics;
   save('verification.json', evidence);
   assert.throws(() => validatePublication(directory, env), /Missing embedded PDF graphic/);
+});
+
+test('publication requires background slide selection preservation on every native host', t => {
+  const { directory, env, evidence, save } = fixture(t);
+  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm')) {
+    const invalid = structuredClone(evidence);
+    delete invalid.platforms.find(record => record.platform === platform.platform).native.backgroundPreview;
+    save('verification.json', invalid);
+    assert.throws(() => validatePublication(directory, env), /Missing independent background slide evidence/);
+  }
 });
 
 test('publication rejects missing, blank, or PDF-derived Office rendering receipts', t => {

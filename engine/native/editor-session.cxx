@@ -336,6 +336,11 @@ const std::vector<std::string> Commands {
 #include "editor-render.hxx"
 }
 
+extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_loading(FILE* output)
+{
+    tools::JsonWriter event; event.put("kind", "loading"); event.put("stage", "document"); send(output, event);
+}
+
 extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
     LibreOfficeKitDocument* document, FILE* output, unsigned long long maxOutputBytes, bool writable)
 {
@@ -369,8 +374,34 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
     diagnosticStage("editor-initialize-ready");
     document->pClass->registerCallback(document, callback, state.get());
     document->pClass->setViewReadOnly(document, document->pClass->getView(document), !writable);
+    int previewView = -1;
+    // Background slides share the document, but never the user's selection or active part.
+    const auto paintView = [&](const boost::property_tree::ptree& value, const auto& draw) {
+        if (!value.get_child_optional("part")) { draw(); return; }
+        if (document->pClass->getDocumentType(document) != LOK_DOCTYPE_PRESENTATION)
+            throw std::runtime_error("A background part requires a presentation");
+        const int part = bounded(value, "part", 0, document->pClass->getParts(document) - 1);
+        const int activeView = document->pClass->getView(document);
+        try {
+            if (previewView < 0) {
+                previewView = document->pClass->createView(document);
+                if (previewView < 0) throw std::runtime_error("Cannot create a background presentation view");
+                document->pClass->initializeForRendering(document, "{}");
+                document->pClass->setViewReadOnly(document, previewView, true);
+            } else document->pClass->setView(document, previewView);
+            document->pClass->setPart(document, part);
+            draw();
+        } catch (...) { document->pClass->setView(document, activeView); throw; }
+        document->pClass->setView(document, activeView);
+    };
     const auto stop = [&] {
         render.reset();
+        if (previewView >= 0) {
+            const int activeView = document->pClass->getView(document);
+            document->pClass->destroyView(document, previewView);
+            document->pClass->setView(document, activeView);
+            previewView = -1;
+        }
         broadcaster->removeModifyListener(modifications);
         document->pClass->registerCallback(document, nullptr, nullptr);
         std::lock_guard lock(state->mutex);
@@ -514,6 +545,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                     const auto& metadata = value.get_child("surface");
                     auto surface = render->acquire(width, height);
                     try {
+                        paintView(value, [&] {
                         if (!surface->texture() && !surface->ganesh) pixels.resize(static_cast<size_t>(width) * height * 4);
 #ifdef SK_GRAPHITE
                         if (surface->ganesh) {
@@ -540,6 +572,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                             if (mode != 0 && mode != 1) throw std::runtime_error("Unsupported shared tile channel order");
                             if (mode == 0) for (size_t offset = 0; offset < pixels.size(); offset += 4) std::swap(pixels[offset], pixels[offset + 2]);
                         }
+                        });
                         render->submit(surface, pixels, width, height, metadata);
                     } catch (...) { render->discard(surface); throw; }
                     reply.put("shared", true); reply.put("requestId", metadata.get<std::string>("requestId"));
@@ -646,8 +679,10 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                     const int width = bounded(value, "pixelWidth", 1, 4096), height = bounded(value, "pixelHeight", 1, 4096);
                     pixels.resize(static_cast<size_t>(width) * height * 4);
                     if (pixels.size() > maxOutputBytes) throw std::runtime_error("Editor paint exceeds output limit");
-                    document->pClass->paintTile(document, pixels.data(), width, height, bounded(value, "x", 0, INT_MAX), bounded(value, "y", 0, INT_MAX),
-                        bounded(value, "width", 1, INT_MAX), bounded(value, "height", 1, INT_MAX));
+                    paintView(value, [&] {
+                        document->pClass->paintTile(document, pixels.data(), width, height, bounded(value, "x", 0, INT_MAX), bounded(value, "y", 0, INT_MAX),
+                            bounded(value, "width", 1, INT_MAX), bounded(value, "height", 1, INT_MAX));
+                    });
                     dsh::editor::straightRgba(pixels, document->pClass->getTileMode(document));
                     reply.put("pixelWidth", width); reply.put("pixelHeight", height); reply.put("pixelFormat", "rgba-straight");
                 } else if (operation == "save") {
