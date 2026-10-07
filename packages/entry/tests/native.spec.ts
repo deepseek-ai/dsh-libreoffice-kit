@@ -9,6 +9,7 @@ import { resolveOptions } from '../src/options.ts'
 import type { NativeEngine } from '../src/engine.ts'
 import type { FontSubstitution } from '../src/font-loader.ts'
 import { spawn, type SpawnOptions } from 'node:child_process'
+import * as nativeProcess from '../src/native-process.ts'
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -242,22 +243,25 @@ console.log(JSON.stringify({ ok: true }));\n`))
 
   it('waits for helper exit and preserves the first document-input pipe failure', async () => {
     await withTemporaryDirectory(async root => {
-      const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process')
-      let helper: ReturnType<typeof spawn> | undefined
-      vi.mocked(spawn).mockImplementationOnce((file, args, options) => {
-        const child = actual.spawn(process.execPath, [file, ...args], options)
+      const actual = nativeProcess.spawnNative
+      let helper: nativeProcess.NativeChild | undefined
+      const spawnHelper = vi.spyOn(nativeProcess, 'spawnNative').mockImplementationOnce((...args) => {
+        const child = actual(...args)
         helper = child
+        vi.spyOn(child, 'kill')
         queueMicrotask(() => {
-          child.stdin!.emit('error', new Error('document input pipe failed'))
-          child.stdin!.emit('error', new Error('secondary pipe failure'))
+          child.stdin.emit('error', new Error('document input pipe failed'))
+          child.stdin.emit('error', new Error('secondary pipe failure'))
         })
         return child
       })
-      const { engine, profile } = await helperEngine(root, 'setInterval(() => {}, 1000)\n')
-      await expect(runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), profile, [], [], new AbortController().signal))
-        .rejects.toThrow('document input pipe failed')
-      expect(helper?.killed).toBe(true)
-      expect(helper?.signalCode).toBe('SIGKILL')
+      try {
+        const { engine, profile } = await helperEngine(root, 'setInterval(() => {}, 1000)\n')
+        await expect(runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, join(root, 'out.pdf'), profile, [], [], new AbortController().signal))
+          .rejects.toThrow('document input pipe failed')
+        expect(helper?.kill).toHaveBeenCalledWith('SIGKILL')
+        expect(helper?.signalCode).toBe('SIGKILL')
+      } finally { spawnHelper.mockRestore() }
     })
   })
 
