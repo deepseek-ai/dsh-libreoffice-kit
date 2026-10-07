@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { releaseSource, requireUnpublishedSource, resolveReleaseSource, validateReleaseSource, verifyReleaseSourceTag } from '../scripts/release-source-tag.mjs';
 import { sourceRepository } from '../scripts/platform-matrix.mjs';
 
@@ -175,7 +175,7 @@ childProcess.spawnSync = (command, args) => {
 };
 syncBuiltinESMExports();
 `);
-  const result = spawnSync(process.execPath, ['--import', preload,
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href,
     fileURLToPath(new URL('../scripts/release-source-tag.mjs', import.meta.url)), f.source.tag, '--require-unpublished'],
   { encoding: 'utf8', timeout: 30000, env: { ...process.env, GITHUB_ACTIONS: 'true',
     GITHUB_REF: `refs/heads/${f.pr.head.ref}`, GITHUB_SHA: f.source.commit, GITHUB_OUTPUT: join(directory, 'github-output') } });
