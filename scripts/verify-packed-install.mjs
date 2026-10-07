@@ -115,11 +115,12 @@ export function verifyPackedInstall(directory, options = {}) {
         ...(process.env.LIBREOFFICE_RENDER_ARTIFACTS ? { LIBREOFFICE_RENDER_ARTIFACTS: resolve(process.env.LIBREOFFICE_RENDER_ARTIFACTS) } : {}) }, timeout: 1_200_000 });
     const result = readJson(join(consumer, 'smoke-result.json'));
     if (!wasmOnly) {
-      run(process.execPath, ['--test', join(root, 'test/runtime-editor-background.test.mjs')], {
+      run(process.execPath, ['--test', join(root, 'test/runtime-editor-background.test.mjs'), join(root, 'test/runtime-mixed-entries.test.mjs')], {
         cwd: consumer, timeout: 180_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
           LIBREOFFICE_RUNTIME_ENTRY: join(consumer, 'node_modules', ...adapter.manifest.name.split('/'), 'lib/index.js') },
       });
       result.backgroundPreview = true;
+      result.mixedEntryPoints = true;
     }
     let windowsLongCli;
     if (process.platform === 'win32') {

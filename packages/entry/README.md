@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 Convert, recalculate, and directly render local Office documents with prebuilt LibreOffice engines. Use the same API in a server, desktop application, or document-processing job, with configurable fonts, cancellation, and resource limits.
 
+The conversion and native preview entry points can run together in one process, in either initialization order.
+
 Binary `.doc`, `.xls`, and `.ppt` inputs must be OLE compound documents, such as Office 97–2003 files. Renamed RTF/HTML and `.wps` inputs are unsupported. `missingFonts` is empty for binary inputs because their font tables are interpreted by LibreOffice rather than the OOXML inspector.
 
 The Node API version is independent of its platform engine versions. The 0.2.0-alpha5 candidate uses 0.2.0-alpha5 macOS, Windows, and WASM engines. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions.

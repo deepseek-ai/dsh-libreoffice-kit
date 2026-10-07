@@ -10,7 +10,8 @@ const system = vi.hoisted(() => ({
   convertSecurityDescriptor: vi.fn(), localFree: vi.fn(), struct: vi.fn(),
   openFd: vi.fn(), closeFd: vi.fn(), read: vi.fn(), writeStream: vi.fn(), spawn: vi.fn(),
 }))
-vi.mock('node:module', () => ({ createRequire: () => () => ({ struct: system.struct, load: () => ({ func: (signature: string) => {
+vi.mock('node:module', () => ({ createRequire: () => () => ({ struct: system.struct, pointer: (type: object | string) => type, out: (type: object | string) => type, load: () => ({ func: (signature: string, name?: string) => {
+  if (name === 'CreatePipe') return system.createPipe
   if (signature.includes('CreatePipe')) return system.createPipe
   if (signature.includes('CloseHandle')) return system.closeHandle
   if (signature.includes('LocalFree')) return system.localFree
