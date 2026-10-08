@@ -1,0 +1,80 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <functional>
+#include <chrono>
+#include "dsh_render.h"
+namespace dsh_render {
+constexpr uint32_t magic = 0x44535231;
+enum Kind : uint32_t { hello = 1, ready, frame, release, message, goodbye, allocate, allocated, deallocate };
+/** hello.max_frames carries optional capabilities; zero is the legacy producer. */
+constexpr uint32_t hello_keyed_mutex = 1;
+struct Packet {
+  uint32_t marker = magic, version = DSH_RENDER_PROTOCOL_VERSION, kind = 0;
+  uint32_t width = 0, height = 0, stride = 0, max_frames = 0;
+  uint64_t frame_id = 0, allocation_id = 0, max_bytes = 0, resource = 0;
+  char token[65] = {};
+  char text[DSH_RENDER_TEXT_CAPACITY] = {};
+};
+struct Received { Packet packet; uint32_t pid = 0; uintptr_t resource = 0; };
+/** A private single-peer channel. receive returns 1 data, 0 timeout, -1 closed/error. */
+class Channel {
+ public:
+  virtual ~Channel() = default;
+  virtual int receive(Received&, uint32_t timeout_ms) = 0;
+  virtual bool send(const Packet&, uintptr_t resource = 0) = 0;
+  virtual void interrupt() = 0;
+  virtual uint32_t peer_pid() const = 0;
+};
+struct Endpoint { uint32_t pid; std::string token, name; };
+Endpoint parse_endpoint(const std::string& value);
+std::unique_ptr<Channel> listen_channel(Endpoint& endpoint);
+std::unique_ptr<Channel> connect_channel(const Endpoint& endpoint, const std::function<bool()>& cancelled = {});
+uint32_t process_id();
+uintptr_t receive_resource(Received& received);
+void release_resource(uintptr_t resource);
+void clear_validation_device();
+uint64_t resource_bytes(uintptr_t resource);
+bool resource_dimensions(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride, std::string& diagnostic, std::string& adapter, bool* keyed_mutex = nullptr);
+/** Adapter owning a shared resource, or an empty string when it cannot be identified. */
+std::string resource_adapter(uintptr_t resource);
+/** Adapter owning the producer's graphics device. */
+std::string device_adapter(void* device);
+#if defined(_WIN32)
+/** Bounded source readiness check before Chromium's unbounded key-0 acquisition. */
+bool resource_ready(uintptr_t resource, std::chrono::steady_clock::time_point deadline, std::string& diagnostic);
+struct RelayDevice;
+struct RelayTexture;
+struct RelayReadback;
+uintptr_t relay_handle(const std::shared_ptr<RelayTexture>& texture);
+bool relay_begin(uintptr_t resource, uint32_t width, uint32_t height,
+    const std::string& adapter, std::chrono::steady_clock::time_point deadline, const std::atomic<bool>& stopped,
+    std::shared_ptr<RelayDevice>& display, std::shared_ptr<RelayTexture>& slot, std::string& diagnostic);
+int relay_advance(const std::shared_ptr<RelayTexture>& slot, const std::atomic<bool>& stopped,
+    std::chrono::steady_clock::time_point deadline, std::string& diagnostic);
+uintptr_t relay_completion_event(const std::shared_ptr<RelayTexture>& slot);
+/** True only after every submitted copy completes or its device is removed. */
+bool relay_gpu_idle(const std::shared_ptr<RelayTexture>& slot, std::string& diagnostic);
+bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height,
+    std::shared_ptr<RelayReadback>& slot, std::string& diagnostic,
+    std::chrono::steady_clock::time_point deadline);
+int relay_readback_ready(const std::shared_ptr<RelayReadback>& slot, bool retiring, std::string& diagnostic);
+uintptr_t relay_readback_event(const std::shared_ptr<RelayReadback>& slot);
+int relay_upload(const std::shared_ptr<RelayReadback>& source, uint32_t width, uint32_t height,
+    const std::string& adapter, std::shared_ptr<RelayDevice>& display, std::shared_ptr<RelayTexture>& target,
+    std::chrono::steady_clock::time_point deadline, const std::atomic<bool>& stopped, std::string& diagnostic);
+uintptr_t create_gpu_retry_timer();
+/** Borrowed device; the relay image retains its lifetime. */
+void* relay_output_device(const std::shared_ptr<RelayTexture>& texture);
+void relay_forget_source(const std::shared_ptr<RelayTexture>& texture);
+/** Copy the retained image and signal its existing completion fence. */
+bool relay_copy_output(const std::shared_ptr<RelayTexture>& texture, void* destination, std::string& diagnostic);
+bool relay_readback_image(const std::shared_ptr<RelayTexture>& texture, std::shared_ptr<RelayReadback>& staging, std::string& diagnostic);
+int relay_with_pixels(const std::shared_ptr<RelayReadback>& staging,
+    const std::function<bool(const uint8_t*, uint32_t)>& consume, std::string& diagnostic);
+#endif
+}

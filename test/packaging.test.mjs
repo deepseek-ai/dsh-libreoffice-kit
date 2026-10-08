@@ -93,6 +93,23 @@ test('the release declares macOS and Windows on ARM64/x64, and WASM while other 
   verifyKitMetadata(packedAdapterManifest(manifest), true);
 });
 
+test('engine discovery ignores independent workspace packages and rejects a missing declared engine', (t) => {
+  const repository = scratch(t);
+  for (const { manifest, prebuild } of packageMatrix()) {
+    const directory = join(repository, 'packages', prebuild.platform);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest));
+    writeFileSync(join(directory, 'prebuilds.json'), JSON.stringify(prebuild));
+  }
+  const sdk = join(repository, 'packages', 'native-render');
+  mkdirSync(sdk);
+  writeFileSync(join(sdk, 'package.json'), JSON.stringify({ name: '@deepseek-ai/libreoffice-kit-native-render-source', private: true }));
+  assert.deepEqual(packageMatrix(repository).map(row => row.prebuild.platform),
+    packageMatrix().map(row => row.prebuild.platform));
+  rmSync(join(repository, 'packages', 'win32-arm64', 'prebuilds.json'));
+  assert.throws(() => packageMatrix(repository), { code: 'ENOENT' });
+});
+
 test('the installed adapter preserves the canonical optional list and pins prepared engine versions', () => {
   const source = kitManifest();
   const manifest = packedAdapterManifest(source);
@@ -101,6 +118,8 @@ test('the installed adapter preserves the canonical optional list and pins prepa
   assert.equal(manifest.optionalDependencies[wasmName], url(wasmName));
   for (const native of kitNativeTargets(source)) assert.equal(manifest.optionalDependencies[`${enginePrefix}-${native}`], url(`${enginePrefix}-${native}`));
   for (const name of ['fflate', 'fontkit', 'saxes']) assert.equal(manifest.dependencies[name], source.dependencies[name]);
+  assert.equal(manifest.optionalDependencies.koffi, '3.1.1');
+  assert.equal(manifest.dependencies.koffi, undefined);
   verifyKitMetadata(manifest, true);
   const missing = structuredClone(manifest);
   delete missing.optionalDependencies[`${enginePrefix}-darwin-arm64`];
@@ -258,6 +277,11 @@ test('native recipes preserve upstream platform differences', () => {
   assert.ok(!configureFlags('darwin-arm64', '/build/tarballs', 8).includes('--disable-gui'));
   assert.ok(!configureFlags('darwin-arm64', '/build/tarballs', 8).includes('--disable-skia'));
   assert.ok(!configureFlags('win32-arm64', '/build/tarballs', 8).includes('--disable-gui'));
+  for (const platform of ['win32-x64', 'win32-arm64']) {
+    const flags = configureFlags(platform, '/build/tarballs', 8);
+    assert.ok(flags.includes('--disable-cli'));
+    assert.ok(flags.find(flag => flag.startsWith('--with-build-platform-configure-options=')).includes('--disable-cli'));
+  }
 });
 
 test('native conversion builds omit desktop content and interactive document services', () => {

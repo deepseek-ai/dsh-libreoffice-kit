@@ -1,4 +1,5 @@
-/** Prepare internal Release engines; CI can explicitly build source when read access is unconfigured. */
+/** Prepare pinned Release engines, with explicit source builds when requested. */
+import { renderSdkFiles } from '../engine/native/render-sdk.mjs';
 import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -49,7 +50,7 @@ export function verifyPreparedEngine(platform, directory = join(root, 'packages'
   assert(receipt.repository === pinned.repository && receipt.revision === pinned.revision, 'Prepared engine Core source receipt mismatch');
   const files = ['engine/build-identity.mjs', 'engine/ui-resource-policy.mjs', ...(wasm
     ? ['engine/core-source.mjs', ...['source.json', 'source.mjs', 'autogen.input', 'lok.cxx', 'build.mjs', 'stage.mjs', 'slim.mjs', ...readdirSync(join(repo, 'engine/wasm-source/patches')).map(file => `patches/${file}`)].map(file => `engine/wasm-source/${file}`)]
-    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles(repo)])];
+    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/load-diagnostics.hxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/graphite.hxx', 'engine/native/graphite.cxx', 'engine/native/ganesh.hxx', 'engine/native/ganesh.cxx', 'engine/native/ganesh-metal.mm', 'engine/native/ganesh-vulkan.cxx', 'engine/native/render-sdk.mjs', ...renderSdkFiles(repo), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles(repo)])];
   const patchPrefix = wasm ? 'engine/wasm-source/patches/' : 'engine/native/patches/';
   const expectedPatches = files.filter(file => file.startsWith(patchPrefix)).map(file => `sources/${file}`).sort();
   const packagedPatches = prebuild.source.files.filter(file => file.startsWith(`sources/${patchPrefix}`)).sort();

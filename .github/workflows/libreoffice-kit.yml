@@ -13,6 +13,14 @@ on:
         description: Optional uploaded release candidate for exact-byte offline qualification
         type: string
         default: ''
+      candidate_macos_x64_runner:
+        description: JSON runner labels for macOS x64 qualification with a hardware GPU and Rosetta
+        type: string
+        default: '["self-hosted", "macOS", "libreoffice-kit-native-macos"]'
+      candidate_windows_x64_runner:
+        description: JSON runner labels for Windows x64 qualification on an interactive hardware-GPU desktop
+        type: string
+        default: '["self-hosted", "Windows", "X64", "libreoffice-kit-native-windows"]'
 permissions:
   contents: read
 jobs:
@@ -61,8 +69,12 @@ jobs:
         if: runner.os == 'Windows'
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - run: pnpm verify:metadata
-      - run: pnpm test
+      - name: Verify SDK package rejection and consumer contracts
+        run: pnpm --dir packages/native-render run test:verify
+      - name: Test source packages
+        run: pnpm test
       - run: pnpm test:coverage
+      - run: pnpm test:presentation:coverage
       - run: pnpm build:adapter
 
   published-render:
@@ -122,7 +134,7 @@ jobs:
           if-no-files-found: ignore
 
   candidate:
-    name: Pack the public Node adapter
+    name: Build the public adapter exports
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -134,30 +146,16 @@ jobs:
           node-version: 24
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - run: pnpm run build:adapter
-      - run: pnpm --dir packages/entry pack --pack-destination ../../.release/npm-public
-      - name: Audit the exact archive and record its identity
-        run: |
-          node --input-type=module <<'NODE'
-          import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-          import { createHash } from 'node:crypto';
-          import { auditNpmArchive } from './scripts/publication-privacy.mjs';
-          const root = '.release/npm-public';
-          const files = readdirSync(root).filter(name => name.endsWith('.tgz'));
-          if (files.length !== 1) throw new Error('Expected exactly one adapter archive');
-          const file = files[0], path = `${root}/${file}`;
-          const { manifest } = auditNpmArchive(path);
-          if (manifest.name !== '@deepseek-ai/libreoffice-kit') throw new Error('Unexpected archive identity');
-          const sha256 = createHash('sha256').update(readFileSync(path)).digest('hex');
-          writeFileSync(`${root}/candidate.json`, JSON.stringify({ file, sha256, sourceCommit: process.env.GITHUB_SHA, version: manifest.version }));
-          NODE
       - uses: actions/upload-artifact@v4
         with:
-          name: libreoffice-kit-npm-candidate
-          path: .release/npm-public
+          name: libreoffice-kit-built-exports
+          path: |
+            packages/entry/lib
+            packages/entry/package.json
           if-no-files-found: error
 
   worksheet-runtime:
-    name: Installed runtime checks / ${{ matrix.runner }}
+    name: Built exports with published engines / ${{ matrix.runner }}
     needs: candidate
     strategy:
       fail-fast: false
@@ -180,8 +178,8 @@ jobs:
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - uses: actions/download-artifact@v4
         with:
-          name: libreoffice-kit-npm-candidate
-          path: .release/npm-public
+          name: libreoffice-kit-built-exports
+          path: .release/built-exports
       - name: Check whether the matching engine is published
         id: engine
         shell: bash
@@ -197,21 +195,26 @@ jobs:
           if (!response.ok) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
             `Engine ${manifest.name}@${manifest.version} is unpublished. Installed runtime checks require the manually built candidate qualification before publication.\n`);
           NODE
-      - name: Install the candidate with its published engine
+      - name: Install the published engine and this build's exports
         if: steps.engine.outputs.published == 'true'
         shell: bash
         run: |
           node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import { appendFileSync, mkdtempSync, readdirSync } from 'node:fs';
-          import { join, resolve } from 'node:path';
+          import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+          import { join } from 'node:path';
           import { npmCli, run } from './scripts/pack-utils.mjs';
-          const directory = resolve('.release/npm-public');
-          const archives = readdirSync(directory).filter(file => file.endsWith('.tgz'));
-          assert.equal(archives.length, 1);
-          const consumer = mkdtempSync(join(process.env.RUNNER_TEMP, 'worksheet-consumer-'));
-          run(process.execPath, [npmCli(), 'install', '--prefix', consumer, '--ignore-scripts', '--no-audit', '--no-fund', join(directory, archives[0])], { timeout: 300_000 });
-          appendFileSync(process.env.GITHUB_ENV, `LIBREOFFICE_RUNTIME_ENTRY=${join(consumer, 'node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')}\n`);
+          const target = process.platform === 'linux' ? 'wasm' : `${process.platform}-${process.arch}`;
+          const engine = JSON.parse(readFileSync(`packages/${target}/package.json`, 'utf8'));
+          const adapter = JSON.parse(readFileSync('.release/built-exports/package.json', 'utf8'));
+          const consumer = mkdtempSync(join(process.env.RUNNER_TEMP, 'worksheet-exports-'));
+          const dependencies = Object.entries(adapter.dependencies).map(([name, version]) => `${name}@${version}`);
+          run(process.execPath, [npmCli(), 'install', '--prefix', consumer, '--ignore-scripts', '--no-audit', '--no-fund',
+            `${engine.name}@${engine.version}`, ...dependencies], { timeout: 300_000 });
+          const directory = join(consumer, 'node_modules/@deepseek-ai/libreoffice-kit');
+          mkdirSync(directory, { recursive: true });
+          cpSync('.release/built-exports/lib', join(directory, 'lib'), { recursive: true });
+          cpSync('.release/built-exports/package.json', join(directory, 'package.json'));
+          appendFileSync(process.env.GITHUB_ENV, `LIBREOFFICE_RUNTIME_ENTRY=${join(directory, 'lib/index.js')}\n`);
           NODE
       - name: Reject missing sheets and verify workbook recovery
         if: steps.engine.outputs.published == 'true'
@@ -238,31 +241,39 @@ jobs:
           if-no-files-found: ignore
 
   candidate-runtime:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.candidate_tag != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.candidate_tag != ''
     name: Uploaded candidate / ${{ matrix.runner }}
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-15, macos-15-intel, windows-2022, windows-11-arm]
-    runs-on: ${{ matrix.runner }}
+        include:
+          - { runner: ubuntu-24.04, arch: x64 }
+          - { runner: macos-15, arch: arm64 }
+          - { runner: macos-15-intel, arch: x64 }
+          - { runner: windows-2022, arch: x64 }
+          - { runner: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner == 'macos-15-intel' && fromJSON(inputs.candidate_macos_x64_runner) || matrix.runner == 'windows-2022' && fromJSON(inputs.candidate_windows_x64_runner) || matrix.runner }}
     timeout-minutes: 30
     steps:
+      - name: Check out the dispatch policy
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: ${{ matrix.arch }}
       - name: Resolve the candidate source
         id: source
-        uses: actions/github-script@v7
         env:
+          GH_TOKEN: ${{ github.token }}
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
-        with:
-          script: |
-            const tag = process.env.CANDIDATE_TAG;
-            if (!/^libreoffice-kit-v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error('An exact candidate tag is required');
-            const { data: release } = await github.rest.repos.getReleaseByTag({ ...context.repo, tag });
-            if (release.draft) throw new Error('Upload and publish the candidate before qualification');
-            const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: `refs/tags/${tag}` });
-            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({ ...context.repo, basehead: `${commit.sha}...${context.sha}` });
-            if (!['ahead', 'identical'].includes(comparison.status)) throw new Error('Candidate source must belong to master');
-            core.setOutput('commit', commit.sha);
-            core.setOutput('release-id', String(release.id));
+        shell: bash
+        run: node scripts/release-source-tag.mjs "$CANDIDATE_TAG" --uploaded
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.source.outputs.commit }}
@@ -271,6 +282,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          architecture: ${{ matrix.arch }}
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - name: Download the manually built candidate
         shell: bash
@@ -289,12 +301,14 @@ jobs:
         env:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
           CANDIDATE_RELEASE_ID: ${{ steps.source.outputs.release-id }}
+          CANDIDATE_SOURCE: ${{ steps.source.outputs.source }}
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { createHash } from 'node:crypto';
           import { createReadStream, readdirSync, readFileSync, statSync } from 'node:fs';
           import { run } from './scripts/pack-utils.mjs';
+          import { validateReleaseSource } from './scripts/release-source-tag.mjs';
           const directory = '.release/candidate';
           const metadata = JSON.parse(readFileSync('.release/github-candidate.json', 'utf8'));
           assert(String(metadata.id) === process.env.CANDIDATE_RELEASE_ID && metadata.tag_name === process.env.CANDIDATE_TAG && !metadata.draft);
@@ -308,6 +322,9 @@ jobs:
             assert(assets[0].digest === `sha256:${hash.digest('hex')}`, 'GitHub asset digest mismatch');
           }
           const release = JSON.parse(readFileSync(`${directory}/release.json`, 'utf8'));
+          const source = JSON.parse(process.env.CANDIDATE_SOURCE);
+          validateReleaseSource(release.source, source.version, source.commit);
+          assert(release.source.pullRequest === source.pullRequest, 'Candidate PR identity changed');
           const expected = new Set(release.dependencies.map(record => record.file));
           assert([...expected].every(file => /^dependencies\/[0-9A-Za-z._-]+\.tgz$/.test(file)), 'Unsafe dependency path');
           const archive = `${directory}/dependencies.tar.gz`;
@@ -316,6 +333,75 @@ jobs:
           assert(run('tar', ['-tvf', archive]).trim().split(/\r?\n/).every(line => /^[-d]/.test(line)), 'Dependency archive contains links');
           run('tar', ['-xzf', archive, '-C', directory]);
           NODE
+      - name: Prepare macOS SDK lifecycle Node headers
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { run } from './scripts/pack-utils.mjs';
+          const version = process.versions.node;
+          const filename = `node-v${version}-headers.tar.gz`;
+          const base = `https://nodejs.org/dist/v${version}`;
+          const download = async name => {
+            const response = await fetch(`${base}/${name}`, { signal: AbortSignal.timeout(120_000) });
+            assert(response.ok, `Node download failed: ${name}, HTTP ${response.status}`);
+            return Buffer.from(await response.arrayBuffer());
+          };
+          const checksums = (await download('SHASUMS256.txt')).toString('utf8');
+          const entries = checksums.split(/\r?\n/).filter(line => line.endsWith(`  ${filename}`));
+          assert(entries.length === 1 && /^[a-f0-9]{64}  /.test(entries[0]) && entries[0].length === 66 + filename.length, 'Missing or duplicate Node headers checksum');
+          const bytes = await download(filename);
+          assert(createHash('sha256').update(bytes).digest('hex') === entries[0].slice(0, 64), 'Node headers checksum mismatch');
+          const directory = mkdtempSync(join(process.env.RUNNER_TEMP, 'native-render-node-'));
+          const archive = join(directory, filename);
+          writeFileSync(archive, bytes);
+          run('tar', ['-xzf', archive, '-C', directory]);
+          appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_INCLUDE=${join(directory, `node-v${version}`, 'include/node')}\n`);
+          NODE
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - name: Prepare Windows SDK lifecycle dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = node -p "process.versions.node"
+          $arch = node -p "process.arch"
+          $directory = Join-Path $env:RUNNER_TEMP ("native-render-node-$version-$arch-" + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory $directory | Out-Null
+          $headers = Join-Path $directory 'headers.tar.gz'
+          $library = Join-Path $directory 'node.lib'
+          $checksums = Join-Path $directory 'SHASUMS256.txt'
+          Invoke-WebRequest "https://nodejs.org/dist/v$version/SHASUMS256.txt" -OutFile $checksums
+          Invoke-WebRequest "https://nodejs.org/dist/v$version/node-v$version-headers.tar.gz" -OutFile $headers
+          Invoke-WebRequest "https://nodejs.org/dist/v$version/win-$arch/node.lib" -OutFile $library
+          foreach ($artifact in @(@{ Name = "node-v$version-headers.tar.gz"; Path = $headers }, @{ Name = "win-$arch/node.lib"; Path = $library })) {
+            $pattern = '^[0-9a-f]{64}  ' + [regex]::Escape($artifact.Name) + '$'
+            $entries = @(Get-Content $checksums | Where-Object { $_ -cmatch $pattern })
+            if ($entries.Count -ne 1) { throw "Missing or duplicate Node checksum: $($artifact.Name)" }
+            $expected = ($entries[0] -split '\s+')[0]
+            if ((Get-FileHash $artifact.Path -Algorithm SHA256).Hash -ne $expected) { throw "Node checksum mismatch: $($artifact.Name)" }
+          }
+          tar -xzf $headers -C $directory
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "DSH_NODE_INCLUDE=$directory/node-v$version/include/node" >> $env:GITHUB_ENV
+          "DSH_NODE_LIB=$library" >> $env:GITHUB_ENV
+      - name: Prepare Electron for native presentation qualification
+        if: runner.os != 'Linux'
+        run: node packages/native-render/node_modules/electron/install.js
+      - name: Prepare the hosted Windows ARM64 interactive desktop
+        if: runner.os == 'Windows' && runner.arch == 'ARM64' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: '& packages/native-render/scripts/prepare-ci-desktop.ps1'
+      - name: Preserve native render diagnostics
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"DSH_NATIVE_RENDER_DIAGNOSTICS=$env:RUNNER_TEMP/native-render-diagnostics" >> $env:GITHUB_ENV'
       - name: Install Windows ARM64 C++ runtime
         if: runner.os == 'Windows' && runner.arch == 'ARM64'
         shell: pwsh
@@ -378,4 +464,5 @@ jobs:
           path: |
             .release/candidate/evidence
             ${{ runner.temp }}/render-artifacts
+            ${{ runner.temp }}/native-render-diagnostics
           if-no-files-found: ignore

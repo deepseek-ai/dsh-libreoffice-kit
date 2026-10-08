@@ -9,9 +9,10 @@ import { pipeline } from 'node:stream/promises';
 import { Readable, Transform, Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { validatePublication } from './release-publish.mjs';
+import { candidateAdapter, validatePublication } from './release-publish.mjs';
+import { validateReleaseSource, verifyReleaseSourceTag } from './release-source-tag.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
-import { isMain, kitManifest, readJson, tarballName } from './platform-matrix.mjs';
+import { isMain, readJson, tarballName } from './platform-matrix.mjs';
 import { assert, sha256 } from './verify-artifacts.mjs';
 
 export const npmRegistry = 'https://registry.npmjs.org/';
@@ -47,7 +48,9 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
   assert(publication.sourceCommit === env.GITHUB_SHA, 'npm publication belongs to a different source commit');
   assert(publication.releaseManifestSha256 === sha256(join(candidateDirectory, 'release.json')),
     'npm publication belongs to a different qualified candidate');
-  const adapter = kitManifest();
+  validateReleaseSource(publication.source, release.version, env.GITHUB_SHA);
+  assert(publication.source.pullRequest === release.source.pullRequest, 'npm publication belongs to a different release PR');
+  const adapter = candidateAdapter(candidateDirectory, release);
   assert(adapter.version === release.version, 'npm Node API version differs from the qualified engine family');
   const expected = [...release.packages, adapter].map(record => ({ name: record.name, version: record.version, file: tarballName(record) }));
   assert(Array.isArray(publication.packages) && publication.packages.length === expected.length, 'npm publication requires every declared package');
@@ -82,7 +85,7 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
     packages.push({ ...identity, path: file, integrity: digest.integrity,
       ...(engine ? { engineInstall: { bytes: engine.install.bytes, sha256: engine.install.sha256 } } : {}) });
   }
-  return { version: release.version, packages };
+  return { version: release.version, source: release.source, packages };
 }
 
 function npm(args) {
@@ -227,6 +230,7 @@ export async function publishNpmRelease(candidateDirectory, npmDirectory, option
   const publication = await validateNpmPublication(candidateDirectory, npmDirectory, options.env ?? process.env);
   validateDistTag(publication.version, options.tag);
   if (options.validateOnly) return { validated: publication.packages.length, version: publication.version, tag: options.tag };
+  verifyReleaseSourceTag(publication.source.repository, publication.source.tag, publication.source, options.runGithub);
   return publishNpmPackages(publication, options);
 }
 

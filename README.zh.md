@@ -8,7 +8,7 @@ kind: "package-library"
 
 ## 当前目标
 
-**在 Node.js 中实现字体友好的 Office 转换与渲染。** `0.1.0` 在稳定的 `0.0.1` 系列上增加格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存，同时保留原生引擎包。
+**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.0-alpha5` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
 
 当前优先保证文档排版和文字可读，让调用方能明确控制可用字体与替换策略，并让应用可以打包引擎、离线运行。精简也服务于这个目标：保留文档导入、排版、绘图和 PDF 导出所需的能力，移除与转换无关的桌面功能和资源。
 
@@ -18,10 +18,10 @@ API 支持 Office 导出与重算，以及 Office/PDF 输入的直接 PNG 渲染
 
 ## 快速开始
 
-需要 **Node.js 22.19.0 或更新版本**。安装 `0.1.5` 及其可选引擎依赖：
+需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.0-alpha5` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.1.5
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha5
 ```
 
 此包安装 `dsoffice` 命令。使用本地安装的命令：
@@ -53,7 +53,13 @@ try {
 
 路径必须是绝对路径，目录由调用方私有管理，输出文件必须尚不存在。PDF 写入 `outputPath`，`render` 返回所选引擎和缺失字体名称。每次转换使用独立的原生进程或 Node Worker 及私有配置；同一转换器串行执行，取消和释放会等待引擎退出与清理完成。取消、错误和资源限制见 [Node API](packages/entry/README.zh.md)。
 
-## 0.1.0 的“字体友好”具体指什么
+## 原生编辑
+
+`@deepseek-ai/libreoffice-kit/editor` 为每份 DOCX、XLSX 或 PPTX 文档启动一个原生进程。应用提供文档字节和自己的界面，显式启用编辑，绘制文档图块或 Impress 播放帧，并保存原格式快照。关闭文档会等待进程退出及私有文件清理。所有权、像素格式和可选共享表面传输见[编辑器 API](packages/entry/README.zh.md#原生编辑器)。
+
+在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。Node adapter 和五个发布引擎统一使用 alpha5。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
+
+## 字体控制
 
 - **使用环境中可用的字体。** 默认发现常规系统和用户字体目录，也可通过 `fontDirectories` 指定扫描目录；自定义目录会替换默认列表。`fontkit` 读取字体元数据和字形覆盖，将选中的原始字体文件交给引擎。
 - **优先保留文档指定的字体。** 已安装的同名字体族优先，包括书法和装饰字体。WASM 字体请求还携带字重、斜体信息，以便选择已安装的对应字面；缺字时可以继续从字体目录中选择补充字体。
@@ -66,7 +72,7 @@ try {
 
 ## 引擎与分发
 
-[Node 包清单](packages/entry/package.json)为 `0.1.0` 声明了以下引擎：
+[Node 包清单](packages/entry/package.json)声明了以下兼容引擎：
 
 | 引擎 | 用途 |
 | --- | --- |
@@ -76,11 +82,11 @@ try {
 | `@deepseek-ai/libreoffice-kit-win32-x64` | Windows x64 原生 helper；需要 Microsoft Visual C++ v14 x64 Redistributable。 |
 | `@deepseek-ai/libreoffice-kit-wasm` | 供 Linux 使用的共享 Node WASM 引擎。 |
 
-其他原生目录保留为开发构建配方，不代表额外的已发布目标。共享 WASM 包的 npm OS 限制为 Linux，不限制 CPU 或 libc；这项声明本身不代表每个 Linux 宿主都已验证。原生与 WASM 引擎的排版和 PDF 序列化均由 CPU 完成。
+其他原生目录保留为开发构建配方，不代表额外的已发布目标。共享 WASM 包的 npm OS 限制为 Linux，不限制 CPU 或 libc；这项声明本身不代表每个 Linux 宿主都已验证。文档排版与 PDF 序列化仍由 CPU 完成；桌面原生编辑器可选择 Graphite 进行 GPU 绘制。
 
 npm 在 macOS/Windows ARM64 或 x64 上仅安装匹配的原生包，在 Linux 上安装 WASM。macOS 和 Windows 必须具有对应原生包，绝不回退到 WASM。Linux 使用 WASM，除非显式安装的原生开发包支持其 glibc 版本。必需引擎缺失或已安装引擎损坏时，`createConverter` 以 `unavailable` 拒绝；转换失败不会切换引擎。
 
-Node API 与引擎共享 kit 版本。安装使用预先构建的包；安装钩子和转换过程均不会编译 LibreOffice、额外下载引擎，或查找用户的 LibreOffice 安装。npm 分发标准 `.tgz` 包；GitHub Release 引擎下载使用经校验的 XZ 传输包，供应用构建时准备并打包。两种分发路径及安装后转换验证见[打包指南](docs/packaging.md)和[发布流程](docs/building.md)。
+Node API 与平台引擎分别固定兼容的版本。安装使用预先构建的包；安装钩子和转换过程均不会编译 LibreOffice、额外下载引擎，或查找用户的 LibreOffice 安装。npm 分发标准 `.tgz` 包；GitHub Release 引擎下载使用经校验的 XZ 传输包，供应用构建时准备并打包。两种分发路径及安装后转换验证见[打包指南](docs/packaging.md)和[发布流程](docs/building.md)。
 
 ## 做了哪些精简，为什么
 
@@ -130,6 +136,6 @@ pnpm test
 pnpm test:packaging
 ```
 
-真实引擎测试还需要执行 `pnpm run build:adapter`、准备引擎载荷，并将 `LIBREOFFICE_RUNTIME_ENTRY` 设为 `packages/entry/lib/index.js` 的绝对路径。各平台顺序构建，按 CPU 和内存显式设置并行度；`pnpm gha:matrix` 展示 CI 矩阵。构建产物保持忽略。
+真实引擎测试还需要执行 `pnpm run build:adapter`、准备引擎载荷，并将 `LIBREOFFICE_RUNTIME_ENTRY` 设为 `packages/entry/lib/index.js` 的绝对路径。各平台顺序构建，按 CPU 和内存显式设置并行度；`pnpm gha:matrix` 列出平台矩阵。构建产物保持忽略。
 
 [基准测试](benchmarks/README.zh.md)在独立的原生与 WASM 安装中测量公开磁盘 API，并区分首次字体索引和转换器复用。比较时使用相同的源码修订版、文档、字体目录和 PDF 选项；前端传输和绘制单独测量。

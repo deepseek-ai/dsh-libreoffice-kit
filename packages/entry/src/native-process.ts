@@ -12,18 +12,22 @@ export interface NativeChild extends EventEmitter {
   stdin: Writable
   stdout: Readable
   stderr: Readable
+  readonly pid?: number | undefined
   readonly exitCode: number | null
   readonly signalCode: NodeJS.Signals | null
   kill(signal: NodeJS.Signals): boolean
 }
 
+// Anonymous types remain local when independent public bundles share the same Koffi instance.
 let pipeAttributes: ReturnType<typeof Koffi['struct']> | undefined
 
 function windowsPipes() {
   const koffi: typeof Koffi = createRequire(import.meta.url)('koffi')
   const kernel = koffi.load('kernel32.dll'), advapi = koffi.load('advapi32.dll'), node = koffi.load(null)
-  const attributes = pipeAttributes ??= koffi.struct('KIT_SECURITY_ATTRIBUTES', { nLength: 'uint32', lpSecurityDescriptor: 'void *', bInheritHandle: 'int' })
-  const createPipe = kernel.func('int __stdcall CreatePipe(_Out_ void **read, _Out_ void **write, KIT_SECURITY_ATTRIBUTES *attributes, uint32 size)')
+  const attributes = pipeAttributes ??= koffi.struct({ nLength: 'uint32', lpSecurityDescriptor: 'void *', bInheritHandle: 'int' })
+  const createPipe = kernel.func('__stdcall', 'CreatePipe', 'int', [
+    koffi.out(koffi.pointer('void *')), koffi.out(koffi.pointer('void *')), koffi.pointer(attributes), 'uint32',
+  ])
   const closeHandle = kernel.func('int __stdcall CloseHandle(void *handle)')
   const localFree = kernel.func('void * __stdcall LocalFree(void *memory)')
   const peek = kernel.func('int __stdcall PeekNamedPipe(void *pipe, void *buffer, uint32 size, void *read, _Out_ uint32 *available, void *remaining)')
@@ -111,6 +115,7 @@ export function spawnNative(executable: string, args: string[], env: NodeJS.Proc
     stdin = stdin
     stdout = output.readable
     stderr = error.readable
+    get pid() { return child.pid }
     get exitCode() { return child.exitCode }
     get signalCode() { return child.signalCode }
     kill(signal: NodeJS.Signals) { return child.kill(signal) }

@@ -20,7 +20,7 @@ const METRIC_SEARCH_NAMES = new Map<string, string>([
 ])
 
 /** Environment variables the helper inherits from the embedding process. */
-const NATIVE_ENVIRONMENT_KEYS = ['PATH', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL', 'TZ'] as const
+const NATIVE_ENVIRONMENT_KEYS = ['PATH', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL', 'TZ', 'OFFICE_GRAPHITE_DIAGNOSTICS', 'OFFICE_LOAD_DIAGNOSTICS'] as const
 
 function fontSearchName(value: string): string {
   const name = value.replaceAll(/[\uff00-\uff5e]/g, character => String.fromCharCode(character.charCodeAt(0) - 0xfee0))
@@ -74,6 +74,25 @@ export function nativeEnvironment(profile: string, programDirectory: string, sou
 }
 
 /**
+ * Prepare short Windows engine paths owned by the caller's private profile.
+ * @param engine - Verified engine installation; its resources remain in place.
+ * @param profile - Private operation directory that owns the temporary executable and junction.
+ * @returns Engine paths and a release function to call once, after the helper closes and before removing the profile.
+ */
+export async function prepareNativeEngine(engine: NativeEngine, profile: string): Promise<{ engine: NativeEngine; release(): Promise<void> }> {
+  if (process.platform !== 'win32' || (engine.executable.length < 260 && engine.programDirectory.length < 260))
+    return { engine, release: async () => {} }
+  const root = join(profile, 'engine')
+  await symlink(engine.root, root, 'junction')
+  try {
+    const executable = join(profile, 'libreoffice-kit.exe')
+    await copyFile(engine.executable, executable, constants.COPYFILE_EXCL)
+    return { engine: { ...engine, root, executable, programDirectory: join(root, relative(engine.root, engine.programDirectory)) },
+      release: () => unlink(root) }
+  } catch (error) { await unlink(root); throw error }
+}
+
+/**
  * Keep Windows engine resources reachable through a short profile-owned path until the helper exits.
  * @param engine - Verified engine installation; its resources remain in place.
  * @param profile - Private operation directory that owns the temporary executable and junction.
@@ -82,21 +101,15 @@ export function nativeEnvironment(profile: string, programDirectory: string, sou
  */
 export async function withNativeEngine<T>(engine: NativeEngine, profile: string,
   run: (engine: NativeEngine) => Promise<T>): Promise<T> {
-  if (process.platform !== 'win32' || (engine.executable.length < 260 && engine.programDirectory.length < 260)) return run(engine)
-  const root = join(profile, 'engine')
-  await symlink(engine.root, root, 'junction')
-  try {
-    const executable = join(profile, 'libreoffice-kit.exe')
-    await copyFile(engine.executable, executable, constants.COPYFILE_EXCL)
-    return await run({ ...engine, root, executable, programDirectory: join(root, relative(engine.root, engine.programDirectory)) })
-  } finally { await unlink(root) }
+  const prepared = await prepareNativeEngine(engine, profile)
+  try { return await run(prepared.engine) } finally { await prepared.release() }
 }
 
 /**
  * Run one native conversion and await bounded result transport.
  * @param engine - Resolved native engine installation.
  * @param options - Validated conversion limits.
- * @param input - Private source path inside the conversion scratch directory.
+ * @param input - Owned source bytes and their format; sent directly to the native memory loader.
  * @param output - Private PDF path inside the conversion scratch directory.
  * @param profile - Conversion-owned profile directory.
  * @param fonts - Installed font files the helper may load.
@@ -105,7 +118,7 @@ export async function withNativeEngine<T>(engine: NativeEngine, profile: string,
  * @param operation - Validated output format, recalculation, and worksheet selection.
  * @throws ConversionError for a reported conversion failure, and the abort reason for cancellation.
  */
-export async function runNative(engine: NativeEngine, options: ResolvedOptions, input: string, output: string, profile: string,
+export async function runNative(engine: NativeEngine, options: ResolvedOptions, input: { bytes: Uint8Array; format: string }, output: string, profile: string,
   fonts: readonly string[], substitutions: readonly FontSubstitution[], signal: AbortSignal,
   operation: Pick<ConversionSpec, 'format' | 'recalculate' | 'sheet'> = { format: 'pdf', recalculate: false }): Promise<void> {
   signal.throwIfAborted()
@@ -114,12 +127,11 @@ export async function runNative(engine: NativeEngine, options: ResolvedOptions, 
   return withNativeEngine(engine, profile, async engine => {
     signal.throwIfAborted()
     const env = nativeEnvironment(profile, engine.programDirectory)
-    const child = spawnNative(engine.executable, ['--program-directory', engine.programDirectory, '--input-path', input,
+    const child = spawnNative(engine.executable, ['--program-directory', engine.programDirectory, '--input-bytes', String(input.bytes.byteLength), '--input-format', input.format,
       '--output-path', output, '--profile-directory', profile, '--max-output-bytes', String(options.maxOutputBytes),
       '--max-image-resolution', String(options.maxImageResolution), '--format', operation.format, '--recalculate', String(operation.recalculate),
       ...(operation.sheet === undefined ? [] : ['--sheet', operation.sheet]), ...fonts.flatMap(path => ['--font-file', path])],
     env)
-    child.stdin.end()
     let stdout = ''
     let stderr = ''
     let failure: Error | undefined
@@ -132,6 +144,8 @@ export async function runNative(engine: NativeEngine, options: ResolvedOptions, 
       if (stdout.length > 65_536) { failure ??= new Error('LibreOffice helper exceeded its response limit.'); child.kill('SIGKILL') }
     })
     child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-65_536) })
+    child.stdin.on('error', error => { failure ??= error; child.kill('SIGKILL') })
+    child.stdin.end(input.bytes)
     try {
       const code = await new Promise<number | null>((resolve, reject) => {
         child.once('error', (error) => { failure ??= error })

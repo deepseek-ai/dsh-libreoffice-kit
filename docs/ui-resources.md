@@ -1,35 +1,23 @@
 # Headless UI resource qualification
 
-Native headless installations retain only these `.ui` layouts under
-`share/config/soffice.cfg` (`Contents/Resources/config/soffice.cfg` on macOS):
+Native headless installations retain these `.ui` layouts under `share/config/soffice.cfg` (`Contents/Resources/config/soffice.cfg` on macOS), as declared by [the shared policy](../engine/ui-resource-policy.mjs):
 
-| Path | Headless consumer |
+| Path | Consumer |
 | --- | --- |
 | `modules/scalc/ui/inputbar.ui` | Calc formula bar |
 | `modules/scalc/ui/posbox.ui` | Calc name box |
 | `modules/simpress/ui/tabviewbar.ui` | Impress slide view tabs |
-| `modules/swriter/ui/annotation.ui` | Writer comments in WASM |
+| `modules/swriter/ui/annotation.ui` | Writer comments |
+| `sfx/ui/extrabutton.ui` | Information-bar action buttons |
+| `sfx/ui/infobar.ui` | Document information bars |
+| `svx/ui/selectionmenu.ui` | Native selection controls |
 | `svt/ui/scrollbars.ui` | Scrollbar adaptor |
 | `svt/ui/tabbuttons.ui` | Tab bar buttons |
 | `svt/ui/tabbuttonsmirrored.ui` | Right-to-left Calc sheet tabs |
 
-Headless conversion still constructs the Calc/Impress and shared `InterimItemWindow`
-shell views. Writer also loads `annotation.ui` for DOCX comments in WASM. Missing
-required layouts can fail document loading or make `VclBuilder` abort. RTL sheets
-construct mirrored tab controls even during headless conversion and recalculation.
-The
-shared [policy](../engine/ui-resource-policy.mjs) checks their presence. Native
-packaging removes every other `.ui` file below this root. It does not remove other
-file types or layouts outside this root. Existing toolbar, menubar and image policies still apply.
+Conversion and editing construct document views and dispatch VCL events even when no desktop window is shown. Headless Calc and Impress use their shell views, Writer loads `annotation.ui` for comments, and RTL Calc sheets construct mirrored tab controls during conversion and recalculation. Missing required layouts can fail document loading or abort an event callback. The shared [policy](../engine/ui-resource-policy.mjs) checks their presence. Native packaging removes every other `.ui` file below this root; it does not remove other file types or layouts outside the root. Toolbar, menubar and image policies apply separately.
 
-The shared WASM image also powers persistent browser reading and retains ordinary
-`.ui` layouts beyond this conversion allowlist. A 2026-09-18 editor smoke reproduced
-an abort during the first Writer event pump with the six-layout image. The same
-compiled module passed DOCX editing with the complete data image; restoring the
-ordinary layouts fixes this packaging regression. Notebookbars, toolbars, menus
-and image archives remain excluded. A conversion-only minimization result does
-not qualify removal from the reading runtime. Run `scripts/smoke-browser-preview.mjs` against
-packed archives for DOCX/XLSX/PPTX reading, selection/copy, Writer layouts and disposal before release. The rc5 SDK removal does not justify additional `.ui` pruning: ordinary VCL idle work still uses these resources.
+The shared WASM image retains ordinary `.ui` layouts beyond this native allowlist. Conversion-only minimization does not establish that a layout is unused by document event dispatch. Validate the operations that consume a resource before removing it; the native editor and commented-DOCX conversion checks exercise different dependencies.
 
 The initial five-layout policy omitted Writer comments. A real-engine test on
 2026-09-17 confirmed that a standard commented DOCX loaded with the baseline WASM
@@ -75,6 +63,8 @@ changed font metrics, word segmentation and sometimes pagination. The strict
 minimizer correctly rejected that unstable baseline before trying deletions.
 These macOS ARM64 native and direct-WASM tests do not replace matching-host native
 release qualification or Linux installation checks.
+
+`test/runtime-engine.test.mjs` includes a generated commented DOCX. The native editor suites cover document open, input, selection, layout, export and process disposal. Engine-backed tests require the built adapter and `LIBREOFFICE_RUNTIME_ENTRY`; source metadata or a skipped runtime test is not qualification evidence.
 
 ## Requalify after every Core upgrade
 

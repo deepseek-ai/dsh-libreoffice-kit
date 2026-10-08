@@ -26,3 +26,7 @@ packages/entry/lib/
 *.tsbuildinfo
 coverage/
 .DS_Store
+
+packages/native-render/prebuilds/
+packages/entry/native-render/
+packages/native-render/lib/

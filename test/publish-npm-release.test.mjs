@@ -1,4 +1,5 @@
 import { renderingEvidenceFixture } from './rendering-evidence-fixture.mjs';
+import { releaseSource } from '../scripts/release-source-tag.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ function fixture(t, changeManifest = manifest => manifest) {
   const directory = mkdtempSync(join(tmpdir(), 'kit-npm-publisher-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
   const destination = join(directory, 'npm');
-  const adapterManifest = kitManifest();
+  const adapterManifest = { ...kitManifest(), optionalDependencies: { ...Object.fromEntries(releaseTargets([]).map(platform => [`${enginePrefix}-${platform}`, engineVersion(platform)])), koffi: '3.1.1' } };
   const version = adapterManifest.version;
   const env = { GITHUB_REF: `refs/tags/${releaseTag(version)}`, GITHUB_SHA: '1'.repeat(40) };
   const platforms = releaseTargets([]);
@@ -32,16 +33,17 @@ function fixture(t, changeManifest = manifest => manifest) {
     rmSync(gzip);
     return record;
   });
-  const release = { schemaVersion: 1, version, platforms, packages, dependencies: [] };
+  const source = releaseSource(version, env.GITHUB_SHA);
+  const release = { schemaVersion: 1, version, source, platforms, packages, dependencies: [] };
   const save = (file, value) => writeFileSync(join(directory, file), `${JSON.stringify(value)}\n`);
   save('release.json', release);
   const releaseManifestSha256 = sha256(join(directory, 'release.json'));
   const adapterFile = tarballName(adapterManifest);
   writeFileSync(join(directory, adapterFile), npmFixture(adapterManifest, { 'package/lib/index.js': 'export const fixture = true;' }));
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
-  save('verification.json', { sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
-    platform, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
-    [platform === 'wasm' ? 'wasm' : 'native']: { adapter, embeddedGraphics: { pdfInEmf: true },
+  save('verification.json', { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
+    platform, source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
+    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
       rendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
@@ -182,12 +184,27 @@ test('a fully published family produces zero pending stages and no registry writ
   assert.deepEqual(result, { staged: 0, skippedPublished: 3, stages: [] });
 });
 
+test('preview releases skip identical published macOS packages and stage the remaining family', async () => {
+  const publication = { version: kitManifest().version, packages: [...releaseTargets([]).map(platform => ({
+    name: `${enginePrefix}-${platform}`, version: engineVersion(platform), path: `/temporary/${platform}.tgz`, integrity,
+  })), { name: kitManifest().name, version: kitManifest().version, path: '/temporary/entry.tgz', integrity }] };
+  const writes = [];
+  const result = await publishNpmPackages(publication, { ...quiet, tag: 'next', run(args) {
+    if (args[0] === 'view') return args[1].includes('-darwin-') ? present() : absent();
+    writes.push(args[2]);
+    return stageSuccess(args, publication);
+  } });
+  assert.deepEqual(writes, ['/temporary/win32-arm64.tgz', '/temporary/win32-x64.tgz', '/temporary/wasm.tgz', '/temporary/entry.tgz']);
+  assert.equal(result.staged, 4);
+  assert.equal(result.skippedPublished, 2);
+});
+
 test('already published WASM is retained while new native engines and the adapter are staged', async () => {
   const publication = { version: kitManifest().version, packages: [...releaseTargets([]).map(platform => ({
     name: `${enginePrefix}-${platform}`, version: platform === 'wasm' ? '0.0.0-retained' : engineVersion(platform), path: `/temporary/${platform}.tgz`, integrity,
   })), { name: kitManifest().name, version: kitManifest().version, path: '/temporary/entry.tgz', integrity }] };
   const writes = [];
-  const result = await publishNpmPackages(publication, { ...quiet, tag: 'latest', run(args) {
+  const result = await publishNpmPackages(publication, { ...quiet, tag: 'next', run(args) {
     if (args[0] === 'view') return args[1] === `${enginePrefix}-wasm@0.0.0-retained` ? present() : absent();
     writes.push(args[2]);
     return stageSuccess(args, publication);

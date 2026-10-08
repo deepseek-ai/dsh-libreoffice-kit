@@ -31,7 +31,7 @@ export interface FontFace {
   readonly italic: boolean
   readonly fixed: boolean
   readonly postscriptName: string | null
-  /** Decoded glyph ranges; absent until a match reads this face's coverage. */
+  /** Optional complete glyph ranges supplied by the metadata owner. */
   coverage?: GlyphRange[]
 }
 
@@ -198,56 +198,17 @@ function fontPaths(directories: readonly string[], maxFiles: number): string[] {
   return paths
 }
 
-function ranges(font: Font): GlyphRange[] {
-  const points = font.characterSet.filter(point => font.hasGlyphForCodePoint(point)).sort((left, right) => left - right)
-  const result: GlyphRange[] = []
-  for (const point of points) {
-    const last = result.at(-1)
-    if (last !== undefined && point <= last[1] + 1)
-      last[1] = Math.max(last[1], point)
-    else
-      result.push([point, point])
-  }
-  return result
-}
-
-/**
- * Decode glyph coverage for one parsed face.
- * @param font - The parsed physical face.
- * @returns the inclusive ranges the face renders, or none when its glyph tables reject decoding.
- */
-export function faceCoverage(font: Font): GlyphRange[] {
-  try {
-    return ranges(font)
-  }
-  catch {
-    // Lazy glyph decoding can reject damaged tables after the same font's metadata was accepted.
-    return []
-  }
-}
-
 /**
  * @param parsed - Parsed font file: one face, or a collection of faces.
  * @param face - Indexed metadata naming the face inside that file.
  * @returns the physical face the index names.
  * @throws when the file no longer provides the indexed face.
  */
-export function indexedFace(parsed: Font | FontCollection, face: Pick<FontFace, 'faceIndex' | 'postscriptName'>): Font {
+export function indexedFace(parsed: Font | Pick<FontCollection, 'fonts'>, face: Pick<FontFace, 'faceIndex' | 'postscriptName'>): Font {
   const font = 'fonts' in parsed ? parsed.fonts[face.faceIndex] : parsed
   if (font === undefined || font.postscriptName !== face.postscriptName)
     throw new Error('The indexed font face is no longer available; recreate the converter.')
   return font
-}
-
-function covers(face: FontFace, points: readonly number[]): number[] {
-  if (points.length === 0)
-    return []
-  if (face.coverage === undefined) {
-    const parsed = create(readFont(face))
-    face.coverage = faceCoverage(indexedFace(parsed, face))
-  }
-  const coverage = face.coverage
-  return points.filter(point => coverage.some(([first, last]) => point >= first && point <= last))
 }
 
 /**
@@ -369,6 +330,8 @@ export function indexSystemFonts(options: FontIndexOptions, previous: ReadonlyMa
 export class SystemFontCatalog {
   private readonly options: SystemFontCatalogOptions
   private readonly faces: FontFace[]
+  private readonly queried = new Map<FontFace, Map<number, boolean>>()
+  private readonly byFile = new Map<string, FontFace[]>()
 
   /**
      * @param options - Host metadata snapshot and fallback families.
@@ -376,6 +339,11 @@ export class SystemFontCatalog {
   constructor(options: SystemFontCatalogOptions) {
     this.options = options
     this.faces = options.faces.map(face => ({ ...face }))
+    for (const face of this.faces) {
+      const members = this.byFile.get(face.path) ?? []
+      members.push(face)
+      this.byFile.set(face.path, members)
+    }
   }
   /**
      * Find installed faces covering the requested family or missing characters.
@@ -413,7 +381,32 @@ export class SystemFontCatalog {
     const files = new Set()
     for (const { face } of ranked) {
       signal.throwIfAborted()
-      const covered = covers(face, [...missing])
+      let covered: number[]
+      if (face.coverage !== undefined) {
+        const coverage = face.coverage
+        covered = [...missing].filter(point => coverage.some(([first, last]) => point >= first && point <= last))
+      } else {
+        let known = this.queried.get(face)
+        if (known === undefined) { known = new Map(); this.queried.set(face, known) }
+        const unknown = [...missing].filter(point => !known.has(point))
+        if (unknown.length > 0) {
+          const parsed = create(readFont(face))
+          const collection = 'fonts' in parsed ? { fonts: parsed.fonts } : parsed
+          // Collection faces share the same bytes; query them before releasing this file.
+          for (const member of this.byFile.get(face.path)!) {
+            let answers = this.queried.get(member)
+            if (answers === undefined) { answers = new Map(); this.queried.set(member, answers) }
+            const font = indexedFace(collection, member)
+            try {
+              for (const point of unknown) answers.set(point, font.hasGlyphForCodePoint(point))
+            } catch {
+              // Lazy glyph tables can be damaged after metadata decoding succeeds.
+              for (const point of unknown) answers.set(point, false)
+            }
+          }
+        }
+        covered = [...missing].filter(point => known.get(point))
+      }
       if (missing.size > 0 && covered.length === 0)
         continue
       if (!files.has(face.path)) {

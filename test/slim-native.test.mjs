@@ -192,6 +192,7 @@ test(`${platform} static payload keeps required layouts while dropping editing a
   const ui = `${resources}/config/soffice.cfg`;
   put(`${program}/fundamentalrc`, 'runtime');
   for (const file of requiredUiResources) put(`${ui}/${file}`, 'required layout');
+  put(`${ui}/sfx/ui/extrabutton.ui`, 'required layout');
   const removed = ['autocorr/example.dat', 'autotext/example.bau', 'wordbook/example.dic',
     'shell/donate.png', 'palette/standard.sob', 'config/soffice.cfg/cui/ui/password.ui'];
   for (const file of removed) put(`${resources}/${file}`, 'unused');
@@ -200,8 +201,12 @@ test(`${platform} static payload keeps required layouts while dropping editing a
   pruneNativePayload(directory, platform, program, { staticLibraries: true });
   for (const file of removed) assert.ok(!existsSync(join(directory, resources, file)));
   for (const file of requiredUiResources) assert.equal(readFileSync(join(directory, ui, file), 'utf8'), 'required layout');
+  assert.equal(readFileSync(join(directory, ui, 'sfx/ui/extrabutton.ui'), 'utf8'), 'required layout');
   assert.equal(readFileSync(join(directory, ui, 'simpress/effects.xml'), 'utf8'), 'drawing effects');
   assert.equal(readFileSync(join(directory, resources, 'palette/standard.soc'), 'utf8'), 'colors');
+  rmSync(join(directory, ui, 'sfx/ui/extrabutton.ui'));
+  assert.throws(() => pruneNativePayload(directory, platform, program, { staticLibraries: true }),
+    /Missing required headless UI resource: sfx\/ui\/extrabutton\.ui/);
 });
 
 }

@@ -303,11 +303,8 @@ function createConverterWith(resolvedOptions: ReturnType<typeof resolveOptions>,
       output = await open(request.outputPath, 'wx', 0o600)
       const sourceBytes = await readBounded(request.inputPath, resolvedOptions.maxInputBytes, stopped, 'input')
       scratch = await mkdtemp(join(tmpdir(), 'libreoffice-kit-'))
-      const inputPath = join(scratch, `document.${extension}`)
-      const input = await open(inputPath, 'wx', 0o600)
-      try { await input.writeFile(sourceBytes) } finally { await input.close() }
       const fonts = await snapshot(stopped)
-      const result = await runWorker({ inputPath, extension, operation: request, options: resolvedOptions, engine, scratch,
+      const result = await runWorker({ bytes: sourceBytes, extension, operation: request, options: resolvedOptions, engine, scratch,
         fontFaces: fonts.faces, fontCache: [...shared.fontCache.values()] }, stopped,
       entries => mergeCache(fonts.generation, entries))
       if ('images' in result) throw new ConversionError('failed', 'Conversion worker returned an image batch for an export request.')
@@ -319,7 +316,7 @@ function createConverterWith(resolvedOptions: ReturnType<typeof resolveOptions>,
         const profile = join(scratch, 'profile')
         await mkdir(profile, { mode: 0o700 })
         const path = join(scratch, `output.${format}`)
-        await runNative(native, resolvedOptions, inputPath, path, profile, result.fonts, result.substitutions, stopped, request)
+        await runNative(native, resolvedOptions, { bytes: sourceBytes, format: extension }, path, profile, result.fonts, result.substitutions, stopped, request)
         bytes = await readBounded(path, resolvedOptions.maxOutputBytes, stopped, 'output')
       }
       validateOutput(bytes, format)
@@ -365,17 +362,15 @@ function createConverterWith(resolvedOptions: ReturnType<typeof resolveOptions>,
       owned = true
       const source = await readBounded(request.inputPath, resolvedOptions.maxInputBytes, stopped, 'input')
       scratch = await mkdtemp(join(tmpdir(), 'libreoffice-kit-images-'))
-      const inputPath = join(scratch, `document.${request.extension}`)
-      await writeFile(inputPath, source, { flag: 'wx', mode: 0o600 })
       const fonts = await snapshot(stopped)
-      const result = await runWorker({ inputPath, extension: request.extension, operation: request, options: resolvedOptions,
+      const result = await runWorker({ bytes: source, extension: request.extension, operation: request, options: resolvedOptions,
         engine, scratch, fontFaces: fonts.faces, fontCache: [...shared.fontCache.values()] }, stopped,
       entries => mergeCache(fonts.generation, entries))
       let images: RenderImagesResult
       if ('images' in result) images = result.images
       else if ('fonts' in result) {
         const profile = join(scratch, 'profile')
-        images = await renderImagesWithNative({ engine: engine as NativeEngine, options: resolvedOptions, inputPath,
+        images = await renderImagesWithNative({ engine: engine as NativeEngine, options: resolvedOptions,
           source, scratch, profile, fonts: result.fonts, substitutions: result.substitutions,
           missingFonts: result.missingFonts, operation: request, signal: stopped })
       } else throw new ConversionError('failed', 'Image worker did not return its manifest.')

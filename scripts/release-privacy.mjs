@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { auditBytes, auditNpmArchive, privacyOptions } from './publication-privacy.mjs';
 import { materializeEngineArchive } from './engine-archive.mjs';
-import { isMain, kitManifest, readJson, tarballName } from './platform-matrix.mjs';
+import { isMain, kitPackageName, readJson, tarballName } from './platform-matrix.mjs';
 
 export function auditReleaseCandidate(directory, release, options = privacyOptions(), { target = 'github' } = {}) {
   const work = mkdtempSync(join(tmpdir(), 'kit-publication-audit-'));
@@ -20,9 +20,9 @@ export function auditReleaseCandidate(directory, release, options = privacyOptio
       if (checked.manifest.name !== record.name || checked.manifest.version !== record.version) throw new Error('Audited engine identity differs from release');
       return { name: record.name, files: checked.files };
     }));
-    packages.push(inspect(kitManifest().name, () => {
-      const adapter = auditNpmArchive(join(directory, tarballName(kitManifest())), options);
-      if (adapter.manifest.name !== kitManifest().name || adapter.manifest.version !== kitManifest().version) throw new Error('Audited adapter identity differs from release');
+    packages.push(inspect(kitPackageName, () => {
+      const adapter = auditNpmArchive(join(directory, tarballName({ name: kitPackageName, version: release.version })), options);
+      if (adapter.manifest.name !== kitPackageName || adapter.manifest.version !== release.version) throw new Error('Audited adapter identity differs from release');
       return { name: adapter.manifest.name, files: adapter.files };
     }));
     // These receipts are GitHub assets, not npm package contents. Their integrity

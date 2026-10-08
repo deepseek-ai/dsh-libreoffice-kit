@@ -1,10 +1,11 @@
 import { fontFileIdentity } from '../src/font-file-identity.ts'
 import { expect, it, vi } from 'vitest'
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import * as filesystem from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, extname } from 'node:path'
 import {
-  absent, faceCoverage, faceMetrics, fontFamilyPriority, indexSystemFonts, indexedFace, normalize, readFont,
+  absent, faceMetrics, fontFamilyPriority, indexSystemFonts, indexedFace, normalize, readFont,
   mobileAssetFontDirectories, systemFontDirectories, SystemFontCatalog,
 } from '../src/fonts.ts'
 import type { FontFace, FontMatchRequest } from '../src/fonts.ts'
@@ -12,6 +13,15 @@ import type { Font } from 'fontkit'
 import { createFontLoader, memoryFontConfig, preloadFonts } from '../src/font-loader.ts'
 import { officeFontFace, officeFontFiles } from '../src/office-fonts.ts'
 import { resolveOptions } from '../src/options.ts'
+
+vi.mock('node:fs', async importOriginal => ({ ...await importOriginal<typeof import('node:fs')>() }))
+
+/** Filesystem error propagation does not require permission to create Windows symlinks. */
+function withTraversalFailure(method: 'statSync' | 'readdirSync', body: () => void): void {
+  const failure = Object.assign(new Error('ELOOP'), { code: 'ELOOP' })
+  const spy = vi.spyOn(filesystem, method).mockImplementation(() => { throw failure })
+  try { body() } finally { spy.mockRestore() }
+}
 
 function fontFace(family: string, characters: string, overrides: Partial<FontFace> = {}): FontFace {
   const coverage = Array.from(characters, character => [character.codePointAt(0) ?? 0, character.codePointAt(0) ?? 0] as [number, number])
@@ -168,9 +178,9 @@ it('propagates unexpected Office font traversal failures', () => {
     const applications = join(home, 'Applications')
     const parent = join(applications, 'Microsoft Word.app/Contents/Resources')
     mkdirSync(parent, { recursive: true })
-    const loop = join(parent, 'DFonts')
-    symlinkSync(loop, loop)
-    expect(() => officeFontFiles('darwin', home, {}, [applications])).toThrow(/ELOOP/)
+    withTraversalFailure('statSync', () => {
+      expect(() => officeFontFiles('darwin', home, {}, [applications])).toThrow(/ELOOP/)
+    })
   })
 })
 
@@ -178,9 +188,9 @@ it('propagates unexpected Office cloud cache traversal failures', () => {
   withTemporaryDirectory((home) => {
     const parent = join(home, 'Library/Group Containers/UBF8T346G9.Office')
     mkdirSync(parent, { recursive: true })
-    const loop = join(parent, 'FontCache')
-    symlinkSync(loop, loop)
-    expect(() => officeFontFiles('darwin', home, {}, [])).toThrow(/ELOOP/)
+    withTraversalFailure('readdirSync', () => {
+      expect(() => officeFontFiles('darwin', home, {}, [])).toThrow(/ELOOP/)
+    })
   })
 })
 
@@ -196,9 +206,9 @@ it('macOS mobile font assets are discovered and sorted by name', () => {
       .toEqual(['com_apple_MobileAsset_Font2', 'com_apple_MobileAsset_Font5', 'com_apple_MobileAsset_Font7'])
     expect(mobileAssetFontDirectories(join(root, 'absent'))).toEqual([])
     const loop = join(root, 'loop')
-    symlinkSync(loop, loop)
-    expect(() => mobileAssetFontDirectories(loop)).toThrow(/ELOOP/)
-    rmSync(loop)
+    withTraversalFailure('readdirSync', () => {
+      expect(() => mobileAssetFontDirectories(loop)).toThrow(/ELOOP/)
+    })
   })
 })
 
@@ -215,10 +225,13 @@ it('known-absent filesystem failures are the only ones a font source tolerates',
 it('unreadable, missing, and non-font sources are skipped while real failures propagate', () => {
   withTemporaryDirectory((root) => {
     const loop = join(root, 'loop')
-    symlinkSync(loop, loop)
-    expect(() => indexSystemFonts({ directories: [loop], maxFiles: 1, maxFileBytes: 1 })).toThrow(/ELOOP/)
-    // The self-referencing link survives only until this assertion; it cannot be removed recursively.
-    rmSync(loop)
+    mkdirSync(loop)
+    withTraversalFailure('statSync', () => {
+      expect(() => indexSystemFonts({ directories: [loop], maxFiles: 1, maxFileBytes: 1 })).toThrow(/ELOOP/)
+    })
+    withTraversalFailure('readdirSync', () => {
+      expect(() => indexSystemFonts({ directories: [loop], maxFiles: 1, maxFileBytes: 1 })).toThrow(/ELOOP/)
+    })
     expect(indexSystemFonts({ directories: [join(root, 'missing')], maxFiles: 1, maxFileBytes: 1 })).toEqual([])
     const parsed = join(root, 'not-a-font.ttf')
     writeFileSync(parsed, 'this is not a font')
@@ -227,17 +240,16 @@ it('unreadable, missing, and non-font sources are skipped while real failures pr
     expect(indexSystemFonts({ directories: [root], maxFiles: 4, maxFileBytes: 4 })).toEqual([])
     const nested = join(root, 'nested')
     mkdirSync(nested)
-    symlinkSync(parsed, join(nested, 'link.ttf'))
+    symlinkSync(root, join(nested, 'link'), 'junction')
     expect(indexSystemFonts({ directories: [nested], maxFiles: 4, maxFileBytes: 1024 })).toEqual([])
   })
 })
 
-it('VCL metrics default for faces without OS/2 or post tables and glyph decoding can reject', () => {
+it('VCL metrics default for faces without OS/2 or post tables', () => {
   expect(faceMetrics({ 'OS/2': undefined, post: undefined })).toEqual({ weight: 400, width: 5, fixed: false })
   expect(faceMetrics({ 'OS/2': { usWeightClass: 700, usWidthClass: 3 }, post: { isFixedPitch: 1 } }))
     .toEqual({ weight: 700, width: 3, fixed: true })
-  const damaged = { characterSet: [65], hasGlyphForCodePoint: () => { throw new Error('damaged cmap') } } as unknown as Font
-  expect(faceCoverage(damaged)).toEqual([])
+
 })
 
 it('regional priority prefers the requested writing system and stays neutral otherwise', () => {
@@ -317,7 +329,7 @@ it('glyph coverage decodes from a parsed face and deduplicates shared files', { 
   const catalog = new SystemFontCatalog({ faces: [decoded], fallbackFamilies: [] })
   const matched = catalog.match(fontMatchRequest({ family: available.family, codePoints: [65] }), new AbortController().signal)
   expect(matched.fonts).toHaveLength(1)
-  expect(matched.fonts[0]?.coverage?.length).toBeGreaterThan(0)
+  expect(matched.fonts[0]?.coverage).toBeUndefined()
   const shared = { ...decoded, coverage: [[65, 65]] as [number, number][] }
   const second = { ...shared, coverage: [[66, 66]] as [number, number][], faceIndex: 1 }
   const deduplicated = new SystemFontCatalog({ faces: [shared, second], fallbackFamilies: [] })

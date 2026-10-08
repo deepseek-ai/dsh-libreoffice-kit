@@ -22,7 +22,8 @@ export function verifyKitMetadata(manifest, packed = false, nativeTargets) {
   assert(manifest.dependencies?.[wasmName] === undefined, 'The WASM engine must be optional');
   const expected = (nativeTargets ?? kitNativeTargets(packed ? kitManifest() : manifest))
     .map((target) => `${enginePrefix}-${target}`).concat(wasmName).sort();
-  assert(JSON.stringify(Object.keys(manifest.optionalDependencies ?? {}).sort()) === JSON.stringify(expected), 'Optional dependency matrix is incomplete');
+  assert(JSON.stringify(Object.keys(manifest.optionalDependencies ?? {}).sort()) === JSON.stringify([...expected, 'koffi'].sort()), 'Optional dependency matrix is incomplete');
+  assert(manifest.optionalDependencies.koffi === '3.1.1' && manifest.dependencies?.koffi === undefined, 'Windows Office requires optional koffi 3.1.1');
   for (const name of expected) {
     const declared = packed ? engineVersion(name.slice(enginePrefix.length + 1)) : 'workspace:*';
     assert(manifest.optionalDependencies[name] === declared, 'Optional engine dependency ranges must equal the declared platform version');

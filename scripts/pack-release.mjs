@@ -7,6 +7,7 @@ import { npm, scratch } from './pack-utils.mjs';
 import { isMain, kitDirectory, readJson, releaseTargets, root, tarballName } from './platform-matrix.mjs';
 import { packDependencies } from './pack-dependencies.mjs';
 import { packEngineArchive } from './engine-archive.mjs';
+import { releaseSource } from './release-source-tag.mjs';
 
 /** Copy declared payloads and package metadata without modifying the source package. */
 export function stagePackage(dir, destination, manifest) {
@@ -22,8 +23,10 @@ export function stagePackage(dir, destination, manifest) {
  * @param repo - Engine workspace root.
  * @returns the release manifest written to `release.json`.
  */
-export function packRelease(destination, platforms, repo = root) {
+export function packRelease(destination, platforms, repo = root, env = process.env) {
   const checked = verifyRelease({ repo, platforms });
+  const source = releaseSource(checked.version, env.GITHUB_SHA,
+    env.LIBREOFFICE_KIT_RELEASE_PR === undefined ? undefined : Number(env.LIBREOFFICE_KIT_RELEASE_PR));
   mkdirSync(destination, { recursive: true });
   assert(readdirSync(destination).length === 0, 'Pack destination must be empty; existing artifacts are never overwritten');
   const work = scratch('pack-release-');
@@ -38,7 +41,7 @@ export function packRelease(destination, platforms, repo = root) {
       rmSync(gzip);
     }
     const dependencies = packDependencies(kitDirectory(repo), join(destination, 'dependencies'), work);
-    const result = { schemaVersion: 1, version: checked.version, platforms, packages, dependencies };
+    const result = { schemaVersion: 1, version: checked.version, source, platforms, packages, dependencies };
     writeFileSync(join(destination, 'release.json'), `${JSON.stringify(result, null, 2)}\n`);
     writeFileSync(join(destination, 'publish-order.txt'), `${packages.map((entry) => entry.file).join('\n')}\n`);
     return result;

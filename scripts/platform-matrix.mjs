@@ -1,5 +1,5 @@
 /** Package metadata shared by release tooling; runtime selection belongs to the adapter package. */
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -58,13 +58,10 @@ export function releaseAssetUrl(version, file) {
 
 /** Return the complete declared matrix, including targets without built assets. */
 export function packageMatrix(repo = root) {
-  return readdirSync(join(repo, 'packages'), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name !== 'entry')
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((entry) => {
-      const dir = join(repo, 'packages', entry.name);
-      return { dir, manifest: readJson(join(dir, 'package.json')), prebuild: readJson(join(dir, 'prebuilds.json')) };
-    });
+  return [...Object.keys(targets), 'wasm'].sort().map((platform) => {
+    const dir = join(repo, 'packages', platform);
+    return { dir, manifest: readJson(join(dir, 'package.json')), prebuild: readJson(join(dir, 'prebuilds.json')) };
+  });
 }
 
 /** An unrecognized Linux libc is deliberately not treated as glibc. */
@@ -77,7 +74,7 @@ export function hostTarget(platform = process.platform, arch = process.arch, rep
 
 /** The adapter declares released native packages; targets also contains unfinished build recipes. */
 export function kitNativeTargets(manifest) {
-  return Object.keys(manifest.optionalDependencies ?? {}).filter(name => name !== wasmName).map((name) => {
+  return Object.keys(manifest.optionalDependencies ?? {}).filter(name => name !== wasmName && name !== 'koffi').map((name) => {
     const platform = name.slice(enginePrefix.length + 1);
     if (!name.startsWith(`${enginePrefix}-`) || !Object.hasOwn(targets, platform)) throw new Error(`Unknown native optional dependency: ${name}`);
     return platform;

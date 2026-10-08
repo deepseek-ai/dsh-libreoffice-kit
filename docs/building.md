@@ -19,7 +19,7 @@ or download an engine.
   be loaded into the current build process. Override `LIBREOFFICE_KIT_CYGWIN`,
   `LIBREOFFICE_KIT_MAKE`, and `LIBREOFFICE_KIT_VISUAL_STUDIO` when required.
 - macOS: select a full Xcode installation and install GNU Make, pkg-config,
-  autoconf, automake, libtool, gperf, bison, flex, gettext, Ninja, nasm and Python.
+  autoconf, automake, libtool, gperf, bison, flex, gettext, CMake, Ninja, nasm and Python.
   Match the host architecture to the target, or use the recipe's explicit,
   supported cross-compilation option. Confirm tool versions against the pinned Core.
 - WASM: `scripts/checkout-wasm.mjs` prepares the pinned Core and Emscripten SDK.
@@ -58,10 +58,21 @@ before relying on this behavior in a release. Cover default and saved printer
 settings, fresh process starts, PDF export, and Writer/Calc/Impress image rendering.
 Keep adapter-level workarounds while compatible older engines still need them.
 
+Native memory loading is implemented by `0089-native-memory-document-load.patch`. It reuses LibreOfficeKit initialization with an owning, seekable UNO sequence stream; the helper reads the bounded binary stdin prefix before accepting editor or raster commands. Public adapter ownership tests reject loading-only document copies, and shared-output qualification opens its document from bytes before comparing tile mosaics and slideshow frames. Save/export files and Core repair/storage temporaries are outside this loading guarantee.
+
+## Native Graphite dependencies
+
+Desktop native builds compile Graphite into the pinned Core Skia library. `scripts/build-native.mjs` builds Dawn from `packages/native-render/webgpu-dependencies.json`, installs headers and static libraries under the selected build directory's `dsh-webgpu`, and passes them to gbuild. The shared SDK sources are maintained in `packages/native-render`; building does not require a neighboring application checkout. Windows needs CMake and Ninja in addition to its native Core toolchain, Python and Cygwin. Dependency compilation occurs during the engine build, never during installation or document opening.
+
+Staging verifies SDK source hashes and Dawn artifact hashes, then includes `sources/webgpu-build.json`, corresponding source recipes and dependency licenses in the native package. Windows gbuild receives native drive paths with forward slashes for Dawn headers and libraries. Core links Dawn's `onecore_apiset` dependency for shared-fence handle comparisons, and Dawn uses the system FXC compiler without requesting optional shader-f16 or subgroup features. Build and consume these static archives with a compatible MSVC toolset, linker and runtime; retain compiler and SDK versions with build evidence.
+
+macOS x64 can be cross-built on ARM64 with `--cross`; Windows ARM64 cross-builds require the corresponding MSVC developer environment. A successful cross build establishes artifact generation and binary architecture, not runtime behavior on the target. Qualify the transferred package on the matching architecture. Linux native development builds remain raster-only and reject Graphite initialization.
+
 ## Validate and package
 
 Run `pnpm verify:metadata`, `pnpm test`, and `pnpm test:packaging` for source checks.
-Build the adapter with `pnpm build:adapter`. Engine-backed tests additionally need
+Native installed-package qualification runs `test/runtime-mixed-entries.test.mjs` in both initialization orders, covering conversion and native preview within one process. It also runs `test/runtime-editor-background.test.mjs`. Its receipt requires `backgroundPreview: true`: painting other presentation parts must preserve the active part, selected objects, content revision and active-page pixels; subsequent page navigation, viewport updates and selection must complete on the primary view.
+Run `pnpm test:presentation:coverage` for the browser/Electron implementation tests. Build the adapter with `pnpm build:adapter`. Engine-backed tests additionally need
 `LIBREOFFICE_RUNTIME_ENTRY` pointing to the built adapter and an installed matching
 engine. A metadata declaration alone does not qualify an engine.
 
@@ -88,6 +99,14 @@ colored fixture regions and their positions with `test/runtime-engine.test.mjs`;
 nonempty PNG output alone does not detect enlarged, clipped content. The worker's
 restricted token, process protocol, and requested output DPI remain unchanged.
 
+Ganesh and Graphite qualification additionally need a matching macOS or Windows hardware GPU. Check shared Writer, Calc and Impress output against independent raster reference images, including selection, edits, save/reopen, nonzero tile origins, different pixel ratios, translucent assets and animated playback. Record final-target snapshot/readback counters separately from internal bitmap operations. Compilation, metadata checks and CPU conversion tests do not establish GPU interoperability or absence of readback.
+
+Shared-output qualification compares four adjacent tiles with one render of the same rectangle at DPR 1, DPR 2 and 125% zoom. It retains both images and rejects displaced or repeated regions; edge rounding is limited to a mean absolute channel difference of 0.1 and at most 0.1% of channels differing by more than 16. The macOS observer also samples visible windows owned by the engine every 25 milliseconds throughout document loading, editing and slideshow playback; any observed native window fails qualification.
+
+Set `LIBREOFFICE_SHARED_BACKEND=ganesh` to qualify Ganesh GPU copies, final-surface readbacks and bitmap-extraction counters; the default qualifies Graphite direct targets. The Ganesh shared/CPU comparison permits at most one RGB byte value of sampler rounding and requires identical alpha; reports retain the exact differing-pixel count and maximum difference. Independent Raster document extents may differ from Ganesh by at most 15 twips (one 96-DPI pixel); each report records both extents. Graphite retains byte-exact shared/CPU comparison and identical document extents. `node --import tsx/esm scripts/verify-graphite-shared.mjs <sdk-root> <native-package> <output-parent> <node-include> [case]` exercises these shared targets and checks presentation streams before input, while paused, and after the final animation frame. Omit the optional case name for complete qualification. Each static interval lasts ten seconds and must publish zero frames; the same run checks stream restart, retained-frame backpressure and unconditional explicit frame requests. Sprite cases use the native stream to advance the animation independently of observer readback and retain ordered samples plus final idle checks. On Windows, set `DSH_RENDER_DISPLAY_ADAPTER` to the observed receiver GPU LUID and `DSH_NODE_LIB` to the matching Node import library. The test builds the SDK's mutex-aware `test/texture-inspector.cc` as an in-process Node addon. macOS builds the repository's read-only IOSurface observer. Both addons require matching Node headers and sample without starting a process for each frame. Both readers require the receiver frame to remain retained until the synchronous read finishes. Their blocking readback measures functionality, and Node request-to-receiver timings include observer overhead. Desktop pixels, display latency, receiver CPU and PCIe traffic require separate hardware observation.
+
+Exercise simultaneous producers, retained-frame backpressure, independent credit release, producer exit with a displayed frame and continued peer rendering. Release retained receiver frames by `deliveryId`; `frameId` identifies the producer's frame sequence. Device-loss recovery must verify the explicit raster replacement and preservation of accepted edits; terminating a document process does not exercise that path. Keep the exact source, engine, SDK and toolchain identities with observations. Frontend import, composition and display timing require their own measurements, and evidence from another helper or source revision cannot qualify these bytes.
+
 Use the workspace's `release:pack`, `release:verify-packed-install`, and
 `release:audit` commands on prepared candidate directories. Check each declared
 engine on a matching host, using the exact bytes that will be distributed. Preserve
@@ -102,44 +121,22 @@ provisioning or account-specific dispatch rules.
 
 ## Upload manually built candidates and stage npm packages
 
-Build Windows x64 and ARM64 on a Windows x64 host, and macOS ARM64 and x64 on an
-Apple Silicon host. Pass `--cross` for each non-host architecture and keep their
-build directories separate. Build WASM on a Linux host with the pinned Emscripten
-SDK. Cross-compilation still requires runtime qualification on the target
-architecture; compilation alone is not a conversion or rendering result.
+Stable versions must identify a commit in `master`. A prerelease version may identify the current head of one open PR whose head and base repositories are both `deepseek-harness/libreoffice-kit`; draft PRs are eligible. A closed PR, fork, moved head, conflicting tag, or package version different from the tag rejects publication. Record the repository, full commit, version, tag and optional PR number in `release.json.source`; every host receipt and `npm-publication.json` retains that identity. `node scripts/release-source-tag.mjs <tag> [--pull-request <number>]` verifies it through read-only GitHub requests.
 
-Collect the staged engines with `scripts/archive-engine.mjs` and
-`scripts/restore-artifacts.mjs`, then pack one complete candidate with
-`pnpm release:pack <candidate-directory>`. Pack the built Node adapter into the
-same candidate directory. Run `scripts/verify-release-host.mjs` on each matching
-host (with `--wasm-only` for Linux), using the candidate's source commit as
-`GITHUB_SHA`. `scripts/collect-release-evidence.mjs` joins the receipts only when
-every host tested the same candidate and adapter bytes.
+Build Windows x64 and ARM64 on a Windows host, macOS ARM64 and x64 on an Apple Silicon host, and WASM on a Linux host with the pinned Emscripten SDK. Pass `--cross` for non-host architectures and use separate build and WebGPU-cache directories. Set an explicit `--jobs` count; when using all available CPU cores, run the two architectures sequentially on each host. A cross-build requires matching-architecture runtime qualification.
 
-The workspace installs optional dependencies for Windows, macOS and Linux on
-x64 and ARM64. Pack this complete dependency closure once; each offline host
-installs only the binaries matching its OS and Node architecture. After changing
-`supportedArchitectures` in an existing checkout, use
-`pnpm install --ignore-scripts --frozen-lockfile --optimistic-repeat-install=false`
-to refresh its installed optional packages before packing.
+Build the four native-render targets from the same commit before packing the Node adapter. The adapter includes all four addons, producer static libraries, SDK metadata, headers and declared sources under `native-render/`. Its version and SDK receipts use the Kit version. `build:adapter` builds JavaScript and stages available SDK artifacts; its package `prepack` requires the complete four-platform set. Ordinary source CI checks built exports without creating a partial npm package. SDK compilation is separate from the Core recipes; SDK checks do not start a Core build.
 
-For qualification on hosted target machines, attach the candidate engines, adapter,
-`release.json`, and a `dependencies.tar.gz` containing the `dependencies/` directory
-to a candidate GitHub Release on its source commit. Dispatch **LibreOffice Kit
-checks** on `master` with `candidate_tag`. The five runtime jobs verify GitHub's
-asset digests and run the offline installation checks; their Actions artifacts
-contain the receipts and rendered images. These jobs consume prebuilt engines.
+Collect the staged engines with `scripts/archive-engine.mjs` and `scripts/restore-artifacts.mjs`. Set `GITHUB_SHA` to the full candidate commit and, for a PR prerelease, `LIBREOFFICE_KIT_RELEASE_PR` to its PR number before `pnpm release:pack <candidate-directory>`. Pack the built Node adapter into the same directory. The workspace installs optional dependencies for Windows, macOS and Linux on x64 and ARM64; pack this complete dependency closure once. After changing `supportedArchitectures`, refresh an existing installation with `pnpm install --ignore-scripts --frozen-lockfile --optimistic-repeat-install=false`.
 
-Create the matching `libreoffice-kit-v<version>` source tag on a commit in
-`master`. With `GITHUB_REF` naming that tag and `GITHUB_SHA` naming its commit,
-run `pnpm release:publish <candidate-directory> --validate-only` before uploading,
-then `pnpm release:publish <candidate-directory> --publish` to attach the
-archives, checksums and qualification records to GitHub Releases. Publication
-audits the packages for credentials and private machine paths.
+Create the matching `libreoffice-kit-v<version>` tag without moving an existing tag. Verify the source with `release-source-tag.mjs`, then manually attach the candidate engine `.tar.xz` archives, complete adapter `.tgz`, `release.json`, and a `dependencies.tar.gz` containing `dependencies/` to a GitHub Release at that commit. Prerelease versions require a GitHub prerelease. Existing same-named assets with different bytes must not be replaced. No build or upload workflow is needed.
 
-Dispatch **LibreOffice Kit stage npm** on `master` with that `release_tag` and
-the desired `dist_tag`. The workflow checks the tag's ancestry and each GitHub
-asset digest, revalidates the complete family's runtime receipts, derives npm
-archives from the uploaded installation bytes, and stages them through npm OIDC.
-It uploads the staging receipts as an Actions artifact. A maintainer must approve
-the staged packages on npm before the versions become available to consumers.
+Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. The macOS x64 candidate job uses the `candidate_macos_x64_runner` JSON labels (default `["self-hosted", "macOS", "libreoffice-kit-native-macos"]`) to select a hardware-GPU host with Rosetta; it installs and executes x64 Node and Electron runtimes. The Intel hosted worker lacks a usable GPU for shared-texture presentation; ARM64 remains on the hosted macOS worker. Windows x64 uses the `candidate_windows_x64_runner` JSON labels (default `["self-hosted", "Windows", "X64", "libreoffice-kit-native-windows"]`) on an interactive hardware-GPU desktop; the hosted Windows ARM64 job retains its desktop preparation. Register short-lived runners on the local qualification hosts and remove them after the jobs complete. Its existing five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. Native hosts additionally consume the installed native-render API, verify no-engine communication and shutdown, and run the serialized transport, producer, Worker, timeout and credit tests, plus the installed browser/Main/sandboxed-preload shared-texture presentation chain. Windows retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
+
+Qualification receipts require normal lifecycle installation, a compiler-free executable path, and preserved optional-dependency selection. The SDK-only installation declares only Kit and omits optional dependencies.
+
+Run `scripts/verify-release-host.mjs` on matching local hosts as well (`--wasm-only` on Linux), with the candidate commit as `GITHUB_SHA` and the Node headers, Windows import library and Electron test dependency required by the SDK fixtures. Download the successful host receipts and run `scripts/collect-release-evidence.mjs` only when all five receipts identify the same source, candidate and adapter bytes. The receipts establish their executed engine and SDK checks; Web/Desktop product acceptance and display measurements are recorded separately.
+
+With `GITHUB_REF=refs/tags/libreoffice-kit-v<version>` and the candidate `GITHUB_SHA`, run `pnpm release:publish <candidate-directory> --validate-only`, then `--publish` to attach checksums and qualification records. `pnpm release:prepare-npm <candidate-directory> <new-output-directory>` derives the standard engine `.tgz` files from that qualified candidate and copies the unchanged adapter archive. Upload those tarballs and `npm-publication.json` to the same Release without replacing existing assets. Application tests download these exact assets, verify the external manifest digest, source identity, `releaseManifestSha256`, and every package size/hash, then install from their local cache. Qualification of a different source, archive or package version does not cover them.
+
+npm staging is a separate action. When requested, dispatch **LibreOffice Kit stage npm** on `master` with `release_tag` and the intended `dist_tag`. The workflow runs publication tools from its trusted master commit; it reads candidate manifests and archives as data and never checks out or executes an unmerged PR's scripts with OIDC credentials. The same stable/master and prerelease/open-PR policy applies. It rechecks tag/PR identity before staging the complete qualified family through npm OIDC. A maintainer must approve the returned npm stages before the packages become public. A request limited to GitHub candidates or application testing stops before this npm action.

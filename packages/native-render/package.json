@@ -1,0 +1,34 @@
+{
+  "name": "@deepseek-ai/libreoffice-kit-native-render-source",
+  "version": "0.2.0-alpha5",
+  "description": "Native rendering sources and tests for LibreOffice Kit",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    },
+    "./sdk": "./sdk.json",
+    "./verify": {
+      "types": "./verify.d.mts",
+      "import": "./verify.mjs"
+    }
+  },
+  "scripts": {
+    "build:native": "node scripts/build.mjs",
+    "test": "node --test --test-concurrency=1 test/transport.test.mjs test/c-consumer.test.mjs test/node-producer.test.mjs test/receiver-fault.test.mjs test/stream-engine.test.mjs test/relay-credit.test.mjs test/keyed-producer.test.mjs",
+    "build:js": "node scripts/build-js.mjs",
+    "test:verify": "node --test test/verify.test.mjs test/source-identity.test.mjs test/packed-contract.test.mjs",
+    "test:installed-presentation": "node --test test/installed-presentation.test.mjs"
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "electron": "^44.0.0",
+    "typescript": "^6.0.3"
+  }
+}
