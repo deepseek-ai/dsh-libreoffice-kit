@@ -1,6 +1,6 @@
 /** Executed after copying into the isolated installed consumer. */
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -13,6 +13,11 @@ import { renderOfficeCliContent, renderOfficeContent, verifyFontCacheContent } f
 
 import { verifyMissingWorksheet } from './test/runtime-worksheet.mjs';
 import { runInstalledCliFuzz } from './test/runtime-cli-fuzz.mjs';
+
+const consumer = process.cwd();
+const outputDirectory = resolve(consumer, `smoke-${process.argv[2]}`);
+await mkdir(outputDirectory);
+process.chdir(outputDirectory);
 
 const parts = {
   '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
@@ -33,8 +38,8 @@ try {
   assert.equal(converter.backend, process.argv[2]);
   // Exercise the installed command shim as well as the CLI's literal-argument entry.
   const capabilities = process.platform === 'win32'
-    ? execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', 'node_modules\\.bin\\dsoffice.cmd capabilities --json'], { encoding: 'utf8', timeout: 30_000 })
-    : execFileSync('./node_modules/.bin/dsoffice', ['capabilities', '--json'], { encoding: 'utf8', timeout: 30_000 });
+    ? execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', 'node_modules\\.bin\\dsoffice.cmd capabilities --json'], { cwd: consumer, encoding: 'utf8', timeout: 30_000 })
+    : execFileSync('./node_modules/.bin/dsoffice', ['capabilities', '--json'], { cwd: consumer, encoding: 'utf8', timeout: 30_000 });
   assert.equal(JSON.parse(capabilities).runtime.backend, process.argv[2]);
   const missingWorksheet = await verifyMissingWorksheet(converter, createRequire(import.meta.url).resolve('@deepseek-ai/libreoffice-kit/cli'), resolve('missing-worksheet'), process.argv[2]);
   const cliFuzz = await runInstalledCliFuzz(createRequire(import.meta.url).resolve('@deepseek-ai/libreoffice-kit/cli'), resolve('cli-fuzz'), process.argv[2]);
@@ -61,7 +66,7 @@ try {
   for (const [extension, fixture] of [['doc', 'one-page.doc'], ['xls', 'one-sheet.xls'], ['ppt', 'one-slide.ppt'], ['xlsx', 'one-sheet.xlsx'], ['pptx', 'one-slide.pptx']]) {
     console.log(`Installed ${converter.backend}: ${extension.toUpperCase()} conversion`);
     const formatOutput = resolve(`roundtrip.${extension}.pdf`);
-    const converted = await converter.render({ inputPath: resolve('test', 'fixtures', fixture), outputPath: formatOutput });
+    const converted = await converter.render({ inputPath: resolve(consumer, 'test', 'fixtures', fixture), outputPath: formatOutput });
     const bytes = await readFile(formatOutput);
     assert.equal(converted.backend, converter.backend);
     assert.equal(bytes.subarray(0, 5).toString('ascii'), '%PDF-', `${extension} output is not PDF`);
@@ -91,7 +96,7 @@ try {
   await converter.render({ inputPath: externalInput, outputPath: externalOutput });
   assert.equal((await readFile(externalOutput)).subarray(0, 5).toString('ascii'), '%PDF-');
   assert.equal(requests, 0, 'Document conversion fetched an external HTTP image');
-  await writeFile(resolve('smoke-result.json'), `${JSON.stringify({ backend: result.backend, pdfBytes: pdf.length, missingFonts: result.missingFonts, externalRequests: requests, formats, rendering, cliRendering, fontCacheContent, missingWorksheet, cliFuzz, embeddedGraphics })}\n`);
+  await writeFile(resolve(consumer, 'smoke-result.json'), `${JSON.stringify({ backend: result.backend, pdfBytes: pdf.length, missingFonts: result.missingFonts, externalRequests: requests, formats, rendering, cliRendering, fontCacheContent, missingWorksheet, cliFuzz, embeddedGraphics })}\n`);
 } finally {
   await converter.dispose();
   if (server.listening) {

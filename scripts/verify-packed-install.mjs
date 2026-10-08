@@ -164,15 +164,12 @@ export function verifyPackedInstall(directory, options = {}) {
     assertRenderingEvidence(result.cliRendering, expectedBackend);
     if (keep) {
       mkdirSync(dirname(keep), { recursive: true });
-      for (const file of ['smoke.mjs', 'runtime-linked-fixture.mjs', 'runtime-embedded-pdf-fixture.mjs', 'smoke-result.json', 'roundtrip.docx', 'roundtrip.pdf', 'roundtrip.doc.pdf', 'roundtrip.xls.pdf', 'roundtrip.ppt.pdf', 'roundtrip.xlsx.pdf', 'roundtrip.pptx.pdf', 'external.docx', 'external.pdf', 'embedded-pdf.docx', 'embedded-pdf.pdf'])
+      for (const file of ['smoke.mjs', 'runtime-linked-fixture.mjs', 'runtime-embedded-pdf-fixture.mjs', 'smoke-result.json'])
         rmSync(join(consumer, file));
       rmSync(join(consumer, 'test'), { recursive: true });
       rmSync(join(consumer, 'scripts'), { recursive: true });
-      rmSync(join(consumer, 'rendering'), { recursive: true });
-      rmSync(join(consumer, 'cli-rendering'), { recursive: true });
-      rmSync(join(consumer, 'missing-worksheet'), { recursive: true });
-      rmSync(join(consumer, 'cli-fuzz'), { recursive: true });
-      rmSync(join(consumer, 'font-cache-rendering'), { recursive: true });
+      for (const backend of ['native', 'wasm'])
+        rmSync(join(consumer, `smoke-${backend}`), { recursive: true, force: true });
       rmSync(join(consumer, 'node_modules/pngjs'), { recursive: true });
       try { renameSync(consumer, keep); }
       catch (error) {
