@@ -10,6 +10,7 @@ import { enginePrefix, isMain, kitPackageName, readJson, releaseRepository, rele
 import { verifyEngineArchiveRecord } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
+import { readQualification } from './npm-publication-plan.mjs';
 
 /** Read package metadata from qualified bytes, never from a candidate's executable scripts. */
 export function candidateAdapter(directory, release) {
@@ -41,18 +42,25 @@ export function validatePublication(directory, env = process.env, { target = 'gi
     verifyEngineArchiveRecord(record);
     assert(statSync(join(directory, record.file), { throwIfNoEntry: false })?.size === record.bytes && sha256(join(directory, record.file)) === record.sha256, `Invalid release tarball: ${record.file}`);
   }
-  const evidence = readJson(join(directory, 'verification.json'));
+  const evidence = readQualification(directory, release);
   assert(evidence.sourceCommit === env.GITHUB_SHA && /^[a-f0-9]{40}$/.test(evidence.sourceCommit), 'Verification is not for this release commit');
   validateReleaseSource(evidence.source, source.version, source.commit);
   assert(evidence.source.pullRequest === source.pullRequest, 'Verification belongs to a different release PR');
   assert(evidence.releaseManifestSha256 === sha256(join(directory, 'release.json')), 'Verification belongs to different release bytes');
   const adapterSha256 = sha256(join(directory, tarballName({ name: kitPackageName, version: release.version })));
+  assert(Array.isArray(evidence.platforms) && evidence.platforms.every(record => release.platforms.includes(record.platform))
+    && new Set(evidence.platforms.map(record => record.platform)).size === evidence.platforms.length, 'Unknown or duplicate host qualification');
   for (const platform of release.platforms) {
     const record = evidence.platforms.find((entry) => entry.platform === platform);
-    assert(record?.nativeInstalled === (platform !== 'wasm') && record?.wasmInstalled === (platform === 'wasm') && record?.passed === true,
-      `Missing native/WASM installed conversion evidence: ${platform}`);
+    if (!record) continue;
     validateReleaseSource(record.source, source.version, source.commit);
     assert(record.source.pullRequest === source.pullRequest, `Host receipt belongs to a different release PR: ${platform}`);
+    assert(record.sourceCommit === source.commit && record.releaseManifestSha256 === evidence.releaseManifestSha256,
+      `Host receipt belongs to different candidate bytes: ${platform}`);
+    assert(record.passed === true || record.passed === false, `Invalid qualification status: ${platform}`);
+    if (!record.passed) continue;
+    assert(record.nativeInstalled === (platform !== 'wasm') && record.wasmInstalled === (platform === 'wasm'),
+      `Missing native/WASM installed conversion evidence: ${platform}`);
     const conversion = record[platform === 'wasm' ? 'wasm' : 'native'];
     assert(conversion?.installScripts === true && conversion.compilerFreeInstall === true
       && conversion.optionalDependenciesPreserved === true, `Missing normal compiler-free installation evidence: ${platform}`);
@@ -135,7 +143,7 @@ export function writeReleaseNotes(work, manifest) {
     `| \`${record.platform}\` | \`${record.name}\` | ${record.bytes} | \`${record.sha256}\` |`);
   const file = join(work, 'release-notes.md');
   writeFileSync(file, [
-    'Standalone Office-to-PDF conversion for Node.js: DOC, DOCX, XLS, XLSX, PPT and PPTX. Required native engines serve macOS and Windows on ARM64 and x64; Linux uses WASM. macOS and Windows do not fall back to WASM.',
+    'Standalone Office-to-PDF conversion for Node.js: DOC, DOCX, XLS, XLSX, PPT and PPTX. Compatible installed native engines take priority; other hosts use the portable WASM package. npm staging includes only engines with successful installed qualification.',
     '',
     `Source: [${manifest.source.repository}@${manifest.source.commit}](https://github.com/${manifest.source.repository}/tree/${manifest.source.commit}). GitHub downloads require repository access. npm distribution uses standard .tgz packages; conversion runs without network access.`,
     ...(manifest.source.pullRequest ? [`Candidate PR: [#${manifest.source.pullRequest}](https://github.com/${manifest.source.repository}/pull/${manifest.source.pullRequest}). This prerelease is qualified at the exact source commit above.`] : []),

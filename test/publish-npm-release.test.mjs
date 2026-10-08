@@ -13,6 +13,7 @@ import { prepareNpmRelease } from '../scripts/prepare-npm-release.mjs';
 import { engineVersion, enginePrefix, kitManifest, releaseTag, releaseTargets, tarballName } from '../scripts/platform-matrix.mjs';
 import { sha256 } from '../scripts/verify-artifacts.mjs';
 import { downloadRegistryArchive, npmRegistry, npmVersionState, publishNpmPackages, publishNpmRelease, validateDistTag, validateNpmPublication } from '../scripts/publish-npm-release.mjs';
+import { skipApprovalSha256 } from '../scripts/npm-publication-plan.mjs';
 
 // These small archives test the publication boundary, not real engine qualification.
 function fixture(t, changeManifest = manifest => manifest) {
@@ -76,7 +77,7 @@ test('npm validation rejects the wrong source, candidate, inventory, order and a
   for (const [change, message] of [
     [() => { publication.sourceCommit = '2'.repeat(40); }, /different source commit/],
     [() => { publication.releaseManifestSha256 = '2'.repeat(64); }, /different qualified candidate/],
-    [() => { publication.packages.pop(); }, /every declared package/],
+    [() => { publication.packages.pop(); }, /every qualified package/],
     [() => { publication.packages.reverse(); }, /identity or canonical order/],
     [() => { publication.packages[0].file = '../wrong.tgz'; }, /identity or canonical order/],
     [() => { publication.packages[0].sha256 = '2'.repeat(64); }, /checksum mismatch/],
@@ -399,4 +400,59 @@ test('the Node API never accepts a gzip-only equivalence exception', async () =>
     assert.equal(args[2], 'dist.integrity');
     return args[1].startsWith(`${record.name}@`) ? present(integrityOf(remote)) : absent();
   }, download: async () => { assert.fail('only qualified engines may compare inner tar bytes'); } }), /already exists with different bytes/);
+});
+
+test('missing platform qualification skips its npm package and requires exact second confirmation', async t => {
+  const { directory, env, release } = fixture(t);
+  const evidence = JSON.parse(readFileSync(join(directory, 'verification.json')));
+  evidence.platforms = evidence.platforms.filter(record => record.platform !== 'darwin-arm64');
+  writeFileSync(join(directory, 'verification.json'), JSON.stringify(evidence));
+  const destination = join(directory, 'qualified');
+  const publication = prepareNpmRelease(directory, destination, env);
+  assert.equal(publication.packages.length, release.packages.length);
+  assert.ok(!publication.packages.some(record => record.name.endsWith('-darwin-arm64')));
+  assert.deepEqual(publication.skipped, [{ name: `${enginePrefix}-darwin-arm64`, version: engineVersion('darwin-arm64'),
+    platform: 'darwin-arm64', reason: 'missing-qualification' }]);
+  const validated = await validateNpmPublication(directory, destination, env);
+  assert.equal(validated.packages[0].name, `${enginePrefix}-darwin-x64`);
+  assert.deepEqual(validated.packages[0].engineInstall, { bytes: release.packages[1].install.bytes, sha256: release.packages[1].install.sha256 });
+  for (const approvedSkipsSha256 of [undefined, '0'.repeat(64)])
+    await assert.rejects(publishNpmRelease(directory, destination, { env, tag: 'next', approvedSkipsSha256,
+      runGithub() { assert.fail('No publication access before second confirmation'); },
+      run() { assert.fail('No registry access before second confirmation'); } }), /second user confirmation/);
+  await assert.rejects(publishNpmRelease(directory, destination, { env, tag: 'next', approvedSkipsSha256: publication.skipApprovalSha256,
+    runGithub() { throw new Error('approved plan reached source verification'); } }), /approved plan reached source verification/);
+  assert.notEqual(skipApprovalSha256({ ...publication, source: { ...publication.source, commit: '2'.repeat(40) } }), publication.skipApprovalSha256);
+  const changed = structuredClone(publication);
+  changed.packages[0].sha256 = '3'.repeat(64);
+  assert.notEqual(skipApprovalSha256(changed), publication.skipApprovalSha256);
+  changed.skipped = [];
+  writeFileSync(join(destination, 'npm-publication.json'), JSON.stringify(changed));
+  await assert.rejects(validateNpmPublication(directory, destination, env), /skipped packages differ/);
+});
+
+test('a candidate without qualification prepares an empty staging plan including an explicit adapter skip', async t => {
+  const { directory, env, release } = fixture(t);
+  rmSync(join(directory, 'verification.json'));
+  const destination = join(directory, 'unqualified');
+  const publication = prepareNpmRelease(directory, destination, env);
+  assert.deepEqual(publication.packages, []);
+  assert.equal(publication.skipped.length, release.packages.length + 1);
+  assert.equal(publication.skipped.at(-1).reason, 'no-qualified-engine');
+  assert.deepEqual((await validateNpmPublication(directory, destination, env)).packages, []);
+});
+
+test('skipped receipts cannot substitute another source or ambiguous platform inventory', t => {
+  const { directory, env } = fixture(t);
+  const original = JSON.parse(readFileSync(join(directory, 'verification.json')));
+  for (const mutate of [
+    evidence => { evidence.platforms[0].passed = false; evidence.platforms[0].sourceCommit = '9'.repeat(40); },
+    evidence => { evidence.platforms.push(evidence.platforms[0]); },
+    evidence => { evidence.platforms[0].platform = 'unknown'; },
+  ]) {
+    const evidence = structuredClone(original);
+    mutate(evidence);
+    writeFileSync(join(directory, 'verification.json'), JSON.stringify(evidence));
+    assert.throws(() => prepareNpmRelease(directory, join(directory, 'invalid'), env), /different candidate bytes|Unknown or duplicate/);
+  }
 });

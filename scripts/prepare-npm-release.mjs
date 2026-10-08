@@ -8,15 +8,17 @@ import { materializeEngineArchive } from './engine-archive.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
 import { isMain, tarballName } from './platform-matrix.mjs';
 import { sha256 } from './verify-artifacts.mjs';
+import { npmPublicationPlan, skipApprovalSha256 } from './npm-publication-plan.mjs';
 
 export function prepareNpmRelease(directory, destination, env = process.env) {
   const release = validatePublication(directory, env, { target: 'npm' });
+  const plan = npmPublicationPlan(directory, release);
   // Never mix new tarballs with stale or already reviewed publication output.
   mkdirSync(destination);
   const work = mkdtempSync(join(tmpdir(), 'kit-npm-release-'));
   try {
     const packages = [];
-    for (const record of release.packages) {
+    for (const record of plan.packages) {
       const tar = materializeEngineArchive(directory, record, work, { requireAnonymousEnvelope: false });
       const file = tarballName(record);
       writeFileSync(join(destination, file), gzipSync(readFileSync(tar), { level: 9 }), { flag: 'wx' });
@@ -24,17 +26,21 @@ export function prepareNpmRelease(directory, destination, env = process.env) {
     }
     const adapter = candidateAdapter(directory, release);
     const adapterFile = tarballName(adapter);
-    copyFileSync(join(directory, adapterFile), join(destination, adapterFile));
-    packages.push({ name: adapter.name, version: adapter.version, file: adapterFile });
+    if (plan.includeAdapter) {
+      copyFileSync(join(directory, adapterFile), join(destination, adapterFile));
+      packages.push({ name: adapter.name, version: adapter.version, file: adapterFile });
+    }
     for (const record of packages) {
       const file = join(destination, record.file);
       const checked = auditNpmArchive(file);
       if (checked.manifest.name !== record.name || checked.manifest.version !== record.version) throw new Error('npm package identity mismatch');
       Object.assign(record, { sha256: sha256(file), bytes: statSync(file).size, access: 'public' });
     }
-    const result = { schemaVersion: 1, source: release.source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256: sha256(join(directory, 'release.json')), packages };
+    const result = { schemaVersion: 1, source: release.source, sourceCommit: env.GITHUB_SHA,
+      releaseManifestSha256: sha256(join(directory, 'release.json')), packages, skipped: plan.skipped };
+    result.skipApprovalSha256 = skipApprovalSha256(result);
     writeFileSync(join(destination, 'npm-publication.json'), `${JSON.stringify(result, null, 2)}\n`);
-    writeFileSync(join(destination, 'publish-order.txt'), `${packages.map(record => record.file).join('\n')}\n`);
+    writeFileSync(join(destination, 'publish-order.txt'), packages.map(record => `${record.file}\n`).join(''));
     return result;
   } catch (error) {
     rmSync(destination, { recursive: true, force: true });

@@ -165,7 +165,9 @@ test('retained Windows ARM64 engines require full conversion evidence without na
   assert.doesNotThrow(() => validatePublication(directory, env));
   arm.passed = false;
   save('verification.json', evidence);
-  assert.throws(() => validatePublication(directory, env), /Missing native\/WASM installed conversion evidence: win32-arm64/);
+  const publication = prepareNpmRelease(directory, join(directory, 'npm'), env);
+  assert.ok(!publication.packages.some(record => record.name.endsWith('-win32-arm64')));
+  assert.equal(publication.skipped[0].reason, 'qualification-failed');
 });
 
 test('publication rejects missing, blank, or PDF-derived Office rendering receipts', t => {
@@ -248,14 +250,13 @@ test('publication rejects noncanonical filenames, platform identities and family
   assert.throws(() => validatePublication(directory, { ...env, GITHUB_REF: `refs/tags/${releaseTag(release.version)}` }), /source identity|Release tag/);
 });
 
-test('every declared native and shared WASM receipt must establish successful installed conversions', t => {
+test('successful host receipts must establish their installed backend', t => {
   const { directory, env, evidence, save } = fixture(t);
   for (const platform of releaseTargets([])) {
-    for (const mutation of ['missing', 'nativeInstalled', 'wasmInstalled', 'passed']) {
+    for (const mutation of ['nativeInstalled', 'wasmInstalled']) {
       const invalid = structuredClone(evidence);
       const record = invalid.platforms.find(entry => entry.platform === platform);
-      if (mutation === 'missing') invalid.platforms = invalid.platforms.filter(entry => entry.platform !== platform);
-      else record[mutation] = !record[mutation];
+      record[mutation] = !record[mutation];
       save('verification.json', invalid);
       assert.throws(() => validatePublication(directory, env), /Missing native\/WASM installed conversion evidence/);
     }
@@ -428,6 +429,7 @@ function legacyCandidate(candidate, files = {}) {
   }
   save('release.json', release);
   evidence.releaseManifestSha256 = sha256(join(directory, 'release.json'));
+  for (const host of evidence.platforms) host.releaseManifestSha256 = evidence.releaseManifestSha256;
   save('verification.json', evidence);
 }
 
