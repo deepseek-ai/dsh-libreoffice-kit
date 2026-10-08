@@ -334,8 +334,20 @@ jobs:
           assert(run('tar', ['-tvf', archive]).trim().split(/\r?\n/).every(line => /^[-d]/.test(line)), 'Dependency archive contains links');
           run('tar', ['-xzf', archive, '-C', directory]);
           NODE
+      - name: Select native preview qualification
+        id: preview
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+          import { hostTarget, readJson, supportsNativePreview } from './scripts/platform-matrix.mjs';
+          const target = hostTarget();
+          const release = readJson('.release/candidate/release.json');
+          const record = release.packages.find(record => record.platform === target);
+          appendFileSync(process.env.GITHUB_OUTPUT, `enabled=${Boolean(record && supportsNativePreview(record))}\n`);
+          NODE
       - name: Prepare macOS SDK lifecycle Node headers
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && steps.preview.outputs.enabled == 'true'
         shell: bash
         run: |
           node --input-type=module <<'NODE'
@@ -364,11 +376,11 @@ jobs:
           appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_INCLUDE=${join(directory, `node-v${version}`, 'include/node')}\n`);
           NODE
       - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.preview.outputs.enabled == 'true'
         with:
           arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
       - name: Prepare Windows SDK lifecycle dependencies
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.preview.outputs.enabled == 'true'
         shell: pwsh
         run: |
           $version = node -p "process.versions.node"
@@ -393,10 +405,10 @@ jobs:
           "DSH_NODE_INCLUDE=$directory/node-v$version/include/node" >> $env:GITHUB_ENV
           "DSH_NODE_LIB=$library" >> $env:GITHUB_ENV
       - name: Prepare Electron for native presentation qualification
-        if: runner.os != 'Linux'
+        if: steps.preview.outputs.enabled == 'true'
         run: node packages/native-render/node_modules/electron/install.js
       - name: Prepare the hosted Windows ARM64 interactive desktop
-        if: runner.os == 'Windows' && runner.arch == 'ARM64' && runner.environment == 'github-hosted'
+        if: steps.preview.outputs.enabled == 'true' && runner.os == 'Windows' && runner.arch == 'ARM64' && runner.environment == 'github-hosted'
         shell: pwsh
         run: '& packages/native-render/scripts/prepare-ci-desktop.ps1'
       - name: Preserve native render diagnostics

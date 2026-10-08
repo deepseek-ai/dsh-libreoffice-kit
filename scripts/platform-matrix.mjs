@@ -46,6 +46,18 @@ export function releaseTag(version) {
   return `libreoffice-kit-v${version}`;
 }
 
+/** Prerelease candidates may have immutable revisions while retaining an unpublished npm version. */
+export function matchesReleaseTag(tag, version) {
+  const base = releaseTag(version);
+  return tag === base || (version.includes('-') && typeof tag === 'string'
+    && tag.startsWith(`${base}+candidate.`) && /^[1-9]\d*$/.test(tag.slice(`${base}+candidate.`.length)));
+}
+
+/** Retained 0.1.x helpers provide conversion and raster output without the native preview protocol. */
+export function supportsNativePreview(record) {
+  return record.platform !== 'wasm' && !['0.1.1', '0.1.5'].includes(record.version);
+}
+
 /**
  * Versioned download URL for one engine archive attached to the family release.
  * @param version - Engine family version.

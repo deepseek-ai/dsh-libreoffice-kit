@@ -7,6 +7,8 @@ import { ConversionError } from './errors.ts'
 export interface RuntimeInfo {
   readonly version: string
   readonly backend: 'native' | 'wasm'
+  /** Whether the selected engine implements the native preview protocol; independent of GPU availability. */
+  readonly nativePreview: boolean
   readonly cliPath: string
   readonly nodeApiPath: string
 }
@@ -19,7 +21,7 @@ export interface RuntimeInfo {
 export async function discoverRuntime(): Promise<RuntimeInfo> {
   try {
     const engine = await resolveEngine()
-    return { version: ENGINE_VERSION, backend: engine.backend,
+    return { version: ENGINE_VERSION, backend: engine.backend, nativePreview: engine.backend === 'native' && !engine.legacyInputPath,
       cliPath: fileURLToPath(new URL('./cli.js', import.meta.url)),
       nodeApiPath: fileURLToPath(new URL('./index.js', import.meta.url)) }
   } catch (cause) {

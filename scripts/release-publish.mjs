@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { assert, sha256 } from './verify-artifacts.mjs';
 import { auditReleaseCandidate } from './release-privacy.mjs';
 import { validateReleaseSource, verifyReleaseSourceTag } from './release-source-tag.mjs';
-import { enginePrefix, isMain, kitPackageName, readJson, releaseRepository, releaseTag, releaseTargets, root, tarballName } from './platform-matrix.mjs';
+import { enginePrefix, isMain, kitPackageName, readJson, releaseRepository, releaseTargets, root, supportsNativePreview, tarballName } from './platform-matrix.mjs';
 import { verifyEngineArchiveRecord } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
@@ -31,8 +31,8 @@ export function validatePublication(directory, env = process.env, { target = 'gi
   const release = readJson(join(directory, 'release.json'));
   assert(release.schemaVersion === 1, 'Unsupported release manifest');
   const source = validateReleaseSource(release.source, release.version, env.GITHUB_SHA);
-  assert(env.GITHUB_REF === `refs/tags/${releaseTag(release.version)}`,
-    `Publication requires the matching release tag ${releaseTag(release.version)}; found ${env.GITHUB_REF ?? '(unset)'}`);
+  assert(env.GITHUB_REF === `refs/tags/${source.tag}`,
+    `Publication requires the matching release tag ${source.tag}; found ${env.GITHUB_REF ?? '(unset)'}`);
   assert(JSON.stringify([...release.platforms].sort()) === JSON.stringify(releaseTargets([]).sort()), 'Publication requires every declared release platform; a partial or development-target pack cannot be published');
   const expected = release.platforms.map((platform) => `${enginePrefix}-${platform}`);
   assert(JSON.stringify(release.packages.map((record) => record.name)) === JSON.stringify(expected), 'Release package order is incomplete or names an undeclared package');
@@ -65,6 +65,14 @@ export function validatePublication(directory, env = process.env, { target = 'gi
     assert(conversion?.embeddedGraphics?.pdfInEmf === true,
       `Missing embedded PDF graphic conversion evidence: ${platform}`);
     if (platform !== 'wasm') {
+      const fallback = conversion.wasmFallback;
+      assert(fallback?.backend === 'wasm'
+        && ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].every(format => fallback.formats?.[format]?.backend === 'wasm'
+          && fallback.formats[format].pdfBytes > 100), `Missing installed WASM fallback evidence: ${platform}`);
+      assertRenderingEvidence(fallback.rendering, 'wasm');
+      assertRenderingEvidence(fallback.cliRendering, 'wasm');
+    }
+    if (supportsNativePreview(release.packages.find(record => record.platform === platform))) {
       assert(conversion.backgroundPreview === true, `Missing independent background slide evidence: ${platform}`);
       const sdk = conversion.nativeRender;
       assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
@@ -110,7 +118,7 @@ export function writePublicationIndex(directory, release, repository) {
   const adapterManifest = candidateAdapter(directory, release);
   const adapterFile = tarballName(adapterManifest);
   const adapter = { name: adapterManifest.name, version: adapterManifest.version, file: adapterFile, sha256: sha256(join(directory, adapterFile)), bytes: statSync(join(directory, adapterFile)).size };
-  const manifest = { adapter, repository, tag: releaseTag(release.version), version: release.version, source, packages };
+  const manifest = { adapter, repository, tag: release.source.tag, version: release.version, source, packages };
   writeFileSync(join(directory, 'artifact-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   writeFileSync(join(directory, 'SHA256SUMS'), `${[...packages, adapter].map((record) => `${record.sha256}  ${record.file}`).join('\n')}\n`);
   return manifest;
@@ -171,7 +179,7 @@ function publishedAssets(repository, tag, run) {
 export function publishRelease(directory, { repository = releaseRepository, notesFile, env = process.env, run = gh } = {}) {
   assert(repository === releaseRepository, `Invalid GitHub repository: expected ${releaseRepository}`);
   const release = validatePublication(directory, env);
-  const tag = releaseTag(release.version);
+  const tag = release.source.tag;
   const manifest = writePublicationIndex(directory, release, repository);
   const assets = publicationAssets(release);
   const access = run(['api', `repos/${repository}`], true);

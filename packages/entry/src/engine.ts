@@ -15,7 +15,7 @@ export const ENGINE_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
   'darwin-x64': '0.2.0-alpha5',
   'linux-arm64-glibc': '0.1.1',
   'linux-x64-glibc': '0.1.1',
-  'win32-arm64': '0.2.0-alpha5',
+  'win32-arm64': '0.1.5',
   'win32-x64': '0.2.0-alpha5',
   wasm: '0.2.0-alpha5',
 })
@@ -49,6 +49,8 @@ interface EngineInstallation {
 export interface NativeEngine extends EngineInstallation {
   readonly backend: 'native'
   readonly executable: string
+  /** Older pinned helpers load private files and do not implement the native preview protocol. */
+  readonly legacyInputPath?: true
 }
 
 /** A resolved shared Node WebAssembly engine. */
@@ -135,7 +137,7 @@ function glibcVersion(value: unknown): number[] | undefined {
 }
 
 /**
- * macOS and Windows require their native engine. Linux uses WASM when no compatible development native engine is installed.
+ * Prefer the installed compatible native engine; hosts without one use the shared WASM package.
  * @param resolvePackage - Package manifest resolver; injectable for selection tests.
  * @param packageExists - Installed-package probe; injectable for selection tests.
  * @param host - Process identification and diagnostic report.
@@ -150,13 +152,12 @@ export async function resolveEngine(resolvePackage: (name: string) => string = n
     const name = `${ENGINE_PREFIX}-${target}`
     let packageFile: string | undefined
     try { packageFile = resolvePackage(name) } catch (error) {
-      // A missing native package permits WASM only on Linux; broken exports reject on every host.
+      // Missing native packages permit WASM; incomplete installed packages still reject.
       const failure = error as { code?: unknown; message?: unknown } | null
       const missing = failure?.code === 'MODULE_NOT_FOUND' && typeof failure.message === 'string'
         && failure.message.includes(`${name}/package.json`)
       if (!missing) throw error
       if (packageExists(name)) throw new Error(`Installed LibreOfficeKit package is incomplete: ${name}`, { cause: error })
-      if (platform !== 'linux') throw new Error(`Required LibreOfficeKit native package is missing: ${name}`, { cause: error })
     }
     if (packageFile !== undefined) {
       const engine = await readEngine(packageFile, 'native', target)
@@ -167,7 +168,6 @@ export async function resolveEngine(resolvePackage: (name: string) => string = n
       if (!unsupported) return engine
     }
   }
-  if (platform !== 'linux') throw new Error(`Unsupported LibreOfficeKit host: ${platform}-${arch}`)
   return readEngine(resolvePackage(`${ENGINE_PREFIX}-wasm`), 'wasm', 'wasm')
 }
 
@@ -194,7 +194,8 @@ async function readEngine(packageFile: string, backend: EngineBackend, target: s
   if (backend === 'native') {
     const executable = await engineAsset(root, engine.executable, 'executable', 'file')
     const directory = await engineAsset(root, engine.programDirectory, 'programDirectory', 'directory')
-    return { backend, root, programDirectory: directory, executable, ...glibcFloor }
+    return { backend, root, programDirectory: directory, executable,
+      ...(['0.1.1', '0.1.5'].includes(String(pkg.version)) ? { legacyInputPath: true as const } : {}), ...glibcFloor }
   }
   // The WASM engine addresses its program resources inside the module's virtual filesystem.
   const programDirectory = String(engine.programDirectory)

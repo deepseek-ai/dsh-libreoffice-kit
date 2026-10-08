@@ -61,6 +61,10 @@ function fixture(t, platforms = releaseTargets([]), version = readJson(join(root
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
   })) };
+  for (const record of evidence.platforms.filter(record => record.nativeInstalled)) record.native.wasmFallback = {
+    backend: 'wasm', rendering: renderingEvidenceFixture('wasm'), cliRendering: renderingEvidenceFixture('wasm'),
+    formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: 'wasm', pdfBytes: 200 }])),
+  };
   save('verification.json', evidence);
   return { directory, release, evidence, env, save };
 }
@@ -104,14 +108,64 @@ test('publication requires embedded graphics evidence from every installed engin
   assert.throws(() => validatePublication(directory, env), /Missing embedded PDF graphic/);
 });
 
-test('publication requires background slide selection preservation on every native host', t => {
+test('native host receipts require installed WASM fallback conversion and visible API/CLI pixels', t => {
   const { directory, env, evidence, save } = fixture(t);
-  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm')) {
+  for (const host of evidence.platforms.filter(record => record.nativeInstalled)) {
+    for (const mutate of [
+      native => { delete native.wasmFallback; },
+      native => { native.wasmFallback.backend = 'native'; },
+      native => { delete native.wasmFallback.formats.doc; },
+      native => { native.wasmFallback.formats.xlsx.pdfBytes = 0; },
+      native => { native.wasmFallback.formats.pptx.backend = 'native'; },
+      native => { delete native.wasmFallback.rendering; },
+      native => { delete native.wasmFallback.cliRendering; },
+      native => { native.wasmFallback.rendering.docx.visiblePixels = 0; },
+    ]) {
+      const invalid = structuredClone(evidence);
+      mutate(invalid.platforms.find(record => record.platform === host.platform).native);
+      save('verification.json', invalid);
+      assert.throws(() => validatePublication(directory, env), /WASM fallback|rendering evidence|blank or lacks visible content/);
+    }
+  }
+});
+
+test('publication preserves immutable candidate revision tags with the same npm version', t => {
+  const { directory, env, release, evidence, save } = fixture(t);
+  const source = releaseSource(release.version, env.GITHUB_SHA, undefined, `${release.source.tag}+candidate.2`);
+  release.source = source;
+  save('release.json', release);
+  evidence.source = source;
+  evidence.releaseManifestSha256 = sha256(join(directory, 'release.json'));
+  for (const host of evidence.platforms) {
+    host.source = source;
+    host.releaseManifestSha256 = evidence.releaseManifestSha256;
+  }
+  save('verification.json', evidence);
+  assert.deepEqual(validatePublication(directory, { ...env, GITHUB_REF: `refs/tags/${source.tag}` }), release);
+  assert.equal(writePublicationIndex(directory, release, releaseRepository).tag, source.tag);
+  assert.throws(() => validatePublication(directory, env), /matching release tag/);
+});
+
+test('publication requires background slide selection preservation on preview-capable native hosts', t => {
+  const { directory, env, evidence, save } = fixture(t);
+  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm' && record.platform !== 'win32-arm64')) {
     const invalid = structuredClone(evidence);
     delete invalid.platforms.find(record => record.platform === platform.platform).native.backgroundPreview;
     save('verification.json', invalid);
     assert.throws(() => validatePublication(directory, env), /Missing independent background slide evidence/);
   }
+});
+
+test('retained Windows ARM64 engines require full conversion evidence without native preview receipts', t => {
+  const { directory, env, evidence, save } = fixture(t);
+  const arm = evidence.platforms.find(record => record.platform === 'win32-arm64');
+  delete arm.native.nativeRender;
+  delete arm.native.backgroundPreview;
+  save('verification.json', evidence);
+  assert.doesNotThrow(() => validatePublication(directory, env));
+  arm.passed = false;
+  save('verification.json', evidence);
+  assert.throws(() => validatePublication(directory, env), /Missing native\/WASM installed conversion evidence: win32-arm64/);
 });
 
 test('publication rejects missing, blank, or PDF-derived Office rendering receipts', t => {
@@ -191,7 +245,7 @@ test('publication rejects noncanonical filenames, platform identities and family
   release.packages[0] = first;
   release.version = '99.0.0';
   save('release.json', release);
-  assert.throws(() => validatePublication(directory, { ...env, GITHUB_REF: `refs/tags/${releaseTag(release.version)}` }), /source identity/);
+  assert.throws(() => validatePublication(directory, { ...env, GITHUB_REF: `refs/tags/${releaseTag(release.version)}` }), /source identity|Release tag/);
 });
 
 test('every declared native and shared WASM receipt must establish successful installed conversions', t => {

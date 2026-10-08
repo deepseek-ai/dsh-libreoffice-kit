@@ -26,7 +26,7 @@ export function stagePackage(dir, destination, manifest) {
 export function packRelease(destination, platforms, repo = root, env = process.env) {
   const checked = verifyRelease({ repo, platforms });
   const source = releaseSource(checked.version, env.GITHUB_SHA,
-    env.LIBREOFFICE_KIT_RELEASE_PR === undefined ? undefined : Number(env.LIBREOFFICE_KIT_RELEASE_PR));
+    env.LIBREOFFICE_KIT_RELEASE_PR === undefined ? undefined : Number(env.LIBREOFFICE_KIT_RELEASE_PR), env.LIBREOFFICE_KIT_RELEASE_TAG);
   mkdirSync(destination, { recursive: true });
   assert(readdirSync(destination).length === 0, 'Pack destination must be empty; existing artifacts are never overwritten');
   const work = scratch('pack-release-');

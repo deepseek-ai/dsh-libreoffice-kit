@@ -2,7 +2,7 @@
 import { verifyKitMetadata } from './verify-kit.mjs';
 import { join } from 'node:path';
 import { assert, verifyEngineMetadata, verifyEnginePackage } from './verify-artifacts.mjs';
-import { isMain, kitManifest, kitNativeTargets, packageMatrix, readJson, releaseTag, releaseTargets, root, targets } from './platform-matrix.mjs';
+import { isMain, kitManifest, kitNativeTargets, matchesReleaseTag, packageMatrix, readJson, releaseTag, releaseTargets, root, targets } from './platform-matrix.mjs';
 
 /**
  * Check the engine workspace and, unless metadata-only, every staged engine payload.
@@ -23,9 +23,9 @@ export function verifyRelease({ repo = root, platforms, metadataOnly = false } =
     verifyEngineMetadata(row.manifest, row.prebuild);
   }
   const ref = process.env.GITHUB_REF ?? '';
-  const tag = `refs/tags/${releaseTag(workspace.version)}`;
-  if (ref.startsWith('refs/tags/libreoffice-kit-v')) assert(ref === tag, `Release tag/version mismatch; expected ${releaseTag(workspace.version)}`);
-  if (process.env.RELEASE_PUBLISH === 'true') assert(ref === tag, 'Publishing requires the matching libreoffice-kit-v* release tag');
+  const matchingTag = ref.startsWith('refs/tags/') && matchesReleaseTag(ref.slice('refs/tags/'.length), workspace.version);
+  if (ref.startsWith('refs/tags/libreoffice-kit-v')) assert(matchingTag, `Release tag/version mismatch; expected ${releaseTag(workspace.version)} or its candidate revision`);
+  if (process.env.RELEASE_PUBLISH === 'true') assert(matchingTag, 'Publishing requires the matching libreoffice-kit-v* release tag');
   if (!metadataOnly) {
     for (const platform of platforms) {
       const row = matrix.find((entry) => entry.prebuild.platform === platform);

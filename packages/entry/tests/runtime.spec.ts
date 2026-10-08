@@ -7,8 +7,16 @@ afterEach(() => vi.resetAllMocks())
 
 it('discovers paths beside the installed API without launching the engine', async () => {
   vi.mocked(resolveEngine).mockResolvedValue({ backend: 'native', root: '/engine', executable: '/engine/helper', programDirectory: '/engine/program' })
-  expect(await discoverRuntime()).toEqual({ backend: 'native', version: ENGINE_VERSION,
+  expect(await discoverRuntime()).toEqual({ backend: 'native', nativePreview: true, version: ENGINE_VERSION,
     cliPath: expect.stringMatching(/[\\/]cli\.js$/), nodeApiPath: expect.stringMatching(/[\\/]index\.js$/) })
+})
+it('retained PDF helpers do not advertise native preview', async () => {
+  vi.mocked(resolveEngine).mockResolvedValue({ backend: 'native', root: '/engine', executable: '/engine/helper', programDirectory: '/engine/program', legacyInputPath: true })
+  expect(await discoverRuntime()).toMatchObject({ backend: 'native', nativePreview: false })
+})
+it('WASM exposes conversion without native preview', async () => {
+  vi.mocked(resolveEngine).mockResolvedValue({ backend: 'wasm', root: '/engine', programDirectory: '/program', loader: '/loader', wasm: '/wasm', data: '/data', metadata: '/metadata' })
+  expect(await discoverRuntime()).toMatchObject({ backend: 'wasm', nativePreview: false })
 })
 it('preserves engine selection failures as unavailable errors', async () => {
   const cause = new Error('missing platform package')

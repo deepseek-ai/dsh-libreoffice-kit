@@ -163,6 +163,27 @@ describe('native helper environment', () => {
 describe('native helper transport', () => {
   const options = resolveOptions({ fontDirectories: [], timeoutMs: 30_000 })
 
+  it('retained helpers receive a private source file and no binary stdin prefix', async () => {
+    await withTemporaryDirectory(async root => {
+      const output = join(root, 'out.pdf')
+      const { engine, profile } = await helperEngine(root, `${readArguments}
+const fs = require('node:fs');
+if (args['--input-bytes'] || args['--input-format']) throw new Error('unexpected memory protocol');
+let stdinBytes = 0;
+process.stdin.on('data', bytes => { stdinBytes += bytes.length; });
+process.stdin.on('end', () => {
+  if (stdinBytes !== 0) throw new Error('legacy stdin must be empty');
+  if (fs.readFileSync(args['--input-path'], 'utf8') !== 'legacy document') throw new Error('source differs');
+  fs.writeFileSync(args['--output-path'], '%PDF-fixture');
+  console.log(JSON.stringify({ ok: true }));
+});\n`)
+      await runNative({ ...engine, legacyInputPath: true }, options, { bytes: Buffer.from('legacy document'), format: 'docx' },
+        output, profile, [], [], new AbortController().signal)
+      expect(await readFile(output, 'utf8')).toBe('%PDF-fixture')
+      expect(await readFile(join(profile, 'source.docx'), 'utf8')).toBe('legacy document')
+    })
+  })
+
   it('disables printer discovery in the conversion process', async () => {
     await withTemporaryDirectory(async root => {
       const output = join(root, 'environment.json')
