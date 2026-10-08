@@ -58,6 +58,39 @@ test('closed, cross-repository and moved PR heads cannot authorize an unpublishe
   }
 });
 
+test('merged candidates retain their recorded PR identity without changing release bytes', () => {
+  const f = fixture({ onMaster: true });
+  f.pr.state = 'closed';
+  f.pr.merged_at = '2026-10-08T03:29:01Z';
+  const recorded = { ...f.source, pullRequest: f.pr.number };
+  assert.deepEqual(resolveReleaseSource(sourceRepository, f.source.tag, f.read), f.source);
+  assert.deepEqual(verifyReleaseSourceTag(sourceRepository, f.source.tag, recorded, f.read), recorded);
+  assert.deepEqual(resolveReleaseSource(sourceRepository, f.source.tag, f.read, {
+    pullRequest: recorded.pullRequest, dispatchRef: 'refs/heads/master', uploaded: true,
+  }), { ...recorded, releaseId: 12 });
+  assert.throws(() => resolveReleaseSource(sourceRepository, f.source.tag, f.read, {
+    pullRequest: recorded.pullRequest, dispatchRef: `refs/heads/${f.pr.head.ref}`, dispatchCommit: f.source.commit,
+  }), /exact candidate PR head/);
+});
+
+test('merged PR records require master ancestry, the exact head and the same repository', () => {
+  for (const change of [
+    f => { f.pr.merged_at = null; },
+    f => { f.pr.head.sha = '2'.repeat(40); },
+    f => { f.pr.head.repo.full_name = 'someone/fork'; },
+    f => { f.pr.base.repo.full_name = 'someone/fork'; },
+    f => { const read = f.read; f.read = args => args[1].includes('/compare/')
+      ? { status: 0, stdout: '{"status":"diverged"}' } : read(args); },
+  ]) {
+    const f = fixture({ onMaster: true });
+    f.pr.state = 'closed';
+    f.pr.merged_at = '2026-10-08T03:29:01Z';
+    change(f);
+    assert.throws(() => verifyReleaseSourceTag(sourceRepository, f.source.tag,
+      { ...f.source, pullRequest: f.pr.number }, f.read), /recorded merged PR/);
+  }
+});
+
 test('stable releases outside master are rejected before inspecting PRs', () => {
   const f = fixture({ version: '0.2.0', onMaster: true });
   const read = args => args[1].includes('/compare/') ? { status: 0, stdout: '{"status":"behind"}' } : f.read(args);

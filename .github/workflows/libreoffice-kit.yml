@@ -299,6 +299,7 @@ jobs:
       - name: Verify uploaded bytes and extract the offline dependency closure
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
           CANDIDATE_RELEASE_ID: ${{ steps.source.outputs.release-id }}
           CANDIDATE_SOURCE: ${{ steps.source.outputs.source }}
@@ -308,7 +309,7 @@ jobs:
           import { createHash } from 'node:crypto';
           import { createReadStream, readdirSync, readFileSync, statSync } from 'node:fs';
           import { run } from './scripts/pack-utils.mjs';
-          import { validateReleaseSource } from './scripts/release-source-tag.mjs';
+          import { validateReleaseSource, verifyReleaseSourceTag } from './scripts/release-source-tag.mjs';
           const directory = '.release/candidate';
           const metadata = JSON.parse(readFileSync('.release/github-candidate.json', 'utf8'));
           assert(String(metadata.id) === process.env.CANDIDATE_RELEASE_ID && metadata.tag_name === process.env.CANDIDATE_TAG && !metadata.draft);
@@ -324,7 +325,7 @@ jobs:
           const release = JSON.parse(readFileSync(`${directory}/release.json`, 'utf8'));
           const source = JSON.parse(process.env.CANDIDATE_SOURCE);
           validateReleaseSource(release.source, source.version, source.commit);
-          assert(release.source.pullRequest === source.pullRequest, 'Candidate PR identity changed');
+          verifyReleaseSourceTag(source.repository, process.env.CANDIDATE_TAG, release.source);
           const expected = new Set(release.dependencies.map(record => record.file));
           assert([...expected].every(file => /^dependencies\/[0-9A-Za-z._-]+\.tgz$/.test(file)), 'Unsafe dependency path');
           const archive = `${directory}/dependencies.tar.gz`;
