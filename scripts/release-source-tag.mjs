@@ -1,4 +1,4 @@
-/** Bind releases to master or the current head of an open same-repository PR. */
+/** Bind releases to master and retain the verified PR identity of merged candidates. */
 import { appendFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
@@ -33,7 +33,8 @@ export function githubReleaseRead(args, capture = true) {
 
 /**
  * Resolve a tag without executing files from the tagged commit. Prereleases may
- * use an open PR, including a draft; stable versions must belong to master.
+ * use an open PR, including a draft. A recorded merged PR remains valid when
+ * its exact head belongs to master; stable versions must belong to master.
  * @param repository - Repository owning both the PR and release.
  * @param tag - Exact Kit release tag.
  * @param run - Read-only GitHub CLI runner.
@@ -64,13 +65,15 @@ export function resolveReleaseSource(repository, tag, run = githubReleaseRead, {
   if (pullRequest !== undefined || !onMaster) {
     assert(version.includes('-'), 'Stable release source must belong to master');
     const candidates = pullRequest === undefined ? read(`commits/${commit}/pulls?per_page=100`) : [read(`pulls/${pullRequest}`)];
-    const matches = candidates.filter(pr => pr.state === 'open' && pr.head?.sha === commit
+    const matches = candidates.filter(pr => (pr.state === 'open'
+      || (pullRequest !== undefined && onMaster && pr.state === 'closed' && typeof pr.merged_at === 'string'))
+      && pr.head?.sha === commit
       && pr.head.repo?.full_name === repository && pr.base?.repo?.full_name === repository);
-    assert(matches.length === 1, 'Prerelease requires one open same-repository PR at the exact source commit');
+    assert(matches.length === 1, 'Prerelease requires one open same-repository PR or a recorded merged PR on master at the exact source commit');
     selected = matches[0];
   }
   if (dispatchRef !== undefined && dispatchRef !== 'refs/heads/master') {
-    assert(selected && dispatchRef === `refs/heads/${selected.head.ref}` && dispatchCommit === commit,
+    assert(selected?.state === 'open' && dispatchRef === `refs/heads/${selected.head.ref}` && dispatchCommit === commit,
       'Candidate workflow must run from master or the exact candidate PR head');
   }
   const source = releaseSource(version, commit, selected?.number);
