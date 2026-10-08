@@ -3,6 +3,7 @@ import { verifyKitMetadata } from './verify-kit.mjs';
 import { join } from 'node:path';
 import { assert, verifyEngineMetadata, verifyEnginePackage } from './verify-artifacts.mjs';
 import { isMain, kitManifest, kitNativeTargets, matchesReleaseTag, packageMatrix, readJson, releaseTag, releaseTargets, root, targets } from './platform-matrix.mjs';
+import { retainedEngines } from './retained-engines.mjs';
 
 /**
  * Check the engine workspace and, unless metadata-only, every staged engine payload.
@@ -27,10 +28,14 @@ export function verifyRelease({ repo = root, platforms, metadataOnly = false } =
   if (ref.startsWith('refs/tags/libreoffice-kit-v')) assert(matchingTag, `Release tag/version mismatch; expected ${releaseTag(workspace.version)} or its candidate revision`);
   if (process.env.RELEASE_PUBLISH === 'true') assert(matchingTag, 'Publishing requires the matching libreoffice-kit-v* release tag');
   if (!metadataOnly) {
+    const retained = retainedEngines(repo);
     for (const platform of platforms) {
       const row = matrix.find((entry) => entry.prebuild.platform === platform);
       assert(row, `Unknown release target: ${platform}`);
-      verifyEnginePackage(row.dir);
+      const existing = retained.find(record => record.platform === platform);
+      if (existing) assert(existing.name === row.manifest.name && existing.version === row.manifest.version && existing.version !== workspace.version,
+        'Retained engine differs from the source dependency');
+      else verifyEnginePackage(row.dir);
     }
   }
   return { version: workspace.version, check: metadataOnly ? 'metadata-only' : 'staged-artifacts', platforms: matrix.map((row) => ({ platform: row.prebuild.platform, status: row.prebuild.status })) };

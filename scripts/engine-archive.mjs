@@ -7,6 +7,7 @@ import { tarballName } from './platform-matrix.mjs';
 import { assert, sha256 } from './verify-artifacts.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
 import { run } from './pack-utils.mjs';
+import { retainedInstallTar, verifyRegistryEngine } from './retained-engines.mjs';
 
 /** @returns The canonical XZ transfer filename for an engine package. */
 export function engineArchiveName(manifest) {
@@ -15,6 +16,7 @@ export function engineArchiveName(manifest) {
 
 /** Validate the two archive identities before using either filename on disk. */
 export function verifyEngineArchiveRecord(record) {
+  if (record.registry !== undefined) { verifyRegistryEngine(record); return; }
   assert(record.file === engineArchiveName(record) && record.file === basename(record.file), 'Invalid engine transfer filename');
   assert(record.install?.file === record.file.replace(/\.xz$/, ''), 'Invalid engine install filename');
   for (const item of [record, record.install]) {
@@ -60,6 +62,13 @@ export function packEngineArchive(gzip, destination, manifest) {
  */
 export function materializeEngineArchive(directory, record, destination, { requireAnonymousEnvelope = true } = {}) {
   verifyEngineArchiveRecord(record);
+  if (record.registry !== undefined) {
+    const tar = retainedInstallTar(directory, record);
+    mkdirSync(destination, { recursive: true });
+    const target = join(destination, record.install.file);
+    writeFileSync(target, tar, { flag: 'wx', mode: 0o600 });
+    return target;
+  }
   const archive = join(directory, record.file);
   assert(statSync(archive).size === record.bytes && sha256(archive) === record.sha256, 'Engine transfer integrity mismatch');
   const members = run('tar', ['-tf', archive]).trim().split(/\r?\n/);

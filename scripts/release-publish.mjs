@@ -40,6 +40,10 @@ export function validatePublication(directory, env = process.env, { target = 'gi
   for (const [index, record] of release.packages.entries()) {
     assert(record.platform === release.platforms[index], 'Release platform differs from the canonical engine asset');
     verifyEngineArchiveRecord(record);
+    if (record.registry) {
+      assert(record.version !== release.version, 'A new family engine cannot be retained');
+      continue;
+    }
     assert(statSync(join(directory, record.file), { throwIfNoEntry: false })?.size === record.bytes && sha256(join(directory, record.file)) === record.sha256, `Invalid release tarball: ${record.file}`);
   }
   const evidence = readQualification(directory, release);
@@ -104,7 +108,7 @@ export function validatePublication(directory, env = process.env, { target = 'gi
  * @returns every asset name in upload order.
  */
 export function publicationAssets(release) {
-  return [...release.packages.map((record) => record.file), tarballName({ name: kitPackageName, version: release.version }), 'artifact-manifest.json', 'SHA256SUMS', 'release.json', 'verification.json'];
+  return [...release.packages.filter(record => !record.registry).map((record) => record.file), tarballName({ name: kitPackageName, version: release.version }), 'artifact-manifest.json', 'SHA256SUMS', 'release.json', 'verification.json'];
 }
 
 /**
@@ -117,6 +121,7 @@ export function publicationAssets(release) {
  */
 export function writePublicationIndex(directory, release, repository) {
   const packages = release.packages.map((record) => {
+    if (record.registry) { verifyEngineArchiveRecord(record); return record; }
     const file = join(directory, record.file);
     assert(sha256(file) === record.sha256, `Invalid release tarball: ${record.file}`);
     return { name: record.name, version: record.version, platform: record.platform, file: record.file, sha256: record.sha256, bytes: statSync(file).size, install: record.install };
@@ -128,7 +133,7 @@ export function writePublicationIndex(directory, release, repository) {
   const adapter = { name: adapterManifest.name, version: adapterManifest.version, file: adapterFile, sha256: sha256(join(directory, adapterFile)), bytes: statSync(join(directory, adapterFile)).size };
   const manifest = { adapter, repository, tag: release.source.tag, version: release.version, source, packages };
   writeFileSync(join(directory, 'artifact-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(directory, 'SHA256SUMS'), `${[...packages, adapter].map((record) => `${record.sha256}  ${record.file}`).join('\n')}\n`);
+  writeFileSync(join(directory, 'SHA256SUMS'), `${[...packages.filter(record => !record.registry), adapter].map((record) => `${record.sha256}  ${record.file}`).join('\n')}\n`);
   return manifest;
 }
 
@@ -140,7 +145,7 @@ export function writePublicationIndex(directory, release, repository) {
  */
 export function writeReleaseNotes(work, manifest) {
   const rows = [...manifest.packages, { ...manifest.adapter, platform: 'Node API' }].map((record) =>
-    `| \`${record.platform}\` | \`${record.name}\` | ${record.bytes} | \`${record.sha256}\` |`);
+    `| \`${record.platform}\` | \`${record.name}\`${record.registry ? ' (existing npm dependency)' : ''} | ${record.registry?.bytes ?? record.bytes} | \`${record.registry?.sha256 ?? record.sha256}\` |`);
   const file = join(work, 'release-notes.md');
   writeFileSync(file, [
     'Standalone Office-to-PDF conversion for Node.js: DOC, DOCX, XLS, XLSX, PPT and PPTX. Compatible installed native engines take priority; other hosts use the portable WASM package. npm staging includes only engines with successful installed qualification.',

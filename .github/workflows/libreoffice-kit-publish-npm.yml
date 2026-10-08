@@ -79,6 +79,7 @@ jobs:
           import { createHash } from 'node:crypto';
           import { appendFileSync, createReadStream, readdirSync, readFileSync, statSync } from 'node:fs';
           import { prepareNpmRelease } from './scripts/prepare-npm-release.mjs';
+          import { prepareRetainedEngines } from './scripts/retained-engines.mjs';
           import { validateReleaseSource, verifyReleaseSourceTag } from './scripts/release-source-tag.mjs';
           const release = JSON.parse(readFileSync('.release/github-release.json', 'utf8'));
           assert(String(release.id) === process.env.RELEASE_ID && release.tag_name === process.env.RELEASE_TAG && !release.draft, 'Release identity changed');
@@ -97,12 +98,14 @@ jobs:
           validateReleaseSource(candidate.source, source.version, source.commit);
           verifyReleaseSourceTag(source.repository, process.env.RELEASE_TAG, candidate.source);
           const env = { ...process.env, GITHUB_REF: `refs/tags/${process.env.RELEASE_TAG}`, GITHUB_SHA: process.env.QUALIFIED_SOURCE_COMMIT };
+          await prepareRetainedEngines('.release/candidate');
           const plan = prepareNpmRelease('.release/candidate', '.release/npm-public', env);
           const canStage = plan.packages.length > 0 && (plan.skipped.length === 0 || process.env.APPROVED_SKIPS_SHA256 === plan.skipApprovalSha256);
           appendFileSync(process.env.GITHUB_OUTPUT, `can-stage=${canStage}\n`);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             `Candidate: ${plan.source.tag} (${plan.source.commit})`, '',
             'Packages selected for staging:', ...plan.packages.map(record => `- ${record.name}@${record.version}`), '',
+            'Existing npm dependencies (no upload):', ...plan.retained.map(record => `- ${record.name}@${record.version}`), '',
             'Skipped packages:', ...plan.skipped.map(record => `- ${record.name}@${record.version}: ${record.reason}`), '',
             ...(plan.skipped.length ? [`Skip approval SHA-256: \`${plan.skipApprovalSha256}\``,
               canStage ? 'The dispatch supplies the matching skip confirmation.' : 'No upload performed. The agent must obtain a second user confirmation for this exact plan before dispatching with approved_skips_sha256.'] : []),

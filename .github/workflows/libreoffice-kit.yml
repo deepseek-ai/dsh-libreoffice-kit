@@ -274,10 +274,6 @@ jobs:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
         shell: bash
         run: node scripts/release-source-tag.mjs "$CANDIDATE_TAG" --uploaded
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.source.outputs.commit }}
-          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -334,6 +330,8 @@ jobs:
           assert(run('tar', ['-tvf', archive]).trim().split(/\r?\n/).every(line => /^[-d]/.test(line)), 'Dependency archive contains links');
           run('tar', ['-xzf', archive, '-C', directory]);
           NODE
+      - name: Download retained npm engine dependencies
+        run: node scripts/retained-engines.mjs .release/candidate
       - name: Select native preview qualification
         id: preview
         shell: bash
