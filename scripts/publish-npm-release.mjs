@@ -14,6 +14,7 @@ import { validateReleaseSource, verifyReleaseSourceTag } from './release-source-
 import { auditNpmArchive } from './publication-privacy.mjs';
 import { isMain, readJson, tarballName } from './platform-matrix.mjs';
 import { assert, sha256 } from './verify-artifacts.mjs';
+import { npmPublicationPlan, skipApprovalSha256 } from './npm-publication-plan.mjs';
 
 export const npmRegistry = 'https://registry.npmjs.org/';
 const diagnosticCodes = new Set(['E409', 'E429', 'E500', 'E502', 'E503', 'E504', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN',
@@ -52,10 +53,12 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
   assert(publication.source.pullRequest === release.source.pullRequest, 'npm publication belongs to a different release PR');
   const adapter = candidateAdapter(candidateDirectory, release);
   assert(adapter.version === release.version, 'npm Node API version differs from the qualified engine family');
-  const expected = [...release.packages, adapter].map(record => ({ name: record.name, version: record.version, file: tarballName(record) }));
-  assert(Array.isArray(publication.packages) && publication.packages.length === expected.length, 'npm publication requires every declared package');
+  const plan = npmPublicationPlan(candidateDirectory, release);
+  assert(JSON.stringify(publication.skipped) === JSON.stringify(plan.skipped), 'npm skipped packages differ from qualification');
+  const expected = [...plan.packages, ...(plan.includeAdapter ? [adapter] : [])].map(record => ({ name: record.name, version: record.version, file: tarballName(record) }));
+  assert(Array.isArray(publication.packages) && publication.packages.length === expected.length, 'npm publication requires every qualified package');
   const order = readFileSync(join(npmDirectory, 'publish-order.txt'), 'utf8');
-  assert(order === `${expected.map(record => record.file).join('\n')}\n`, 'npm publish order must list each engine before the Node API');
+  assert(order === expected.map(record => `${record.file}\n`).join(''), 'npm publish order must list each engine before the Node API');
   const packages = [];
   for (const [index, identity] of expected.entries()) {
     const record = publication.packages[index];
@@ -68,7 +71,7 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
       `Invalid npm archive size or file type: ${identity.name}`);
     const digest = await digestFile(file);
     assert(digest.sha256 === record.sha256, `npm archive checksum mismatch: ${identity.name}`);
-    const engine = release.packages[index];
+    const engine = plan.packages[index];
     if (engine) {
       const inner = await digestFile(file, { gzip: true, maximumBytes: engine.install.bytes });
       assert(inner.bytes === engine.install.bytes && inner.sha256 === engine.install.sha256,
@@ -85,7 +88,8 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
     packages.push({ ...identity, path: file, integrity: digest.integrity,
       ...(engine ? { engineInstall: { bytes: engine.install.bytes, sha256: engine.install.sha256 } } : {}) });
   }
-  return { version: release.version, source: release.source, packages };
+  assert(publication.skipApprovalSha256 === skipApprovalSha256(publication), 'npm skip approval does not match the publication bytes');
+  return { version: release.version, source: release.source, packages, skipped: plan.skipped, skipApprovalSha256: publication.skipApprovalSha256 };
 }
 
 function npm(args) {
@@ -230,13 +234,15 @@ export async function publishNpmRelease(candidateDirectory, npmDirectory, option
   const publication = await validateNpmPublication(candidateDirectory, npmDirectory, options.env ?? process.env);
   validateDistTag(publication.version, options.tag);
   if (options.validateOnly) return { validated: publication.packages.length, version: publication.version, tag: options.tag };
+  assert(publication.skipped.length === 0 || options.approvedSkipsSha256 === publication.skipApprovalSha256,
+    'Skipped qualification requires a second user confirmation for this exact npm publication plan');
   verifyReleaseSourceTag(publication.source.repository, publication.source.tag, publication.source, options.runGithub);
-  return publishNpmPackages(publication, options);
+  return { ...await publishNpmPackages(publication, options), skippedUnqualified: publication.skipped };
 }
 
 if (isMain(import.meta.url)) {
-  const { values, positionals } = parseArgs({ options: { tag: { type: 'string' }, 'validate-only': { type: 'boolean' } }, allowPositionals: true });
+  const { values, positionals } = parseArgs({ options: { tag: { type: 'string' }, 'validate-only': { type: 'boolean' }, 'approved-skips-sha256': { type: 'string' } }, allowPositionals: true });
   assert(positionals.length === 2, 'Usage: node scripts/publish-npm-release.mjs <candidate-directory> <npm-directory> --tag latest|next [--validate-only]');
-  const result = await publishNpmRelease(resolve(positionals[0]), resolve(positionals[1]), { tag: values.tag, validateOnly: values['validate-only'] });
+  const result = await publishNpmRelease(resolve(positionals[0]), resolve(positionals[1]), { tag: values.tag, validateOnly: values['validate-only'], approvedSkipsSha256: values['approved-skips-sha256'] });
   console.log(JSON.stringify(result));
 }
