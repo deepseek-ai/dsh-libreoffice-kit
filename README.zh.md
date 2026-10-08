@@ -80,11 +80,11 @@ try {
 | `@deepseek-ai/libreoffice-kit-darwin-x64` | Intel macOS 的原生 helper。 |
 | `@deepseek-ai/libreoffice-kit-win32-arm64` | Windows ARM64 原生 helper；需要 ARM64 Node.js 和 Microsoft Visual C++ v14 ARM64 Redistributable。 |
 | `@deepseek-ai/libreoffice-kit-win32-x64` | Windows x64 原生 helper；需要 Microsoft Visual C++ v14 x64 Redistributable。 |
-| `@deepseek-ai/libreoffice-kit-wasm` | 供 Linux 使用的共享 Node WASM 引擎。 |
+| `@deepseek-ai/libreoffice-kit-wasm` | 供没有可用原生包的宿主使用的共享 Node WASM 引擎。 |
 
-其他原生目录保留为开发构建配方，不代表额外的已发布目标。共享 WASM 包的 npm OS 限制为 Linux，不限制 CPU 或 libc；这项声明本身不代表每个 Linux 宿主都已验证。文档排版与 PDF 序列化仍由 CPU 完成；桌面原生编辑器可选择 Graphite 进行 GPU 绘制。
+其他原生目录保留为开发构建配方，不代表额外的已发布目标。共享 WASM 包不限制 OS、CPU 或 libc；安装条件本身不代表每种宿主都已验证。文档排版与 PDF 序列化仍由 CPU 完成；桌面原生编辑器可选择 Graphite 进行 GPU 绘制。
 
-npm 在 macOS/Windows ARM64 或 x64 上仅安装匹配的原生包，在 Linux 上安装 WASM。macOS 和 Windows 必须具有对应原生包，绝不回退到 WASM。Linux 使用 WASM，除非显式安装的原生开发包支持其 glibc 版本。必需引擎缺失或已安装引擎损坏时，`createConverter` 以 `unavailable` 拒绝；转换失败不会切换引擎。
+npm 安装通用 WASM 包和匹配平台的原生包。转换器优先使用已安装且兼容的原生引擎，否则使用 WASM，包括 Linux ARM32 等没有原生构建的目标。已安装的原生引擎损坏时仍以 `unavailable` 拒绝；转换失败不会切换引擎。Windows ARM64 保留 0.1.5 引擎进行 PDF 转换和栅格输出。只有 `discoverRuntime().nativePreview` 为 true 时才提供原生预览。
 
 Node API 与平台引擎分别固定兼容的版本。安装使用预先构建的包；安装钩子和转换过程均不会编译 LibreOffice、额外下载引擎，或查找用户的 LibreOffice 安装。npm 分发标准 `.tgz` 包；GitHub Release 引擎下载使用经校验的 XZ 传输包，供应用构建时准备并打包。两种分发路径及安装后转换验证见[打包指南](docs/packaging.md)和[发布流程](docs/building.md)。
 

@@ -165,7 +165,7 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
   const signal = request.signal ? AbortSignal.any([request.signal, lifetime.signal]) : lifetime.signal
   signal.throwIfAborted()
   const engine = await resolveEngine()
-  if (engine.backend !== 'native') throw new Error('Native editing requires a native engine package.')
+  if (engine.backend !== 'native' || engine.legacyInputPath) throw new Error('Native editing requires a preview-capable native engine package.')
   const scratch = await mkdtemp(join(tmpdir(), 'libreoffice-editor-'))
   let transport: EditorTransport | undefined
   let prepared: Awaited<ReturnType<typeof prepareNativeEngine>> | undefined

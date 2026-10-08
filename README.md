@@ -80,11 +80,11 @@ The [Node package manifest](packages/entry/package.json) declares the compatible
 | `@deepseek-ai/libreoffice-kit-darwin-x64` | Native helper for Intel macOS. |
 | `@deepseek-ai/libreoffice-kit-win32-arm64` | Native helper for Windows ARM64; requires ARM64 Node.js and the Microsoft Visual C++ v14 ARM64 Redistributable. |
 | `@deepseek-ai/libreoffice-kit-win32-x64` | Native helper for Windows x64; requires the Microsoft Visual C++ v14 x64 Redistributable. |
-| `@deepseek-ai/libreoffice-kit-wasm` | Shared Node WASM engine for Linux. |
+| `@deepseek-ai/libreoffice-kit-wasm` | Shared Node WASM engine for hosts without a usable native package. |
 
-Other native directories are development recipes, not additional released targets. The shared WASM package declares Linux as its npm OS, with no CPU or libc restriction; that declaration alone does not certify every Linux host. Document layout and PDF serialization remain on the CPU; desktop native editors can select Graphite for GPU drawing.
+Other native directories are development recipes, not additional released targets. The shared WASM package has no OS, CPU, or libc restriction; installation eligibility alone does not certify every host. Document layout and PDF serialization remain on the CPU; desktop native editors can select Graphite for GPU drawing.
 
-npm installs only the matching native package on macOS/Windows ARM64 or x64, and WASM on Linux. macOS and Windows require their native package and never fall back to WASM. Linux uses WASM unless an explicitly installed development native package supports its glibc version. A missing required engine or a corrupt installed engine rejects `createConverter` with `unavailable`; conversion failures do not switch engines.
+npm installs the portable WASM package and any matching native package. The adapter prefers a compatible installed native engine and otherwise uses WASM, including targets without a native build such as Linux ARM32. A corrupt installed native engine still rejects with `unavailable`; conversion failures do not switch engines. Windows ARM64 retains its 0.1.5 engine for PDF conversion and raster output. Native preview is available only when `discoverRuntime().nativePreview` is true.
 
 The Node API and platform engines have independently pinned compatible versions. Installation uses prepared packages; no install hook or conversion compiles LibreOffice, downloads extra engines, or discovers the user's LibreOffice installation. npm distributes standard `.tgz` packages. GitHub Release engine downloads use verified XZ transfer archives for application builders to prepare and bundle. See [packaging](docs/packaging.md) and [release procedures](docs/building.md) for these distribution paths and installed-conversion checks.
 

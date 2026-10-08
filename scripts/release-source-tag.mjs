@@ -3,23 +3,24 @@ import { appendFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { assert } from './verify-artifacts.mjs';
-import { isMain, releaseTag, sourceRepository } from './platform-matrix.mjs';
+import { isMain, matchesReleaseTag, releaseTag, sourceRepository } from './platform-matrix.mjs';
 import { npmVersionState } from './publish-npm-release.mjs';
 
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
 /** Immutable source fields carried by the candidate and every qualification receipt. */
-export function releaseSource(version, commit, pullRequest) {
+export function releaseSource(version, commit, pullRequest, tag = releaseTag(version)) {
   assert(typeof version === 'string' && versionPattern.test(version), 'An exact release version is required');
   assert(typeof commit === 'string' && /^[a-f0-9]{40}$/.test(commit), 'A full release source commit is required');
   assert(pullRequest === undefined || (Number.isSafeInteger(pullRequest) && pullRequest > 0), 'Invalid release pull request');
   assert(pullRequest === undefined || version.includes('-'), 'Stable releases require master, not a pull request');
-  return { repository: sourceRepository, commit, version, tag: releaseTag(version), ...(pullRequest === undefined ? {} : { pullRequest }) };
+  assert(matchesReleaseTag(tag, version), 'Release tag differs from the npm version or valid prerelease candidate revision');
+  return { repository: sourceRepository, commit, version, tag, ...(pullRequest === undefined ? {} : { pullRequest }) };
 }
 
 /** Reject missing or inconsistent identity fields before processing candidate paths. */
 export function validateReleaseSource(source, version, commit) {
-  const expected = releaseSource(version, commit, source?.pullRequest);
+  const expected = releaseSource(version, commit, source?.pullRequest, source?.tag);
   assert(source && Object.keys(expected).every(key => source[key] === expected[key]), 'Release source identity differs from the candidate');
   return expected;
 }
@@ -43,8 +44,8 @@ export function githubReleaseRead(args, capture = true) {
  */
 export function resolveReleaseSource(repository, tag, run = githubReleaseRead, { pullRequest, dispatchRef, dispatchCommit, uploaded = false } = {}) {
   assert(repository === sourceRepository, 'Release source and destination repositories differ');
-  const version = tag?.startsWith('libreoffice-kit-v') ? tag.slice('libreoffice-kit-v'.length) : '';
-  assert(versionPattern.test(version), 'An exact Kit release tag is required');
+  const version = tag?.startsWith('libreoffice-kit-v') ? tag.slice('libreoffice-kit-v'.length).split('+')[0] : '';
+  assert(versionPattern.test(version) && matchesReleaseTag(tag, version), 'An exact Kit release tag is required');
   assert(pullRequest === undefined || (Number.isSafeInteger(pullRequest) && pullRequest > 0), 'Invalid release pull request');
   const read = path => {
     const result = run(['api', `repos/${repository}/${path}`], true);
@@ -76,7 +77,7 @@ export function resolveReleaseSource(repository, tag, run = githubReleaseRead, {
     assert(selected?.state === 'open' && dispatchRef === `refs/heads/${selected.head.ref}` && dispatchCommit === commit,
       'Candidate workflow must run from master or the exact candidate PR head');
   }
-  const source = releaseSource(version, commit, selected?.number);
+  const source = releaseSource(version, commit, selected?.number, tag);
   if (!uploaded) return source;
   const release = read(`releases/tags/${tag}`);
   assert(release.tag_name === tag && release.draft === false && release.prerelease === version.includes('-'),
@@ -93,7 +94,7 @@ export function verifyReleaseSourceTag(repository, tag, source, run = githubRele
   return actual;
 }
 
-/** Verify the six package versions at the selected source; only explicit registry absence permits a candidate. */
+/** Require new versions to be absent and retained engine versions to exist; staging verifies retained bytes. */
 export function requireUnpublishedSource(source, inspect, run = githubReleaseRead) {
   const packages = ['entry', 'darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm'];
   for (const platform of packages) {
@@ -103,8 +104,11 @@ export function requireUnpublishedSource(source, inspect, run = githubReleaseRea
     assert(file.encoding === 'base64' && typeof file.content === 'string', 'Release package metadata is unavailable');
     const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
     const name = `@deepseek-ai/libreoffice-kit${platform === 'entry' ? '' : `-${platform}`}`;
-    assert(manifest.name === name && manifest.version === source.version, 'Release package name or version differs from source');
-    assert(inspect(manifest).kind === 'absent', `Release version is already published: ${name}@${source.version}`);
+    assert(manifest.name === name && versionPattern.test(manifest.version)
+      && (platform !== 'entry' || manifest.version === source.version), 'Release package name or version differs from source');
+    const state = inspect(manifest);
+    if (manifest.version === source.version) assert(state.kind === 'absent', `Release version is already published: ${name}@${source.version}`);
+    else assert(state.kind === 'present', `Retained engine version is not published: ${name}@${manifest.version}`);
   }
 }
 

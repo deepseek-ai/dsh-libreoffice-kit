@@ -7,7 +7,7 @@ import { npmEnvironment, pnpm, run } from './pack-utils.mjs';
 import { assert, sha256, verifyEnginePackage } from './verify-artifacts.mjs';
 import { auditMacOS } from './audit-macos.mjs';
 import { verifyKitPackage } from './verify-kit.mjs';
-import { hostTarget, isMain, kitDirectory, readJson, root, tarballName } from './platform-matrix.mjs';
+import { hostTarget, isMain, kitDirectory, readJson, root, supportsNativePreview, tarballName } from './platform-matrix.mjs';
 import { materializeEngineArchive } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
 import { installOffline } from './install-offline.mjs';
@@ -37,12 +37,11 @@ export function packAdapter(directory, work) {
   return { manifest, file };
 }
 
-/** Qualify the host engine; Linux development rehearsals may explicitly retain both engines. */
+/** Qualify the host engine and the preview protocol only when the selected engine supports it. */
 export function verifyPackedInstall(directory, options = {}) {
   const wasmOnly = options.wasmOnly ?? (!options.nativeOnly && process.platform === 'linux');
   const { nativeOnly = !wasmOnly, expectedBackend = wasmOnly ? 'wasm' : 'native', keep } = options;
   assert(!(wasmOnly && nativeOnly), 'wasmOnly and nativeOnly are mutually exclusive');
-  assert(!wasmOnly || process.platform === 'linux', 'WASM installation is supported only on Linux');
   if (keep) assert(!existsSync(keep), `Retained installation destination already exists: ${keep}`);
   const release = readJson(join(directory, 'release.json'));
   assert(release.schemaVersion === 1, 'Unsupported release manifest');
@@ -50,6 +49,7 @@ export function verifyPackedInstall(directory, options = {}) {
   if (!wasmOnly) assert(platform && release.platforms.includes(platform), `Release lacks host package ${platform}`);
   const selected = release.packages.filter((record) => [...(nativeOnly ? [] : ['wasm']), ...(wasmOnly ? [] : [platform])].includes(record.platform));
   assert(selected.length === (wasmOnly || nativeOnly ? 1 : 2), 'Release manifest omits an installed engine');
+  const nativePreview = !wasmOnly && supportsNativePreview(selected.find(record => record.platform === platform));
   for (const record of [...release.packages, ...release.dependencies]) {
     assert(sha256(join(directory, record.file)) === record.sha256, `Tarball checksum mismatch: ${record.file}`);
   }
@@ -61,10 +61,14 @@ export function verifyPackedInstall(directory, options = {}) {
     const archives = [...installs, ...release.dependencies.map(record => ({ ...record, file: join(directory, record.file) }))];
     installOffline(consumer, adapter, archives, work);
     for (const record of selected) verifyEnginePackage(join(consumer, 'node_modules', ...record.name.split('/')));
+    if (wasmOnly && platform) {
+      const installedNative = join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`);
+      if (existsSync(installedNative)) renameSync(installedNative, join(work, 'omitted-native'));
+    }
     const macOS = !wasmOnly && process.platform === 'darwin' ? auditMacOS(join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`)) : undefined;
     verifyKitPackage(join(consumer, 'node_modules', ...adapter.manifest.name.split('/')), true);
     let nativeRender;
-    if (!wasmOnly) {
+    if (nativePreview) {
       const sdkConsumer = join(work, 'sdk-consumer');
       installOffline(sdkConsumer, adapter, archives, work, { omitOptional: true });
       assert(!existsSync(join(sdkConsumer, 'node_modules/koffi')), 'SDK-only installation contains Office pipe dependencies');
@@ -114,13 +118,26 @@ export function verifyPackedInstall(directory, options = {}) {
       env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
         ...(process.env.LIBREOFFICE_RENDER_ARTIFACTS ? { LIBREOFFICE_RENDER_ARTIFACTS: resolve(process.env.LIBREOFFICE_RENDER_ARTIFACTS) } : {}) }, timeout: 1_200_000 });
     const result = readJson(join(consumer, 'smoke-result.json'));
-    if (!wasmOnly) {
+    if (nativePreview) {
       run(process.execPath, ['--test', join(root, 'test/runtime-editor-background.test.mjs'), join(root, 'test/runtime-mixed-entries.test.mjs')], {
         cwd: consumer, timeout: 180_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
           LIBREOFFICE_RUNTIME_ENTRY: join(consumer, 'node_modules', ...adapter.manifest.name.split('/'), 'lib/index.js') },
       });
       result.backgroundPreview = true;
       result.mixedEntryPoints = true;
+    }
+    if (!wasmOnly) {
+      const installedNative = join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`);
+      const omittedNative = join(work, 'omitted-native');
+      renameSync(installedNative, omittedNative);
+      try {
+        run(process.execPath, ['smoke.mjs', 'wasm'], { cwd: consumer,
+          env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
+            ...(process.env.LIBREOFFICE_RENDER_ARTIFACTS ? { LIBREOFFICE_RENDER_ARTIFACTS: join(resolve(process.env.LIBREOFFICE_RENDER_ARTIFACTS), 'wasm-fallback') } : {}) },
+          timeout: 1_200_000 });
+        result.wasmFallback = readJson(join(consumer, 'smoke-result.json'));
+        assert(result.wasmFallback.backend === 'wasm', 'Missing native package did not select WASM');
+      } finally { renameSync(omittedNative, installedNative); }
     }
     let windowsLongCli;
     if (process.platform === 'win32') {

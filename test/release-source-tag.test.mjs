@@ -8,8 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { releaseSource, requireUnpublishedSource, resolveReleaseSource, validateReleaseSource, verifyReleaseSourceTag } from '../scripts/release-source-tag.mjs';
 import { sourceRepository } from '../scripts/platform-matrix.mjs';
 
-function fixture({ version = '0.2.0-alpha4', onMaster = false, annotated = false, draft = true } = {}) {
-  const source = releaseSource(version, '1'.repeat(40), onMaster ? undefined : 72);
+function fixture({ version = '0.2.0-alpha4', onMaster = false, annotated = false, draft = true, tag } = {}) {
+  const source = releaseSource(version, '1'.repeat(40), onMaster ? undefined : 72, tag);
   const pr = { number: 72, state: 'open', draft, head: { sha: source.commit, ref: 'codex/candidate', repo: { full_name: sourceRepository } }, base: { repo: { full_name: sourceRepository } } };
   const manifest = { name: '@deepseek-ai/libreoffice-kit', version };
   const release = { id: 12, tag_name: source.tag, draft: false, prerelease: version.includes('-') };
@@ -43,6 +43,17 @@ for (const draft of [false, true]) test(`${draft ? 'draft' : 'ready'} open same-
   const f = fixture({ draft });
   assert.deepEqual(resolveReleaseSource(sourceRepository, f.source.tag, f.read), f.source);
   assert.deepEqual(verifyReleaseSourceTag(sourceRepository, f.source.tag, f.source, f.read), f.source);
+});
+
+test('prerelease candidate revisions preserve the npm version and bind an independent immutable tag', () => {
+  const f = fixture({ version: '0.2.0-alpha5', tag: 'libreoffice-kit-v0.2.0-alpha5+candidate.2' });
+  assert.deepEqual(verifyReleaseSourceTag(sourceRepository, f.source.tag, f.source, f.read), f.source);
+  assert.equal(f.source.version, '0.2.0-alpha5');
+  assert.deepEqual(resolveReleaseSource(sourceRepository, f.source.tag, f.read, { uploaded: true }), { ...f.source, releaseId: 12 });
+  for (const tag of ['libreoffice-kit-v0.2.0-alpha5+candidate.0', 'libreoffice-kit-v0.2.0-alpha5+candidate.02',
+    'libreoffice-kit-v0.2.0-alpha5+candidate.2/other', 'libreoffice-kit-v0.2.0-alpha6+candidate.2'])
+    assert.throws(() => releaseSource(f.source.version, f.source.commit, undefined, tag), /tag differs/);
+  assert.throws(() => releaseSource('0.2.0', f.source.commit, undefined, 'libreoffice-kit-v0.2.0+candidate.2'), /tag differs/);
 });
 
 test('closed, cross-repository and moved PR heads cannot authorize an unpublished candidate', () => {
@@ -144,12 +155,12 @@ test('ambiguous PRs and failed reads never grant publication access', () => {
     assert.throws(() => resolveReleaseSource(sourceRepository, `libreoffice-kit-v${version}`, () => assert.fail('no API access')), /exact Kit release tag/);
 });
 
-function unpublishedFixture() {
+function unpublishedFixture(retained = {}) {
   const source = releaseSource('0.2.0-alpha5', '1'.repeat(40), 63), names = [];
   const read = args => {
     assert.ok(args[1].endsWith(`?ref=${source.commit}`));
     const platform = args[1].match(/packages\/([^/]+)\/package.json/)[1];
-    const manifest = { name: `@deepseek-ai/libreoffice-kit${platform === 'entry' ? '' : `-${platform}`}`, version: source.version };
+    const manifest = { name: `@deepseek-ai/libreoffice-kit${platform === 'entry' ? '' : `-${platform}`}`, version: retained[platform] ?? source.version };
     return { status: 0, stdout: JSON.stringify({ encoding: 'base64', content: Buffer.from(JSON.stringify(manifest)).toString('base64') }) };
   };
   return { source, read, names };
@@ -159,6 +170,14 @@ test('candidate preflight checks all six source-pinned package versions', () => 
   const f = unpublishedFixture();
   requireUnpublishedSource(f.source, manifest => { f.names.push(manifest.name); return { kind: 'absent' }; }, f.read);
   assert.deepEqual(f.names, ['@deepseek-ai/libreoffice-kit', ...['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm'].map(platform => `@deepseek-ai/libreoffice-kit-${platform}`)]);
+});
+
+test('retained engine pins must exist while the adapter and new engine versions must be unpublished', () => {
+  const f = unpublishedFixture({ 'win32-arm64': '0.1.5' });
+  requireUnpublishedSource(f.source, manifest => ({ kind: manifest.version === '0.1.5' ? 'present' : 'absent' }), f.read);
+  assert.throws(() => requireUnpublishedSource(f.source, () => ({ kind: 'absent' }), f.read), /Retained engine version is not published/);
+  const wrong = unpublishedFixture({ entry: '0.1.5' });
+  assert.throws(() => requireUnpublishedSource(wrong.source, () => assert.fail('invalid adapter cannot query npm'), wrong.read), /name or version differs/);
 });
 
 test('occupied versions, uncertain registry responses and invalid source metadata stop candidate preflight', () => {
