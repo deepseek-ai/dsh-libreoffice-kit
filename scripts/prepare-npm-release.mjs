@@ -37,7 +37,7 @@ export function prepareNpmRelease(directory, destination, env = process.env) {
       Object.assign(record, { sha256: sha256(file), bytes: statSync(file).size, access: 'public' });
     }
     const result = { schemaVersion: 1, source: release.source, sourceCommit: env.GITHUB_SHA,
-      releaseManifestSha256: sha256(join(directory, 'release.json')), packages, skipped: plan.skipped };
+      releaseManifestSha256: sha256(join(directory, 'release.json')), packages, skipped: plan.skipped, retained: plan.retained };
     result.skipApprovalSha256 = skipApprovalSha256(result);
     writeFileSync(join(destination, 'npm-publication.json'), `${JSON.stringify(result, null, 2)}\n`);
     writeFileSync(join(destination, 'publish-order.txt'), packages.map(record => `${record.file}\n`).join(''));

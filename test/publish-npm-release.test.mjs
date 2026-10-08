@@ -2,18 +2,20 @@ import { renderingEvidenceFixture } from './rendering-evidence-fixture.mjs';
 import { releaseSource } from '../scripts/release-source-tag.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import test from 'node:test';
 import { npmFixture } from './archive-fixture.mjs';
-import { packEngineArchive } from '../scripts/engine-archive.mjs';
+import { materializeEngineArchive, packEngineArchive } from '../scripts/engine-archive.mjs';
 import { prepareNpmRelease } from '../scripts/prepare-npm-release.mjs';
 import { engineVersion, enginePrefix, kitManifest, releaseTag, releaseTargets, tarballName } from '../scripts/platform-matrix.mjs';
 import { sha256 } from '../scripts/verify-artifacts.mjs';
 import { downloadRegistryArchive, npmRegistry, npmVersionState, publishNpmPackages, publishNpmRelease, validateDistTag, validateNpmPublication } from '../scripts/publish-npm-release.mjs';
 import { skipApprovalSha256 } from '../scripts/npm-publication-plan.mjs';
+import { publicationAssets, writePublicationIndex } from '../scripts/release-publish.mjs';
+import { prepareRetainedEngines, retainedArchivePath, retainedInstallTar, verifyRegistryEngine } from '../scripts/retained-engines.mjs';
 
 // These small archives test the publication boundary, not real engine qualification.
 function fixture(t, changeManifest = manifest => manifest) {
@@ -455,4 +457,74 @@ test('skipped receipts cannot substitute another source or ambiguous platform in
     writeFileSync(join(directory, 'verification.json'), JSON.stringify(evidence));
     assert.throws(() => prepareNpmRelease(directory, join(directory, 'invalid'), env), /different candidate bytes|Unknown or duplicate/);
   }
+});
+
+function retainArmEngine(candidate) {
+  const { directory, release } = candidate;
+  const index = release.packages.findIndex(record => record.platform === 'win32-arm64');
+  const old = release.packages[index];
+  const tar = materializeEngineArchive(directory, old, join(directory, 'original-tar'));
+  const gzip = gzipSync(readFileSync(tar));
+  const registry = { url: `https://registry.npmjs.org/${old.name}/-/libreoffice-kit-win32-arm64-${old.version}.tgz`,
+    integrity: `sha512-${createHash('sha512').update(gzip).digest('base64')}`, bytes: gzip.length,
+    sha256: createHash('sha256').update(gzip).digest('hex') };
+  const record = { name: old.name, version: old.version, platform: old.platform, registry, install: old.install };
+  release.packages[index] = record;
+  writeFileSync(join(directory, 'release.json'), JSON.stringify(release));
+  const evidence = JSON.parse(readFileSync(join(directory, 'verification.json')));
+  evidence.releaseManifestSha256 = sha256(join(directory, 'release.json'));
+  for (const host of evidence.platforms) host.releaseManifestSha256 = evidence.releaseManifestSha256;
+  writeFileSync(join(directory, 'verification.json'), JSON.stringify(evidence));
+  rmSync(join(directory, old.file));
+  return { record, gzip };
+}
+
+test('retained npm engines qualify offline without a release attachment or another staging input', async t => {
+  const candidate = fixture(t);
+  const { directory, release, env } = candidate;
+  const { record, gzip } = retainArmEngine(candidate);
+  const urls = [];
+  await prepareRetainedEngines(directory, { request: async (url, options) => {
+    urls.push(url);
+    assert.equal(options.redirect, 'error');
+    return new Response(gzip);
+  } });
+  assert.deepEqual(urls, [record.registry.url]);
+  await prepareRetainedEngines(directory, { request() { assert.fail('verified cache must not download again'); } });
+  assert.equal(createHash('sha256').update(retainedInstallTar(directory, record)).digest('hex'), record.install.sha256);
+  const destination = join(directory, 'retained-publication');
+  const publication = prepareNpmRelease(directory, destination, env);
+  assert.equal(publication.packages.length, 5);
+  assert.ok(publication.packages.every(item => item.name !== record.name));
+  assert.equal(publication.retained[0].name, record.name);
+  assert.deepEqual(publication.skipped, []);
+  assert.equal(publication.skipApprovalSha256, null);
+  assert.equal((await validateNpmPublication(directory, destination, env)).packages.length, 5);
+  assert.ok(publicationAssets(release).every(file => typeof file === 'string' && !file.includes('win32-arm64')));
+  writePublicationIndex(directory, release, release.source.repository);
+  assert.ok(!readFileSync(join(directory, 'SHA256SUMS'), 'utf8').includes('win32-arm64'));
+  const invalid = structuredClone(publication);
+  invalid.retained = [];
+  writeFileSync(join(destination, 'npm-publication.json'), JSON.stringify(invalid));
+  await assert.rejects(validateNpmPublication(directory, destination, env), /retained dependencies differ/);
+  writeFileSync(retainedArchivePath(directory, record), 'changed cache');
+  await assert.rejects(prepareRetainedEngines(directory), /size or checksum mismatch/);
+});
+
+test('retained downloads reject changed bytes and cannot redirect to another registry', async t => {
+  const candidate = fixture(t);
+  const { record, gzip } = retainArmEngine(candidate);
+  for (const registry of [{ ...record.registry, url: 'https://example.com/engine.tgz' }, { ...record.registry, integrity: 'bad' }])
+    assert.throws(() => verifyRegistryEngine({ ...record, registry }), /URL or integrity/);
+  assert.throws(() => verifyRegistryEngine({ ...record, file: 'engine.tar.xz' }), /release attachment/);
+  await assert.rejects(prepareRetainedEngines(candidate.directory, { request: async () => new Response(Buffer.concat([gzip, Buffer.from('extra')])) }), /exceeds its pinned size/);
+  assert.equal(existsSync(retainedArchivePath(candidate.directory, record)), false);
+  const invalid = Buffer.from(gzip);
+  invalid[20] ^= 1;
+  await assert.rejects(prepareRetainedEngines(candidate.directory, { request: async () => new Response(invalid) }), /size or checksum mismatch/);
+  assert.equal(existsSync(retainedArchivePath(candidate.directory, record)), false);
+  mkdirSync(join(candidate.directory, 'retained'), { recursive: true });
+  writeFileSync(retainedArchivePath(candidate.directory, record), gzip);
+  assert.throws(() => retainedInstallTar(candidate.directory, { ...record, install: { ...record.install, sha256: '0'.repeat(64) } }), /installation tar mismatch/);
+  assert.throws(() => retainedInstallTar(candidate.directory, { ...record, registry: { ...record.registry, integrity: `sha512-${'A'.repeat(86)}==` } }), /integrity mismatch/);
 });

@@ -8,6 +8,7 @@ import { isMain, kitDirectory, readJson, releaseTargets, root, tarballName } fro
 import { packDependencies } from './pack-dependencies.mjs';
 import { packEngineArchive } from './engine-archive.mjs';
 import { releaseSource } from './release-source-tag.mjs';
+import { retainedEngines } from './retained-engines.mjs';
 
 /** Copy declared payloads and package metadata without modifying the source package. */
 export function stagePackage(dir, destination, manifest) {
@@ -25,6 +26,7 @@ export function stagePackage(dir, destination, manifest) {
  */
 export function packRelease(destination, platforms, repo = root, env = process.env) {
   const checked = verifyRelease({ repo, platforms });
+  const retained = retainedEngines(repo);
   const source = releaseSource(checked.version, env.GITHUB_SHA,
     env.LIBREOFFICE_KIT_RELEASE_PR === undefined ? undefined : Number(env.LIBREOFFICE_KIT_RELEASE_PR), env.LIBREOFFICE_KIT_RELEASE_TAG);
   mkdirSync(destination, { recursive: true });
@@ -35,6 +37,13 @@ export function packRelease(destination, platforms, repo = root, env = process.e
     for (const platform of platforms) {
       const dir = join(repo, 'packages', platform);
       const manifest = readJson(join(dir, 'package.json'));
+      const existing = retained.find(record => record.platform === platform);
+      if (existing) {
+        assert(existing.name === manifest.name && existing.version === manifest.version && existing.version !== checked.version,
+          'Retained engine differs from the source dependency');
+        packages.push(existing);
+        continue;
+      }
       npm(['pack', '--json', '--ignore-scripts', '--pack-destination', work], dir, work);
       const gzip = join(work, tarballName(manifest));
       packages.push({ name: manifest.name, version: manifest.version, platform, ...packEngineArchive(gzip, destination, manifest) });
@@ -43,7 +52,7 @@ export function packRelease(destination, platforms, repo = root, env = process.e
     const dependencies = packDependencies(kitDirectory(repo), join(destination, 'dependencies'), work);
     const result = { schemaVersion: 1, version: checked.version, source, platforms, packages, dependencies };
     writeFileSync(join(destination, 'release.json'), `${JSON.stringify(result, null, 2)}\n`);
-    writeFileSync(join(destination, 'publish-order.txt'), `${packages.map((entry) => entry.file).join('\n')}\n`);
+    writeFileSync(join(destination, 'publish-order.txt'), `${packages.filter(entry => !entry.registry).map((entry) => entry.file).join('\n')}\n`);
     return result;
   } finally { rmSync(work, { recursive: true, force: true }); }
 }

@@ -55,6 +55,7 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
   assert(adapter.version === release.version, 'npm Node API version differs from the qualified engine family');
   const plan = npmPublicationPlan(candidateDirectory, release);
   assert(JSON.stringify(publication.skipped) === JSON.stringify(plan.skipped), 'npm skipped packages differ from qualification');
+  assert(JSON.stringify(publication.retained) === JSON.stringify(plan.retained), 'npm retained dependencies differ from the candidate');
   const expected = [...plan.packages, ...(plan.includeAdapter ? [adapter] : [])].map(record => ({ name: record.name, version: record.version, file: tarballName(record) }));
   assert(Array.isArray(publication.packages) && publication.packages.length === expected.length, 'npm publication requires every qualified package');
   const order = readFileSync(join(npmDirectory, 'publish-order.txt'), 'utf8');

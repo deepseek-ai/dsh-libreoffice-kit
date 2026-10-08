@@ -50,7 +50,7 @@ export function verifyPackedInstall(directory, options = {}) {
   const selected = release.packages.filter((record) => [...(nativeOnly ? [] : ['wasm']), ...(wasmOnly ? [] : [platform])].includes(record.platform));
   assert(selected.length === (wasmOnly || nativeOnly ? 1 : 2), 'Release manifest omits an installed engine');
   const nativePreview = !wasmOnly && supportsNativePreview(selected.find(record => record.platform === platform));
-  for (const record of [...release.packages, ...release.dependencies]) {
+  for (const record of [...release.packages.filter(record => !record.registry), ...release.dependencies]) {
     assert(sha256(join(directory, record.file)) === record.sha256, `Tarball checksum mismatch: ${record.file}`);
   }
   const work = mkdtempSync(join(tmpdir(), 'libreoffice-kit-install-'));
