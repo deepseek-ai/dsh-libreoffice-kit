@@ -45,6 +45,11 @@ for (const format of ['docx', 'xlsx', 'pptx']) for (const writable of [false, tr
       // Grid points cover former Writer margins, Calc corners and Impress annotation tags.
       for (let row = 0; row < 5; row++) for (let column = 0; column < 5; column++)
         gestures.push({ x: Math.round((column + 0.5) * area.width / 5), y: Math.round((row + 0.5) * area.height / 5), count: 1, dx: 0, dy: 0, modifiers: 0 });
+      if (format === 'xlsx') gestures.push(
+        { x: 10277, y: 2696, count: 2, dx: -318, dy: 378, modifiers: 8192 },
+        { x: 11036, y: 2954, count: 2, dx: -36, dy: -185, modifiers: 8192 });
+      if (format === 'pptx') for (const [x, y] of [[2900, 2800], [6500, 4700]])
+        gestures.push({ x, y, count: 1, dx: 0, dy: 0, modifiers: 0 });
       for (const gesture of gestures) {
         const mouse = { op: 'mouse', x: gesture.x, y: gesture.y, count: gesture.count, buttons: 1, modifiers: gesture.modifiers };
         await document.input({ ...mouse, type: 0 });

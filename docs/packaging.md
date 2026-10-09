@@ -2,11 +2,11 @@
 
 Source package manifests name the source repository. During GitHub Actions packing, `GITHUB_REPOSITORY` and the HTTPS origin `GITHUB_SERVER_URL` identify the repository that builds the release. The packer changes only disposable staging manifests; source manifests and executable payload modes remain unchanged. Local packing without workflow identity retains the source metadata. Invalid or missing workflow identity fails before any tarball is written.
 
-The engine family distributes `@deepseek-ai/libreoffice-kit-*` tarballs through npm and GitHub Releases. The Node API [`@deepseek-ai/libreoffice-kit`](../packages/entry/README.md) has candidate API version `0.2.0-alpha6`; `ENGINE_VERSION` reports this API version and `ENGINE_VERSIONS` pins each compatible engine version independently. Its optional WASM and macOS/Windows ARM64/x64 dependencies use `workspace:*`; pnpm packing records exact engine versions. Application builders prepare authenticated downloads through the [build and qualification guide](building.md), override these versions with verified local installation tarballs, and bundle the engines. For public npm publication, `release:prepare-npm` derives audited standard npm archives from the same qualified candidate; see [public preparation](building.md). Runtime conversion performs no download or compilation and needs no GitHub credential. All packages require Node.js >=22.19.
+The engine family distributes `@deepseek-ai/libreoffice-kit-*` tarballs through npm and GitHub Releases. The Node API [`@deepseek-ai/libreoffice-kit`](../packages/entry/README.md) has candidate API version `0.2.0-alpha7`; `ENGINE_VERSION` reports this API version and `ENGINE_VERSIONS` pins each compatible engine version independently. Its optional WASM and macOS/Windows ARM64/x64 dependencies use `workspace:*`; pnpm packing records exact engine versions. Application builders prepare authenticated downloads through the [build and qualification guide](building.md), override these versions with verified local installation tarballs, and bundle the engines. For public npm publication, `release:prepare-npm` derives audited standard npm archives from the same qualified candidate; see [public preparation](building.md). Runtime conversion performs no download or compilation and needs no GitHub credential. All packages require Node.js >=22.19.
 
 Koffi 3.1.1 is optional and supplies the Windows Office worker pipes. Normal installation selects its matching prebuilt binary; SDK-only `--omit=optional` installs neither Koffi nor Office engines. Candidate qualification runs normal lifecycle scripts with only Node and the platform shell available to install scripts, using local archive overrides without promoting optional dependencies.
 
-The alpha5 adapter selects alpha5 macOS and Windows x64 engines, the existing Windows ARM64 0.1.5 npm dependency, and a portable alpha5 WASM package containing unchanged 0.1.5 engine files. Engine versions are pinned independently; updating the adapter does not establish qualification of any rebuilt engine.
+The alpha7 adapter selects alpha7 macOS and Windows x64 engines, the existing Windows ARM64 0.1.5 npm dependency, and a portable alpha5 WASM package containing unchanged 0.1.5 engine files. Engine versions are pinned independently; updating the adapter does not establish qualification of any rebuilt engine.
 
 The preview declares shared WASM, `darwin-arm64`, `darwin-x64`, `win32-arm64`, and `win32-x64`. Normal installation retains WASM and any matching native package. The complete release candidate contains all five engines. The other native build recipes remain development tooling; adding a native release target requires an adapter optional dependency and matching-host qualification.
 
@@ -35,7 +35,7 @@ Native manifest fields:
 ```json
 {
   "schemaVersion": 1,
-  "version": "0.2.0-alpha6",
+  "version": "0.2.0-alpha7",
   "platform": "darwin-arm64",
   "status": "unbuilt",
   "engine": {
