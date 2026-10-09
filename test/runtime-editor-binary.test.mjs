@@ -12,7 +12,7 @@ const entry = process.env.LIBREOFFICE_RUNTIME_ENTRY;
 const native = process.platform === 'win32' || process.platform === 'darwin';
 const { unzipSync, zipSync, strFromU8, strToU8 } = createRequire(new URL('../packages/entry/package.json', import.meta.url))('fflate');
 
-test('native editor startup errors leave the frame stream empty and report diagnostics on stderr', { skip: !entry || !native, timeout: 120_000 }, async t => {
+test('native editor startup errors emit only loading progress and report diagnostics on stderr', { skip: !entry || !native, timeout: 120_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'editor-startup-error-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
   const profile = join(root, 'profile');
@@ -31,7 +31,18 @@ test('native editor startup errors leave the frame stream empty and report diagn
   assert.ifError(result.error);
   assert.equal(result.signal, null);
   assert.equal(result.status, 1);
-  assert.equal(result.stdout, '');
+  const frames = Buffer.from(result.stdout);
+  let offset = 0;
+  while (offset < frames.length) {
+    assert.ok(offset + 8 <= frames.length, 'Startup progress must have a complete frame header');
+    const jsonBytes = frames.readUInt32BE(offset), pixelBytes = frames.readUInt32BE(offset + 4);
+    assert.equal(pixelBytes, 0, 'Failed startup must not emit document pixels');
+    const end = offset + 8 + jsonBytes;
+    assert.ok(end <= frames.length, 'Startup progress must have complete JSON');
+    const frame = JSON.parse(frames.subarray(offset + 8, end).toString('utf8'));
+    assert.equal(frame.kind, 'loading', 'Failed startup must not admit an editable document');
+    offset = end;
+  }
   const failure = JSON.parse(result.stderr.trim().split('\n').at(-1));
   assert.equal(failure.ok, false);
   assert.equal(failure.code, 'failed');
