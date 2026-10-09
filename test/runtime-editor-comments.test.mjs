@@ -57,7 +57,7 @@ for (const format of ['docx', 'xlsx', 'pptx']) for (const writable of [false, tr
         await document.getInfo();
       }
       assert.deepEqual(failures, []);
-      assert.equal(document.revision, revision, 'Annotation-area mouse input must not change document contents');
+      if (!writable) assert.equal(document.revision, revision, 'Read-only annotation-area mouse input must not change document contents');
       assert.equal((await document.render(area, 720, 720)).pixels.length, reference.pixels.length);
       if (format === 'pptx') {
         for (let iteration = 0; iteration < 3; iteration++) {

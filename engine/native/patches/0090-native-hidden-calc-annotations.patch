@@ -59,3 +59,16 @@ diff --git a/sc/source/ui/view/drawview.cxx b/sc/source/ui/view/drawview.cxx
      pLayer = rAdmin.GetLayerPerID(SC_LAYER_FRONT);
      if (pLayer)
      {
+diff --git a/sc/source/core/data/postit.cxx b/sc/source/core/data/postit.cxx
+--- a/sc/source/core/data/postit.cxx
++++ b/sc/source/core/data/postit.cxx
+@@ -81,6 +81,9 @@
+ 
+ void ScCaptionUtil::SetCaptionLayer( SdrCaptionObj& rCaption, bool bShown )
+ {
++    if (comphelper::LibreOfficeKit::isActive()
++        && !comphelper::LibreOfficeKit::isTiledAnnotations())
++        rCaption.SetVisible(false);
+     SdrLayerID nLayer = bShown ? SC_LAYER_INTERN : SC_LAYER_HIDDEN;
+     if( nLayer != rCaption.GetLayer() )
+         rCaption.SetLayer( nLayer );
