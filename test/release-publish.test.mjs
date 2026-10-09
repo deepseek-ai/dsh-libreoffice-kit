@@ -56,7 +56,7 @@ function fixture(t, platforms = releaseTargets([]), version = readJson(join(root
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
   const evidence = { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
     platform, source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
-    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
+    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, hiddenAnnotations: true, adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
       rendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
@@ -160,6 +160,7 @@ test('retained Windows ARM64 engines require the current SDK without Office prev
   const { directory, env, evidence, save } = fixture(t);
   const arm = evidence.platforms.find(record => record.platform === 'win32-arm64');
   delete arm.native.backgroundPreview;
+  delete arm.native.hiddenAnnotations;
   save('verification.json', evidence);
   assert.doesNotThrow(() => validatePublication(directory, env));
   const sdk = arm.native.nativeRender;
@@ -517,5 +518,16 @@ test('publication rejects receipts that omit ordinary installation evidence', t 
     delete first[first.platform === 'wasm' ? 'wasm' : 'native'][flag];
     save('verification.json', invalid);
     assert.throws(() => validatePublication(directory, env), /Missing normal compiler-free installation evidence/);
+  }
+});
+
+
+test('publication requires invisible annotation input and snapshot preservation on preview hosts', t => {
+  const { directory, env, evidence, save } = fixture(t);
+  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm' && record.platform !== 'win32-arm64')) {
+    const invalid = structuredClone(evidence);
+    delete invalid.platforms.find(record => record.platform === platform.platform).native.hiddenAnnotations;
+    save('verification.json', invalid);
+    assert.throws(() => validatePublication(directory, env), /Missing hidden annotation input and preservation evidence/);
   }
 });

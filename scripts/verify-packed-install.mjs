@@ -119,12 +119,14 @@ export function verifyPackedInstall(directory, options = {}) {
         ...(process.env.LIBREOFFICE_RENDER_ARTIFACTS ? { LIBREOFFICE_RENDER_ARTIFACTS: resolve(process.env.LIBREOFFICE_RENDER_ARTIFACTS) } : {}) }, timeout: 1_200_000 });
     const result = readJson(join(consumer, 'smoke-result.json'));
     if (nativePreview) {
-      run(process.execPath, ['--test', join(root, 'test/runtime-editor-background.test.mjs'), join(root, 'test/runtime-mixed-entries.test.mjs')], {
-        cwd: consumer, timeout: 180_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
+      run(process.execPath, ['--test', join(root, 'test/runtime-editor-background.test.mjs'), join(root, 'test/runtime-mixed-entries.test.mjs'),
+        join(root, 'test/runtime-editor-comments.test.mjs')], {
+        cwd: consumer, timeout: 600_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
           LIBREOFFICE_RUNTIME_ENTRY: join(consumer, 'node_modules', ...adapter.manifest.name.split('/'), 'lib/index.js') },
       });
       result.backgroundPreview = true;
       result.mixedEntryPoints = true;
+      result.hiddenAnnotations = true;
     }
     if (!wasmOnly) {
       const installedNative = join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`);

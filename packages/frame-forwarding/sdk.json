@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0-alpha6",
+  "version": "0.2.0-alpha7",
   "protocolVersion": 1,
   "header": "include/dsh_frame_forwarding.h",
   "sources": [

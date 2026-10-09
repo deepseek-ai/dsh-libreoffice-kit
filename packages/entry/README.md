@@ -70,6 +70,8 @@ The caller authorizes input access and owns private input/output directories; pa
 
 ## Native editor
 
+Native views hide all comments and their hit targets. Exporting an original-format snapshot preserves comment text, authors and reply relationships; editing the document does not enable comment viewing.
+
 `@deepseek-ai/libreoffice-kit/editor` opens a persistent DOCX, XLSX, or PPTX document with `openDocument()`. The caller owns authorization, input bytes, rendering, and saved snapshots; `close()` joins the native process. Editing requires `writable: true`. The editor does not expose a browser document model or LibreOffice desktop windows.
 
 `openDocument({ onProgress })` reports `fonts`, `engine`, and `document` when each loading stage begins. Observer failures become warnings. Rendering can start only after the returned promise resolves; the callback does not make LibreOffice import incremental.

@@ -63,7 +63,7 @@ export interface EditorSurfaceResult {
   readonly ended?: boolean
 }
 
-/** One in-memory document with ordered operations and explicit process ownership. */
+/** One in-memory document with ordered operations and explicit process ownership. Native views hide comments while original-format snapshots retain their data. */
 export interface EditorDocument {
   /** Owned native PID, usable only by a trusted local transport broker. */
   readonly processId: number

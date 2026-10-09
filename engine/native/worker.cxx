@@ -258,8 +258,10 @@ OfficePtr createOffice(const Request& request)
     OfficePtr office(lok_init_2(request.program.c_str(), profileUrl.c_str()),
         [](LibreOfficeKit* value) { if (value) value->pClass->destroy(value); });
     if (!office) throw ConversionError("unavailable", "LibreOfficeKit initialization failed");
-    if (request.operation == "edit" || request.operation == "probe-editor")
-        office->pClass->setOptionalFeatures(office.get(), LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK);
+    const auto features = LOK_FEATURE_NO_TILED_ANNOTATIONS
+        | ((request.operation == "edit" || request.operation == "probe-editor")
+            ? LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK : 0);
+    office->pClass->setOptionalFeatures(office.get(), features);
 #if !defined(__APPLE__) && !defined(_WIN32)
     for (const auto& font : request.fonts) registerFont(font, office.get());
 #endif

@@ -59,6 +59,8 @@ Supply absolute paths in caller-owned private directories; the output must not a
 
 The `@deepseek-ai/libreoffice-kit/editor` entry opens one native process per DOCX, XLSX, or PPTX document. Applications supply document bytes and their own interface, explicitly enable edits, render document tiles or Impress playback, and save original-format snapshots. Closing a document waits for its process and private files to be cleaned up. See the [editor API](packages/entry/README.md#native-editor) for ownership, pixel formats, and optional shared-surface transport.
 
+Native Word, Excel and PowerPoint views hide comment bodies, anchors, tags, cell indicators and hover popups in both read-only and editing modes. Original-format snapshots retain comment text, authors and reply links; the editor provides no comment viewer.
+
 On macOS and Windows, `renderBackend` selects how the native editor draws. The default `"auto"` uses LibreOffice's existing Skia Ganesh GPU backend (Vulkan on Windows, Metal on macOS) and keeps CPU drawing when the driver is denylisted or the GPU context cannot start; the resolved backend is reported so callers can surface that fallback. `"ganesh"` requires the GPU backend and rejects the open when it is unavailable, `"graphite"` opts into the experimental Dawn/WebGPU recorder, and `"raster"` forces CPU drawing for diagnostics. Failures never select another backend silently. The Node adapter and all five released engines use alpha5. Shared-image receivers still release frames after display completion, and switching backends requires explicitly opening a new document process.
 
 ## Font control

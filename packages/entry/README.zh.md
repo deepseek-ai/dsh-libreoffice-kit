@@ -70,6 +70,8 @@ Windows 上，引擎可执行文件或程序目录路径达到 260 个字符时�
 
 ## 原生编辑器
 
+原生视图隐藏所有批注及其交互区域。导出原格式快照会保留批注正文、作者和回复关系；进入编辑模式也不会启用批注查看。
+
 `@deepseek-ai/libreoffice-kit/editor` 通过 `openDocument()` 打开常驻的 DOCX、XLSX 或 PPTX 文档。调用方负责访问授权、输入字节、绘制和保存快照；`close()` 会等待原生进程退出。编辑需要设置 `writable: true`。编辑器不提供浏览器文档模型或 LibreOffice 桌面窗口。
 
 `openDocument({ onProgress })` 在各加载阶段开始时报告 `fonts`、`engine` 和 `document`。观察函数抛错会转为警告。只有返回的 Promise 完成后才能开始绘制；该回调不会让 LibreOffice 导入变为渐进式。
