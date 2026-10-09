@@ -1,9 +1,9 @@
-/** Verify the native-render sources compiled into the LibreOffice engine. */
+/** Verify the frame-forwarding sources compiled into the LibreOffice engine. */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 export function renderSdkFiles(root) {
-  const directory = 'packages/native-render';
+  const directory = 'packages/frame-forwarding';
   const receipt = JSON.parse(readFileSync(join(root, directory, 'receipt.json'), 'utf8'));
   const sdk = JSON.parse(readFileSync(join(root, directory, 'sdk.json'), 'utf8'));
   if (receipt.package !== '@deepseek-ai/libreoffice-kit' || receipt.version !== sdk.version || receipt.protocolVersion !== sdk.protocolVersion)
@@ -20,7 +20,7 @@ export function renderSdkFiles(root) {
 /** Require the complete current SDK recipe; LICENSE is recorded as an installed artifact. */
 export function verifyRenderSdkBuildSources(root, receipt) {
   if (!receipt.sources || Object.keys(receipt.sources).length === 0) throw new Error('WebGPU build has no SDK source hashes');
-  const directory = join(root, 'packages/native-render');
+  const directory = join(root, 'packages/frame-forwarding');
   const source = JSON.parse(readFileSync(join(directory, 'receipt.json'), 'utf8'));
   for (const file of Object.keys(source.files)) {
     if (file !== 'LICENSE' && !Object.hasOwn(receipt.sources, file))

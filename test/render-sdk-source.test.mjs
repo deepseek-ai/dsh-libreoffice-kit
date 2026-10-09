@@ -8,13 +8,13 @@ import test from 'node:test';
 import { publicRenderSdkBuildReceipt, renderSdkFiles, verifyRenderSdkBuildSources } from '../engine/native/render-sdk.mjs';
 import { auditBytes } from '../scripts/publication-privacy.mjs';
 import { root } from '../scripts/platform-matrix.mjs';
-import { webgpuBuildSources } from '../packages/native-render/scripts/build-webgpu.mjs';
+import { webgpuBuildSources } from '../packages/frame-forwarding/scripts/build-webgpu.mjs';
 
 test('the executable WebGPU recipe hashes the complete native SDK source set', async () => {
-  const sources = await webgpuBuildSources(join(root, 'packages/native-render'));
+  const sources = await webgpuBuildSources(join(root, 'packages/frame-forwarding'));
   assert.doesNotThrow(() => verifyRenderSdkBuildSources(root, { sources }));
   assert.equal(sources['src/relay-transport.inc'], createHash('sha256')
-    .update(readFileSync(join(root, 'packages/native-render/src/relay-transport.inc'))).digest('hex'));
+    .update(readFileSync(join(root, 'packages/frame-forwarding/src/relay-transport.inc'))).digest('hex'));
 });
 
 test('SDK source receipts survive a checkout with Windows newline conversion enabled', t => {
@@ -22,7 +22,7 @@ test('SDK source receipts survive a checkout with Windows newline conversion ena
   t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
   const git = args => execFileSync('git', args, { cwd: directory, stdio: 'pipe' });
   git(['init', '-q']);
-  mkdirSync(join(directory, 'packages/native-render'), { recursive: true });
+  mkdirSync(join(directory, 'packages/frame-forwarding'), { recursive: true });
   copyFileSync(join(root, '.gitattributes'), join(directory, '.gitattributes'));
   const files = renderSdkFiles(root);
   for (const file of files) { mkdirSync(dirname(join(directory, file)), { recursive: true }); copyFileSync(join(root, file), join(directory, file)); }
@@ -36,7 +36,7 @@ test('SDK source receipts survive a checkout with Windows newline conversion ena
 
 
 test('staging rejects a compiled SDK from a different source recipe', () => {
-  const { files } = JSON.parse(readFileSync(join(root, 'packages/native-render/receipt.json'), 'utf8'));
+  const { files } = JSON.parse(readFileSync(join(root, 'packages/frame-forwarding/receipt.json'), 'utf8'));
   const sources = Object.fromEntries(Object.entries(files).filter(([file]) => file !== 'LICENSE'));
   assert.doesNotThrow(() => verifyRenderSdkBuildSources(root, { sources }));
   assert.throws(() => verifyRenderSdkBuildSources(root, {}), /no SDK source hashes/);
@@ -46,7 +46,7 @@ test('staging rejects a compiled SDK from a different source recipe', () => {
 });
 
 test('staging requires every compiled input declared by the current SDK source receipt', () => {
-  const { files } = JSON.parse(readFileSync(join(root, 'packages/native-render/receipt.json'), 'utf8'));
+  const { files } = JSON.parse(readFileSync(join(root, 'packages/frame-forwarding/receipt.json'), 'utf8'));
   const sources = Object.fromEntries(Object.entries(files).filter(([file]) => file !== 'LICENSE'));
   for (const file of Object.keys(sources)) {
     const incomplete = { ...sources };
@@ -65,7 +65,7 @@ test('a source receipt containing a relay include requires its matching compiled
     mkdirSync(dirname(join(directory, file)), { recursive: true });
     copyFileSync(join(root, file), join(directory, file));
   }
-  const sdk = join(directory, 'packages/native-render');
+  const sdk = join(directory, 'packages/frame-forwarding');
   const source = JSON.parse(readFileSync(join(sdk, 'receipt.json'), 'utf8'));
   const include = 'src/relay-transport.inc';
   // The synthetic source set exercises include tracking independently of relay implementation changes.
@@ -73,7 +73,7 @@ test('a source receipt containing a relay include requires its matching compiled
   writeFileSync(join(sdk, include), bytes);
   source.files[include] = createHash('sha256').update(bytes).digest('hex');
   writeFileSync(join(sdk, 'receipt.json'), JSON.stringify(source));
-  assert.ok(renderSdkFiles(directory).includes(`packages/native-render/${include}`));
+  assert.ok(renderSdkFiles(directory).includes(`packages/frame-forwarding/${include}`));
   const sources = Object.fromEntries(Object.entries(source.files).filter(([file]) => file !== 'LICENSE'));
   assert.doesNotThrow(() => verifyRenderSdkBuildSources(directory, { sources }));
   const incomplete = { ...sources };

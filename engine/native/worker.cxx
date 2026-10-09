@@ -506,7 +506,7 @@ void renderImages(const Request& request, FILE* result)
 extern "C" bool dsh_native_process_events();
 extern "C" void dsh_native_graphite_initialize(unsigned long long);
 extern "C" void dsh_native_graphite_shutdown();
-extern "C" const char* dsh_native_render_backend();
+extern "C" const char* dsh_frame_forwarding_backend();
 extern "C" void dsh_native_ganesh_initialize(bool);
 extern "C" void dsh_native_editor_loading(FILE*);
 extern "C" void dsh_native_editor_session(LibreOfficeKitDocument*, FILE*, unsigned long long, bool);
@@ -740,7 +740,7 @@ int execute(const std::vector<std::string>& args)
                 try { dsh_native_ganesh_initialize(request.renderBackend == "ganesh"); }
                 catch (const std::exception& error) { throw ConversionError("unavailable", error.what()); }
             }
-            if (gpuSkia && std::strcmp(dsh_native_render_backend(), "ganesh") != 0) {
+            if (gpuSkia && std::strcmp(dsh_frame_forwarding_backend(), "ganesh") != 0) {
                 // The driver denylist, a missing GPU context, or a build without Skia disabled GPU
                 // drawing. `ganesh` fails instead of degrading; `auto` keeps CPU drawing and reports it.
                 if (request.renderBackend == "ganesh")

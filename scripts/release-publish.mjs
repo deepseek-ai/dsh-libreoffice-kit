@@ -89,7 +89,7 @@ export function validatePublication(directory, env = process.env, { target = 'gi
       const sdk = conversion.nativeRender;
       assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
         && sdk.lifecycle === true && sdk.typescriptConsumer === true && sdk.officeEnginesInstalled === 0
-        && sdk.target === platform && /^[a-f0-9]{64}$/.test(sdk.sha256 ?? ''), `Missing installed native-render evidence: ${platform}`);
+        && sdk.target === platform && /^[a-f0-9]{64}$/.test(sdk.sha256 ?? ''), `Missing installed frame-forwarding evidence: ${platform}`);
     }
   }
   auditReleaseCandidate(directory, release, undefined, { target });

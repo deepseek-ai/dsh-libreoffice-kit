@@ -101,9 +101,9 @@ test('engine discovery ignores independent workspace packages and rejects a miss
     writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest));
     writeFileSync(join(directory, 'prebuilds.json'), JSON.stringify(prebuild));
   }
-  const sdk = join(repository, 'packages', 'native-render');
+  const sdk = join(repository, 'packages', 'frame-forwarding');
   mkdirSync(sdk);
-  writeFileSync(join(sdk, 'package.json'), JSON.stringify({ name: '@deepseek-ai/libreoffice-kit-native-render-source', private: true }));
+  writeFileSync(join(sdk, 'package.json'), JSON.stringify({ name: '@deepseek-ai/libreoffice-kit-frame-forwarding-source', private: true }));
   assert.deepEqual(packageMatrix(repository).map(row => row.prebuild.platform),
     packageMatrix().map(row => row.prebuild.platform));
   rmSync(join(repository, 'packages', 'win32-arm64', 'prebuilds.json'));

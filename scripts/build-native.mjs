@@ -113,7 +113,7 @@ if (!args.includes('--resume')) {
 if (args.includes('--configure-only')) process.exit(0);
 if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
   renderSdkFiles(root);
-  const sdk = join(root, 'packages/native-render');
+  const sdk = join(root, 'packages/frame-forwarding');
   const { buildWebGPU } = await import(pathToFileURL(join(sdk, 'scripts/build-webgpu.mjs')));
   const prefix = await buildWebGPU({ root: sdk, arch: platform.split('-')[1],
     output: join(build, 'dsh-webgpu'), cache: join(root, '.build/webgpu-cache'), jobs: Number(parallelism) });
@@ -149,13 +149,13 @@ if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
   renderSdkFiles(root);
   for (const [source, name] of [
     ['engine/native/editor-render.hxx', 'editor-render.hxx'],
-    ['packages/native-render/include/dsh_render.h', 'dsh_render.h'],
-    ['packages/native-render/include/dsh_webgpu.h', 'dsh_webgpu.h'],
-    ['packages/native-render/src/producer-internal.h', 'producer-internal.h'],
-    ['packages/native-render/src/transport.h', 'transport.h'],
-    ['packages/native-render/src/relay-transport.inc', 'relay-transport.inc'],
-    ['packages/native-render/src/transport.cc', 'dsh_render_transport.cxx'],
-    ['packages/native-render/src/producer.cc', 'dsh_render_producer.cxx'],
+    ['packages/frame-forwarding/include/dsh_frame_forwarding.h', 'dsh_frame_forwarding.h'],
+    ['packages/frame-forwarding/include/dsh_webgpu.h', 'dsh_webgpu.h'],
+    ['packages/frame-forwarding/src/producer-internal.h', 'producer-internal.h'],
+    ['packages/frame-forwarding/src/transport.h', 'transport.h'],
+    ['packages/frame-forwarding/src/relay-transport.inc', 'relay-transport.inc'],
+    ['packages/frame-forwarding/src/transport.cc', 'dsh_frame_forwarding_transport.cxx'],
+    ['packages/frame-forwarding/src/producer.cc', 'dsh_frame_forwarding_producer.cxx'],
   ]) {
     const contents = readFileSync(join(root, source), 'utf8');
     const destination = join(core, 'desktop/source/lib', name);
@@ -175,8 +175,8 @@ if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
   }
   run('git', ['add', '--intent-to-add', '--', 'vcl/inc/skia/dsh_graphite.hxx', 'vcl/skia/dsh_graphite.cxx', 'vcl/inc/skia/dsh_ganesh.hxx', 'vcl/skia/dsh_ganesh.cxx', 'vcl/skia/dsh_ganesh_metal.mm', 'vcl/skia/dsh_ganesh_vulkan.cxx', 'desktop/source/lib/dsh_webgpu.h', 'desktop/source/app/dsh_native_worker.cxx',
     'desktop/source/app/dsh-document-operations.hxx', 'desktop/source/app/load-diagnostics.hxx', 'desktop/source/lib/dsh_slideshow_probe.cxx', 'desktop/source/lib/dsh_editor_session.cxx',
-    'desktop/source/lib/editor-pixels.hxx', 'desktop/source/lib/editor-render.hxx', 'desktop/source/lib/dsh_render.h',
-    'desktop/source/lib/producer-internal.h', 'desktop/source/lib/transport.h', 'desktop/source/lib/relay-transport.inc', 'desktop/source/lib/dsh_render_transport.cxx', 'desktop/source/lib/dsh_render_producer.cxx'], core);
+    'desktop/source/lib/editor-pixels.hxx', 'desktop/source/lib/editor-render.hxx', 'desktop/source/lib/dsh_frame_forwarding.h',
+    'desktop/source/lib/producer-internal.h', 'desktop/source/lib/transport.h', 'desktop/source/lib/relay-transport.inc', 'desktop/source/lib/dsh_frame_forwarding_transport.cxx', 'desktop/source/lib/dsh_frame_forwarding_producer.cxx'], core);
 }
 run(make, ['build', `PARALLELISM=${parallelism}`], build, coreEnvironment);
 const executable = join(build, `libreoffice-kit${process.platform === 'win32' ? '.exe' : ''}`);

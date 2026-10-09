@@ -3,7 +3,7 @@
 #include <SkSurface.h>
 class VirtualDevice;
 namespace office_ganesh {
-// Borrowed handles remain owned by the acquired native-render surface.
+// Borrowed handles remain owned by the acquired frame-forwarding surface.
 struct Target {
     void* native;
     void* sharedHandle;

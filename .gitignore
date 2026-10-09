@@ -27,6 +27,6 @@ packages/entry/lib/
 coverage/
 .DS_Store
 
-packages/native-render/prebuilds/
-packages/entry/native-render/
-packages/native-render/lib/
+packages/frame-forwarding/prebuilds/
+packages/entry/frame-forwarding/
+packages/frame-forwarding/lib/

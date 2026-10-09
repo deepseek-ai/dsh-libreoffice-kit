@@ -79,23 +79,23 @@ export function verifyPackedInstall(directory, options = {}) {
       for (const key of Object.keys(sdkEnvironment)) if (key.toLowerCase() === 'path') delete sdkEnvironment[key];
       sdkEnvironment.PATH = dirname(process.execPath);
       nativeRender = JSON.parse(run(process.execPath,
-        [join(root, 'packages/native-render/scripts/verify-installed.mjs'), installedKit, platform],
+        [join(root, 'packages/frame-forwarding/scripts/verify-installed.mjs'), installedKit, platform],
         { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
       assert(nativeRender.version === release.version && nativeRender.protocolVersion === 1
         && nativeRender.sourceCommit === release.source.commit && nativeRender.target === platform,
-      'Installed native-render identity differs from the candidate');
+      'Installed frame-forwarding identity differs from the candidate');
       const typecheck = JSON.parse(run(process.execPath,
-        [join(root, 'packages/native-render/scripts/verify-installed-types.mjs'), installedKit],
+        [join(root, 'packages/frame-forwarding/scripts/verify-installed-types.mjs'), installedKit],
         { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
-      assert(typecheck.typescriptConsumer === true, 'Installed native-render TypeScript consumer failed');
+      assert(typecheck.typescriptConsumer === true, 'Installed frame-forwarding TypeScript consumer failed');
       nativeRender.typescriptConsumer = true;
       nativeRender.officeEnginesInstalled = 0;
       if (options.nativeRenderLifecycle) {
-        const sdkRoot = join(root, 'packages/native-render');
+        const sdkRoot = join(root, 'packages/frame-forwarding');
         const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'stream-engine', 'relay-credit', 'keyed-producer', 'installed-presentation'];
         run(process.execPath, ['--test', '--test-concurrency=1', ...tests.map(name => `test/${name}.test.mjs`)], {
           cwd: sdkRoot, timeout: 900_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
-            DSH_NATIVE_RENDER_PACKAGE_ROOT: join(installedKit, 'native-render') },
+            DSH_FRAME_FORWARDING_PACKAGE_ROOT: join(installedKit, 'frame-forwarding') },
         });
         nativeRender.lifecycle = true;
       }

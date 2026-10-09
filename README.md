@@ -1,4 +1,6 @@
 ---
+
+[Upgrade to alpha6](docs/upgrading-alpha6.md).
 description: "Font-friendly Office-to-PDF conversion in Node.js, with prebuilt LibreOffice engines."
 kind: "package-library"
 ---
@@ -8,7 +10,7 @@ English | [中文](README.zh.md)
 
 ## Current goal
 
-**Font-friendly Office conversion, rendering, and native editing in Node.js.** The `0.2.0-alpha5` candidate provides persistent DOCX, XLSX, and PPTX editing with optional native Skia Graphite rendering alongside format conversion, spreadsheet recalculation, the CLI, direct PNG rendering, and shared converter-factory font caches.
+**Font-friendly Office conversion, rendering, and native editing in Node.js.** The `0.2.0-alpha6` candidate provides persistent DOCX, XLSX, and PPTX editing with optional native Skia Graphite rendering alongside format conversion, spreadsheet recalculation, the CLI, direct PNG rendering, and shared converter-factory font caches.
 
 The priorities are document layout and readable text, explicit control over available fonts and substitutions, and an engine that applications can bundle and run offline. Size reduction serves that goal: retain the import, layout, drawing, and PDF-export machinery these documents need while removing unrelated desktop features and resources.
 
@@ -18,10 +20,10 @@ Binary `.doc`, `.xls`, and `.ppt` support covers OLE compound documents such as 
 
 ## Quick start
 
-Requires Node.js **22.19.0 or newer**. Once the candidate is published, install `0.2.0-alpha5` with its optional engines. Before publication, prepare and qualify local packages using the [build guide](docs/building.md):
+Requires Node.js **22.19.0 or newer**. Once the candidate is published, install `0.2.0-alpha6` with its optional engines. Before publication, prepare and qualify local packages using the [build guide](docs/building.md):
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha5
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha6
 ```
 
 The package installs the `dsoffice` command. From a local installation:

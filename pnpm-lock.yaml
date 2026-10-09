@@ -86,7 +86,7 @@ importers:
 
   packages/linux-x64-glibc: {}
 
-  packages/native-render:
+  packages/frame-forwarding:
     devDependencies:
       '@types/node':
         specifier: ^22.20.0

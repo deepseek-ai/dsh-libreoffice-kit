@@ -8,14 +8,14 @@
 
 二进制 `.doc`、`.xls`、`.ppt` 输入必须是 OLE 复合文档，例如 Office 97–2003 文件。不支持改后缀的 RTF/HTML 和 `.wps`。二进制输入的 `missingFonts` 为空，因为其字体表由 LibreOffice 读取，而不是由 OOXML 检查器读取。
 
-Node API 与各平台引擎独立指定版本。0.2.0-alpha5 转换器使用 alpha5 的 macOS 与 Windows x64 引擎，保留 Windows ARM64 的 0.1.5 引擎，并使用包含 0.1.5 引擎文件的通用 alpha5 WASM 包。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。`discoverRuntime().nativePreview` 区分原生预览与 PDF 转换能力。缺少原生包时选择 WASM；已安装的包损坏时拒绝。
+Node API 与各平台引擎独立指定版本。0.2.0-alpha6 转换器使用 alpha5 的 macOS 与 Windows x64 引擎，保留 Windows ARM64 的 0.1.5 引擎，并使用包含 0.1.5 引擎文件的通用 alpha5 WASM 包。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。`discoverRuntime().nativePreview` 区分原生预览与 PDF 转换能力。缺少原生包时选择 WASM；已安装的包损坏时拒绝。
 
 ## 安装与使用
 
 使用 Node.js 22.19.0 或更新版本。以下命令适用于已发布的 alpha5 包；未发布的候选包需先从源码构建并验证：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha5
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha6
 ```
 
 npm 安装共享 WASM 引擎和匹配平台的原生引擎。转换器优先使用已安装且兼容的原生引擎；平台没有原生包或可选原生包未安装时选择 WASM。已安装的包损坏时以 `unavailable` 拒绝。转换失败不会切换引擎。
@@ -82,7 +82,7 @@ Windows 上，引擎可执行文件或程序目录路径达到 260 个字符时�
 
 Graphite 后端不可用的设备会拒绝初始化；Linux 原生开发引擎仅支持 raster。共享绘制借用的 WebGPU 对象留在原生文档进程内，不通过 Node 或浏览器传递 device。GPU 提交和完成由 Dawn 管理，跨进程共享访问、帧配额和消费者释放仍由原生 SDK 管理。单独提交 WebGPU queue 不表示显示消费者已使用完该图像。
 
-打开文档要求已安装的引擎提供编辑器协议 4 和 native-render 协议 1。缺失或不兼容的协议会使初始化失败，不会选择其他引擎。
+打开文档要求已安装的引擎提供编辑器协议 4 和 frame-forwarding 协议 1。缺失或不兼容的协议会使初始化失败，不会选择其他引擎。
 
 `getSelection()` 返回当前选区的纯文本或 HTML。原生 JSON 回复以 `maxOutputBytes` 为预算，最低为 1 MiB；超出预算时只拒绝当前操作，文档保持打开。Escape 即使带有修饰键也只取消选择，不打开原生命令弹窗。
 
@@ -148,4 +148,4 @@ Node WASM 的图像降采样使用 LibreOffice 的 CPU 图像过滤器。文本�
 
 ## 原生渲染 SDK
 
-`@deepseek-ai/libreoffice-kit/native-render` 提供独立的 Node 生产者、接收者和 C/C++ SDK，支持 macOS、Windows 的 x64/ARM64。不需要 LibreOffice 引擎时可使用 `--omit=optional` 安装。四套插件及静态库均随 Kit 主包分发。`./native-render/sdk` 描述源码与库路径，`./native-render/verify` 校验完整 SDK。正常安装和运行不编译或下载原生二进制。资源所有权与显式诊断构建见 [SDK 文档](../native-render/README.zh.md)。
+`@deepseek-ai/libreoffice-kit/frame-forwarding` 提供独立的 Node 生产者、接收者和 C/C++ SDK，支持 macOS、Windows 的 x64/ARM64。不需要 LibreOffice 引擎时可使用 `--omit=optional` 安装。四套插件及静态库均随 Kit 主包分发。`./frame-forwarding/sdk` 描述源码与库路径，`./frame-forwarding/verify` 校验完整 SDK。正常安装和运行不编译或下载原生二进制。资源所有权与显式诊断构建见 [SDK 文档](../frame-forwarding/README.zh.md)。

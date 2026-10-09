@@ -8,8 +8,8 @@ diff --git a/desktop/Library_sofficeapp.mk b/desktop/Library_sofficeapp.mk
 +
 +ifeq ($(DISABLE_DYNLOADING),TRUE)
 +$(eval $(call gb_Library_add_exception_objects,sofficeapp,\
-+    desktop/source/lib/dsh_render_transport \
-+    desktop/source/lib/dsh_render_producer \
++    desktop/source/lib/dsh_frame_forwarding_transport \
++    desktop/source/lib/dsh_frame_forwarding_producer \
 +))
 +ifeq ($(OS),MACOSX)
 +$(eval $(call gb_Library_use_system_darwin_frameworks,sofficeapp,IOSurface CoreFoundation))

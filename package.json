@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/libreoffice-kit-workspace",
-  "version": "0.2.0-alpha5",
+  "version": "0.2.0-alpha6",
   "private": true,
   "type": "module",
   "license": "MPL-2.0",
@@ -24,9 +24,9 @@
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc -b packages/entry",
     "test:fuzz:geometry": "node --test test/runtime-editor-geometry.test.mjs",
-    "build:native-render": "node packages/native-render/scripts/build.mjs",
-    "test:native-render": "pnpm --dir packages/native-render test",
-    "stage:native-render": "node packages/native-render/scripts/stage.mjs",
+    "build:frame-forwarding": "node packages/frame-forwarding/scripts/build.mjs",
+    "test:frame-forwarding": "pnpm --dir packages/frame-forwarding test",
+    "stage:frame-forwarding": "node packages/frame-forwarding/scripts/stage.mjs",
     "test:presentation": "vitest run --config vitest.presentation.config.ts",
     "test:presentation:coverage": "vitest run --config vitest.presentation.config.ts --coverage"
   },

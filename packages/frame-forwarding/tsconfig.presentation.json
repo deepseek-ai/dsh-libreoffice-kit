@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "rewriteRelativeImportExtensions": true,
+    "declaration": true,
+    "rootDir": ".",
+    "outDir": "lib",
+    "types": [
+      "node"
+    ],
+    "skipLibCheck": true,
+    "paths": {
+      "@deepseek-ai/libreoffice-kit/frame-forwarding": [
+        "./index.d.ts"
+      ]
+    }
+  },
+  "include": [
+    "browser/**/*.ts",
+    "electron/**/*.ts"
+  ]
+}

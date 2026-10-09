@@ -70,7 +70,7 @@ jobs:
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - run: pnpm verify:metadata
       - name: Verify SDK package rejection and consumer contracts
-        run: pnpm --dir packages/native-render run test:verify
+        run: pnpm --dir packages/frame-forwarding run test:verify
       - name: Test source packages
         run: pnpm test
       - run: pnpm test:coverage
@@ -367,7 +367,7 @@ jobs:
           assert(entries.length === 1 && /^[a-f0-9]{64}  /.test(entries[0]) && entries[0].length === 66 + filename.length, 'Missing or duplicate Node headers checksum');
           const bytes = await download(filename);
           assert(createHash('sha256').update(bytes).digest('hex') === entries[0].slice(0, 64), 'Node headers checksum mismatch');
-          const directory = mkdtempSync(join(process.env.RUNNER_TEMP, 'native-render-node-'));
+          const directory = mkdtempSync(join(process.env.RUNNER_TEMP, 'frame-forwarding-node-'));
           const archive = join(directory, filename);
           writeFileSync(archive, bytes);
           run('tar', ['-xzf', archive, '-C', directory]);
@@ -383,7 +383,7 @@ jobs:
         run: |
           $version = node -p "process.versions.node"
           $arch = node -p "process.arch"
-          $directory = Join-Path $env:RUNNER_TEMP ("native-render-node-$version-$arch-" + [guid]::NewGuid().ToString())
+          $directory = Join-Path $env:RUNNER_TEMP ("frame-forwarding-node-$version-$arch-" + [guid]::NewGuid().ToString())
           New-Item -ItemType Directory $directory | Out-Null
           $headers = Join-Path $directory 'headers.tar.gz'
           $library = Join-Path $directory 'node.lib'
@@ -404,15 +404,15 @@ jobs:
           "DSH_NODE_LIB=$library" >> $env:GITHUB_ENV
       - name: Prepare Electron for native presentation qualification
         if: steps.preview.outputs.enabled == 'true'
-        run: node packages/native-render/node_modules/electron/install.js
+        run: node packages/frame-forwarding/node_modules/electron/install.js
       - name: Prepare the hosted Windows ARM64 interactive desktop
         if: steps.preview.outputs.enabled == 'true' && runner.os == 'Windows' && runner.arch == 'ARM64' && runner.environment == 'github-hosted'
         shell: pwsh
-        run: '& packages/native-render/scripts/prepare-ci-desktop.ps1'
+        run: '& packages/frame-forwarding/scripts/prepare-ci-desktop.ps1'
       - name: Preserve native render diagnostics
         if: runner.os == 'Windows'
         shell: pwsh
-        run: '"DSH_NATIVE_RENDER_DIAGNOSTICS=$env:RUNNER_TEMP/native-render-diagnostics" >> $env:GITHUB_ENV'
+        run: '"DSH_FRAME_FORWARDING_DIAGNOSTICS=$env:RUNNER_TEMP/frame-forwarding-diagnostics" >> $env:GITHUB_ENV'
       - name: Install Windows ARM64 C++ runtime
         if: runner.os == 'Windows' && runner.arch == 'ARM64'
         shell: pwsh
@@ -475,5 +475,5 @@ jobs:
           path: |
             .release/candidate/evidence
             ${{ runner.temp }}/render-artifacts
-            ${{ runner.temp }}/native-render-diagnostics
+            ${{ runner.temp }}/frame-forwarding-diagnostics
           if-no-files-found: ignore

@@ -1,4 +1,6 @@
 ---
+
+[升级到 alpha6](docs/upgrading-alpha6.zh.md)。
 description: "使用预编译 LibreOffice 引擎，在 Node.js 中实现字体友好的 Office → PDF 转换。"
 kind: "package-library"
 ---
@@ -8,7 +10,7 @@ kind: "package-library"
 
 ## 当前目标
 
-**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.0-alpha5` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
+**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.0-alpha6` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
 
 当前优先保证文档排版和文字可读，让调用方能明确控制可用字体与替换策略，并让应用可以打包引擎、离线运行。精简也服务于这个目标：保留文档导入、排版、绘图和 PDF 导出所需的能力，移除与转换无关的桌面功能和资源。
 
@@ -18,10 +20,10 @@ API 支持 Office 导出与重算，以及 Office/PDF 输入的直接 PNG 渲染
 
 ## 快速开始
 
-需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.0-alpha5` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
+需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.0-alpha6` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha5
+npm install @deepseek-ai/libreoffice-kit@0.2.0-alpha6
 ```
 
 此包安装 `dsoffice` 命令。使用本地安装的命令：

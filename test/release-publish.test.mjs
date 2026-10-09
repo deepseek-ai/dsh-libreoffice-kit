@@ -487,14 +487,14 @@ test('native SDK qualification requires installed communication, lifecycle and t
     const changed = structuredClone(evidence);
     delete changed.platforms.find(record => record.nativeInstalled).native.nativeRender[field];
     save('verification.json', changed);
-    assert.throws(() => validatePublication(directory, env), /installed native-render evidence/);
+    assert.throws(() => validatePublication(directory, env), /installed frame-forwarding evidence/);
   }
   for (const invalid of [{ version: '0.0.0' }, { protocolVersion: 2 }, { sourceCommit: '9'.repeat(40) },
     { target: 'linux-x64' }, { sha256: 'invalid' }, { lifecycle: false }, { typescriptConsumer: false }, { officeEnginesInstalled: 1 }]) {
     const changed = structuredClone(evidence);
     Object.assign(changed.platforms.find(record => record.nativeInstalled).native.nativeRender, invalid);
     save('verification.json', changed);
-    assert.throws(() => validatePublication(directory, env), /installed native-render evidence/);
+    assert.throws(() => validatePublication(directory, env), /installed frame-forwarding evidence/);
   }
 });
 
