@@ -156,13 +156,17 @@ test('publication requires background slide selection preservation on preview-ca
   }
 });
 
-test('retained Windows ARM64 engines require full conversion evidence without native preview receipts', t => {
+test('retained Windows ARM64 engines require the current SDK without Office preview receipts', t => {
   const { directory, env, evidence, save } = fixture(t);
   const arm = evidence.platforms.find(record => record.platform === 'win32-arm64');
-  delete arm.native.nativeRender;
   delete arm.native.backgroundPreview;
   save('verification.json', evidence);
   assert.doesNotThrow(() => validatePublication(directory, env));
+  const sdk = arm.native.nativeRender;
+  delete arm.native.nativeRender;
+  save('verification.json', evidence);
+  assert.throws(() => validatePublication(directory, env), /Missing installed frame-forwarding evidence: win32-arm64/);
+  arm.native.nativeRender = sdk;
   arm.passed = false;
   save('verification.json', evidence);
   const publication = prepareNpmRelease(directory, join(directory, 'npm'), env);

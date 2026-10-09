@@ -84,13 +84,14 @@ export function validatePublication(directory, env = process.env, { target = 'gi
       assertRenderingEvidence(fallback.rendering, 'wasm');
       assertRenderingEvidence(fallback.cliRendering, 'wasm');
     }
-    if (supportsNativePreview(release.packages.find(record => record.platform === platform))) {
-      assert(conversion.backgroundPreview === true, `Missing independent background slide evidence: ${platform}`);
+    if (platform !== 'wasm') {
       const sdk = conversion.nativeRender;
       assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
         && sdk.lifecycle === true && sdk.typescriptConsumer === true && sdk.officeEnginesInstalled === 0
         && sdk.target === platform && /^[a-f0-9]{64}$/.test(sdk.sha256 ?? ''), `Missing installed frame-forwarding evidence: ${platform}`);
     }
+    if (supportsNativePreview(release.packages.find(record => record.platform === platform)))
+      assert(conversion.backgroundPreview === true, `Missing independent background slide evidence: ${platform}`);
   }
   auditReleaseCandidate(directory, release, undefined, { target });
   const adapter = candidateAdapter(directory, release);

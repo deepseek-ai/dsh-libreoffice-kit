@@ -37,7 +37,7 @@ export function packAdapter(directory, work) {
   return { manifest, file };
 }
 
-/** Qualify the host engine and the preview protocol only when the selected engine supports it. */
+/** Qualify every native host's SDK and its engine's supported preview operations. */
 export function verifyPackedInstall(directory, options = {}) {
   const wasmOnly = options.wasmOnly ?? (!options.nativeOnly && process.platform === 'linux');
   const { nativeOnly = !wasmOnly, expectedBackend = wasmOnly ? 'wasm' : 'native', keep } = options;
@@ -68,7 +68,7 @@ export function verifyPackedInstall(directory, options = {}) {
     const macOS = !wasmOnly && process.platform === 'darwin' ? auditMacOS(join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`)) : undefined;
     verifyKitPackage(join(consumer, 'node_modules', ...adapter.manifest.name.split('/')), true);
     let nativeRender;
-    if (nativePreview) {
+    if (!wasmOnly) {
       const sdkConsumer = join(work, 'sdk-consumer');
       installOffline(sdkConsumer, adapter, archives, work, { omitOptional: true });
       assert(!existsSync(join(sdkConsumer, 'node_modules/koffi')), 'SDK-only installation contains Office pipe dependencies');
