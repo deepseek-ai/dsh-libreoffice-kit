@@ -15,6 +15,7 @@ for (const format of ['docx', 'xlsx', 'pptx']) for (const writable of [false, tr
   test(`${format} ${writable ? 'editing' : 'read-only'} hides comments and survives input at annotation locations`, {
     skip: !entry || !['darwin', 'win32'].includes(process.platform), timeout: 180000,
   }, async t => {
+    t.diagnostic(JSON.stringify({ format, writable, seed, randomGestures: runs }));
     const { openDocument } = await import(new URL('./editor.js', pathToFileURL(entry)).href);
     const fixture = commentFixture(format);
     const options = { format, writable, renderBackend: process.env.LIBREOFFICE_EDITOR_RENDER_BACKEND ?? 'auto' };
@@ -30,23 +31,29 @@ for (const format of ['docx', 'xlsx', 'pptx']) for (const writable of [false, tr
     const failures = [];
     const unsubscribe = document.onEvent(event => { if (event.kind === 'failure') failures.push(event.error); });
     try {
+      const info = await document.getInfo();
+      assert.equal(Math.min(info.width, 14400), area.width, 'Hidden comments must not expand the document canvas');
+      assert.equal(Math.min(info.height, 14400), area.height);
       const painted = await document.render(area, 720, 720);
-      assert.deepEqual(painted.pixels, reference.pixels, 'Comment anchors, tags, indicators and balloons must not alter pixels');
+      assert.equal(Buffer.compare(Buffer.from(painted.pixels), Buffer.from(reference.pixels)), 0,
+        'Comment anchors, tags, indicators and balloons must not alter pixels');
       const revision = document.revision;
       const gestures = fc.sample(fc.record({ x: fc.integer({ min: 0, max: area.width - 1 }),
         y: fc.integer({ min: 0, max: area.height - 1 }), count: fc.constantFrom(1, 2),
-        dx: fc.integer({ min: -480, max: 480 }), dy: fc.integer({ min: -480, max: 480 }) }), { seed, numRuns: runs });
+        dx: fc.integer({ min: -480, max: 480 }), dy: fc.integer({ min: -480, max: 480 }),
+        modifiers: fc.constantFrom(0, 4096, 8192) }), { seed, numRuns: runs });
       // Grid points cover former Writer margins, Calc corners and Impress annotation tags.
       for (let row = 0; row < 5; row++) for (let column = 0; column < 5; column++)
-        gestures.push({ x: Math.round((column + 0.5) * area.width / 5), y: Math.round((row + 0.5) * area.height / 5), count: 1, dx: 0, dy: 0 });
+        gestures.push({ x: Math.round((column + 0.5) * area.width / 5), y: Math.round((row + 0.5) * area.height / 5), count: 1, dx: 0, dy: 0, modifiers: 0 });
       for (const gesture of gestures) {
-        const mouse = { op: 'mouse', x: gesture.x, y: gesture.y, count: gesture.count, buttons: 1, modifiers: 0 };
+        const mouse = { op: 'mouse', x: gesture.x, y: gesture.y, count: gesture.count, buttons: 1, modifiers: gesture.modifiers };
         await document.input({ ...mouse, type: 0 });
         const end = { ...mouse, x: Math.max(0, Math.min(area.width - 1, gesture.x + gesture.dx)),
           y: Math.max(0, Math.min(area.height - 1, gesture.y + gesture.dy)) };
         await document.input({ ...end, type: 2 });
         await document.input({ ...end, type: 1 });
         await document.getSelection('text/plain;charset=utf-8');
+        for (const type of [0, 1]) await document.input({ op: 'key', type, key: 1281 | gesture.modifiers, character: 0 });
         await document.getInfo();
       }
       assert.deepEqual(failures, []);

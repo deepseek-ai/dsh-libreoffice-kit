@@ -12,6 +12,15 @@ diff --git a/sc/source/ui/view/gridwin4.cxx b/sc/source/ui/view/gridwin4.cxx
          aOutputData.DrawNoteMarks(*pContentDev);
  
      pContentDev->SetMapMode(MapMode(MapUnit::MapPixel));
+@@ -1029,6 +1031,7 @@
+ 
+     DrawRedraw( aOutputData, SC_LAYER_FRONT );
+-    DrawRedraw( aOutputData, SC_LAYER_INTERN );
++    if (!bIsTiledRendering || comphelper::LibreOfficeKit::isTiledAnnotations())
++        DrawRedraw( aOutputData, SC_LAYER_INTERN );
+     DrawSdrGrid( aDrawingRectLogic, pContentDev );
+ 
+     if (bIsTiledRendering)
 diff --git a/sc/source/ui/view/gridwin5.cxx b/sc/source/ui/view/gridwin5.cxx
 --- a/sc/source/ui/view/gridwin5.cxx
 +++ b/sc/source/ui/view/gridwin5.cxx
@@ -34,3 +43,19 @@ diff --git a/sc/source/ui/view/gridwin5.cxx b/sc/source/ui/view/gridwin5.cxx
      bool bDone = false;
  
      ScDocument& rDoc = mrViewData.GetDocument();
+diff --git a/sc/source/ui/view/drawview.cxx b/sc/source/ui/view/drawview.cxx
+--- a/sc/source/ui/view/drawview.cxx
++++ b/sc/source/ui/view/drawview.cxx
+@@ -95,7 +95,12 @@
+         SetLayerLocked( pLayer->GetName(), bProt || !bEx );
+     pLayer = rAdmin.GetLayerPerID(SC_LAYER_INTERN);
+     if (pLayer)
++    {
+         SetLayerLocked( pLayer->GetName() );
++        if (comphelper::LibreOfficeKit::isActive()
++            && !comphelper::LibreOfficeKit::isTiledAnnotations())
++            SetLayerVisible(pLayer->GetName(), false);
++    }
+     pLayer = rAdmin.GetLayerPerID(SC_LAYER_FRONT);
+     if (pLayer)
+     {

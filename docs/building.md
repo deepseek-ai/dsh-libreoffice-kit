@@ -60,7 +60,7 @@ Keep adapter-level workarounds while compatible older engines still need them.
 
 Native memory loading is implemented by `0089-native-memory-document-load.patch`. It reuses LibreOfficeKit initialization with an owning, seekable UNO sequence stream; the helper reads the bounded binary stdin prefix before accepting editor or raster commands. Public adapter ownership tests reject loading-only document copies, and shared-output qualification opens its document from bytes before comparing tile mosaics and slideshow frames. Save/export files and Core repair/storage temporaries are outside this loading guarantee.
 
-Native views set `LOK_FEATURE_NO_TILED_ANNOTATIONS` before loading documents. Writer and Impress use the Core view setting; `0090-native-hidden-calc-annotations.patch` also suppresses Calc cell comment indicators and hover/keyboard overlays. This changes presentation only and never removes comments from the document model.
+Native views set `LOK_FEATURE_NO_TILED_ANNOTATIONS` before loading documents. Writer and Impress use the Core view setting; `0090-native-hidden-calc-annotations.patch` also suppresses Calc cell comment indicators, visible note layers and hover/keyboard overlays. `0091-native-hidden-impress-annotations.patch` applies the same feature flag to existing and new presentation annotation objects. This changes presentation only and never removes comments from the document model.
 
 ## Native Graphite dependencies
 
