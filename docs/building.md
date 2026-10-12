@@ -30,6 +30,7 @@ For native targets, `node scripts/checkout-core.mjs` prepares the source and
 `node scripts/build-native.mjs --platform <target> --jobs <count>` builds it. Build checkouts use LF line endings independently of the host Git configuration so Cygwin executes the pinned configure scripts. Existing CRLF build checkouts require a fresh source and build directory.
 Use `--source`, `--build`, and `--tarballs` for caller-selected directories.
 Native Windows ARM64 builds record `aarch64-pc-cygwin` as both build and host, independently of the architecture Cygwin runs under. Windows x64 to ARM64 cross-builds record an x64 build host, require the matching MSVC environment, and select `--cross`.
+Windows Core subprocesses read Git settings from the checkout; counted `GIT_CONFIG_*` overrides and `GIT_CONFIG_PARAMETERS` are removed together so credential filtering cannot leave malformed overrides.
 Consult each recipe before selecting a development target that is not released.
 
 Automated Core compilation requires more than four vCPUs on every platform and
