@@ -546,7 +546,8 @@ jobs:
           };
           const headers = join(directory, 'headers.tar.gz');
           await verified(`node-v${version}-headers.tar.gz`, headers);
-          execFileSync('tar', ['-xzf', headers, '-C', directory]);
+          const tar = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32/tar.exe') : 'tar';
+          execFileSync(tar, ['-xzf', headers, '-C', directory]);
           appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_INCLUDE=${join(directory, `node-v${version}`, 'include/node')}\n`);
           if (process.platform === 'win32') {
             const library = join(directory, 'node.lib');
