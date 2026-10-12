@@ -148,7 +148,7 @@ test('publication preserves immutable candidate revision tags with the same npm 
 
 test('publication requires background slide selection preservation on preview-capable native hosts', t => {
   const { directory, env, evidence, save } = fixture(t);
-  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm' && record.platform !== 'win32-arm64')) {
+  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm')) {
     const invalid = structuredClone(evidence);
     delete invalid.platforms.find(record => record.platform === platform.platform).native.backgroundPreview;
     save('verification.json', invalid);
@@ -156,11 +156,18 @@ test('publication requires background slide selection preservation on preview-ca
   }
 });
 
-test('retained Windows ARM64 engines require the current SDK without Office preview receipts', t => {
+test('Windows ARM64 publication requires Office preview and current SDK qualification', t => {
   const { directory, env, evidence, save } = fixture(t);
   const arm = evidence.platforms.find(record => record.platform === 'win32-arm64');
-  delete arm.native.backgroundPreview;
-  delete arm.native.hiddenAnnotations;
+  for (const [field, message] of [
+    ['backgroundPreview', /Missing independent background slide evidence: win32-arm64/],
+    ['hiddenAnnotations', /Missing hidden annotation input and preservation evidence: win32-arm64/],
+  ]) {
+    const invalid = structuredClone(evidence);
+    delete invalid.platforms.find(record => record.platform === 'win32-arm64').native[field];
+    save('verification.json', invalid);
+    assert.throws(() => validatePublication(directory, env), message);
+  }
   save('verification.json', evidence);
   assert.doesNotThrow(() => validatePublication(directory, env));
   const sdk = arm.native.nativeRender;
@@ -524,7 +531,7 @@ test('publication rejects receipts that omit ordinary installation evidence', t 
 
 test('publication requires invisible annotation input and snapshot preservation on preview hosts', t => {
   const { directory, env, evidence, save } = fixture(t);
-  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm' && record.platform !== 'win32-arm64')) {
+  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm')) {
     const invalid = structuredClone(evidence);
     delete invalid.platforms.find(record => record.platform === platform.platform).native.hiddenAnnotations;
     save('verification.json', invalid);

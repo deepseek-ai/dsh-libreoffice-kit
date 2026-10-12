@@ -45,6 +45,16 @@ test('Windows MSVC comparison builds explicitly disable clang size optimization'
   assert.throws(() => nativeBuildOptions('darwin-arm64', { clangCl: true }), /requires Windows/);
 });
 
+test('Windows ARM64 configure records native and x64 cross-build hosts independently of Cygwin emulation', () => {
+  for (const [cross, build] of [[false, 'aarch64'], [true, 'x86_64']]) {
+    const flags = configureFlags('win32-arm64', '/cache', 2, '2022', cross);
+    assert.ok(flags.includes(`--build=${build}-pc-cygwin`));
+    assert.ok(flags.includes('--host=aarch64-pc-cygwin'));
+    assert.doesNotThrow(() => verifyConfigureInput('win32-arm64', flags));
+    assert.throws(() => verifyConfigureInput('win32-arm64', flags.filter(flag => !flag.startsWith('--build='))), /rebuild Core/);
+  }
+});
+
 const row = packageMatrix().find((row) => row.prebuild.platform === 'darwin-arm64');
 const unbuilt = () => ({ ...structuredClone(row.prebuild), status: 'unbuilt', files: {}, source: null, licenses: [] });
 

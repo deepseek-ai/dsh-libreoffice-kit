@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { coreSubmodule, readCoreSource } from '../engine/core-source.mjs';
 import { readWasmSource } from '../engine/wasm-source/source.mjs';
 import { source } from '../engine/native/configure.mjs';
@@ -81,6 +82,33 @@ test('build checkouts detach at the pin, preserve local patches on reuse, and le
   git(native, ['add', 'source.cxx']);
   git(native, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'wrong revision']);
   assert.throws(() => checkoutCore(native, repo), /different revision/);
+});
+
+test('build checkout preserves LF scripts when the host Git configuration converts text to CRLF', t => {
+  const { repo, core, commit } = fixture(t);
+  const script = ':\nexit 0\n';
+  writeFileSync(join(core, 'autogen.sh'), script);
+  git(core, ['add', 'autogen.sh']);
+  commit();
+  const revision = git(core, ['rev-parse', 'HEAD']);
+  git(repo, ['update-index', '--add', '--cacheinfo', `160000,${revision},${coreSubmodule}`]);
+  const config = join(repo, 'host.gitconfig');
+  writeFileSync(config, '[core]\n\tautocrlf = true\n\teol = crlf\n');
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_COUNT: '0' };
+  const reference = join(repo, '.build/reference');
+  run('git', ['clone', '--no-checkout', '--', core, reference], { env });
+  run('git', ['checkout', '--detach', revision], { cwd: reference, env });
+  assert.equal(readFileSync(join(reference, 'autogen.sh'), 'utf8'), ':\r\nexit 0\r\n');
+  const output = join(repo, '.build/lf');
+  const module = pathToFileURL(join(root, 'scripts/core-checkout.mjs')).href;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import { checkoutCore } from ${JSON.stringify(module)}; checkoutCore(${JSON.stringify(output)}, ${JSON.stringify(repo)});`],
+  { env, encoding: 'utf8', timeout: 30000 });
+  assert.equal(result.error, undefined);
+  assert.equal(result.signal, null);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(output, 'autogen.sh'), 'utf8'), script);
+  assert.equal(git(core, ['status', '--porcelain']), '');
 });
 
 test('a dirty upstream submodule is rejected before creating a build checkout', t => {

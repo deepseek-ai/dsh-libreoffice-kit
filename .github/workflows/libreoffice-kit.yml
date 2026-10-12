@@ -5,6 +5,10 @@ on:
     branches: [master]
   workflow_dispatch:
     inputs:
+      sdk_prebuilds:
+        description: Build all four native FrameForwarding SDK prebuilds at this source commit
+        type: boolean
+        default: false
       render_version:
         description: Optional exact published Kit version for Windows native rendering diagnosis
         type: string
@@ -477,3 +481,83 @@ jobs:
             ${{ runner.temp }}/render-artifacts
             ${{ runner.temp }}/frame-forwarding-diagnostics
           if-no-files-found: ignore
+
+  sdk-prebuilds:
+    if: github.event_name == 'workflow_dispatch' && inputs.sdk_prebuilds
+    name: SDK / ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: darwin-arm64
+            arch: arm64
+          - runner: macos-15-intel
+            platform: darwin-x64
+            arch: x64
+          - runner: windows-2022
+            platform: win32-x64
+            arch: x64
+          - runner: windows-11-arm
+            platform: win32-arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: ${{ matrix.arch }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.arch }}
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - name: Prepare verified Node headers and import library
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+          import { join, resolve } from 'node:path';
+          import { execFileSync } from 'node:child_process';
+          const version = process.versions.node;
+          const base = `https://nodejs.org/dist/v${version}`;
+          const directory = resolve('.build/frame-forwarding-node');
+          mkdirSync(directory, { recursive: true });
+          const download = async name => {
+            const response = await fetch(`${base}/${name}`, { signal: AbortSignal.timeout(120_000) });
+            assert(response.ok, `Node download failed: ${name}, HTTP ${response.status}`);
+            return Buffer.from(await response.arrayBuffer());
+          };
+          const checksums = (await download('SHASUMS256.txt')).toString('utf8').split(/\r?\n/);
+          const verified = async (name, destination) => {
+            const entries = checksums.filter(line => line.endsWith(`  ${name}`));
+            assert(entries.length === 1 && /^[a-f0-9]{64}  /.test(entries[0]) && entries[0].length === 66 + name.length,
+              `Missing or duplicate Node checksum: ${name}`);
+            const bytes = await download(name);
+            assert(createHash('sha256').update(bytes).digest('hex') === entries[0].slice(0, 64), `Node checksum mismatch: ${name}`);
+            writeFileSync(destination, bytes);
+          };
+          const headers = join(directory, 'headers.tar.gz');
+          await verified(`node-v${version}-headers.tar.gz`, headers);
+          execFileSync('tar', ['-xzf', headers, '-C', directory]);
+          appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_INCLUDE=${join(directory, `node-v${version}`, 'include/node')}\n`);
+          if (process.platform === 'win32') {
+            const library = join(directory, 'node.lib');
+            await verified(`win-${process.arch}/node.lib`, library);
+            appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_LIB=${library}\n`);
+          }
+          NODE
+      - name: Build SDK at the selected source commit
+        run: pnpm build:frame-forwarding
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frame-forwarding-${{ matrix.platform }}-${{ github.sha }}
+          path: packages/frame-forwarding/prebuilds/${{ matrix.platform }}
+          if-no-files-found: error

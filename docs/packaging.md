@@ -6,7 +6,7 @@ The engine family distributes `@deepseek-ai/libreoffice-kit-*` tarballs through 
 
 Koffi 3.1.1 is optional and supplies the Windows Office worker pipes. Normal installation selects its matching prebuilt binary; SDK-only `--omit=optional` installs neither Koffi nor Office engines. Candidate qualification runs normal lifecycle scripts with only Node and the platform shell available to install scripts, using local archive overrides without promoting optional dependencies.
 
-The alpha7 adapter selects alpha7 macOS and Windows x64 engines, the existing Windows ARM64 0.1.5 npm dependency, and a portable alpha5 WASM package containing unchanged 0.1.5 engine files. Engine versions are pinned independently; updating the adapter does not establish qualification of any rebuilt engine.
+The alpha7 candidate selects alpha7 macOS and Windows ARM64/x64 engines and a portable alpha5 WASM package containing unchanged 0.1.5 engine files. Engine versions are pinned independently; updating the adapter does not establish qualification of any rebuilt engine.
 
 The preview declares shared WASM, `darwin-arm64`, `darwin-x64`, `win32-arm64`, and `win32-x64`. Normal installation retains WASM and any matching native package. The complete release candidate contains all five engines. The other native build recipes remain development tooling; adding a native release target requires an adapter optional dependency and matching-host qualification.
 

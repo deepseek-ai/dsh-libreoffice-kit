@@ -459,13 +459,13 @@ test('skipped receipts cannot substitute another source or ambiguous platform in
   }
 });
 
-function retainArmEngine(candidate) {
+function retainWasmEngine(candidate) {
   const { directory, release } = candidate;
-  const index = release.packages.findIndex(record => record.platform === 'win32-arm64');
+  const index = release.packages.findIndex(record => record.platform === 'wasm');
   const old = release.packages[index];
   const tar = materializeEngineArchive(directory, old, join(directory, 'original-tar'));
   const gzip = gzipSync(readFileSync(tar));
-  const registry = { url: `https://registry.npmjs.org/${old.name}/-/libreoffice-kit-win32-arm64-${old.version}.tgz`,
+  const registry = { url: `https://registry.npmjs.org/${old.name}/-/libreoffice-kit-wasm-${old.version}.tgz`,
     integrity: `sha512-${createHash('sha512').update(gzip).digest('base64')}`, bytes: gzip.length,
     sha256: createHash('sha256').update(gzip).digest('hex') };
   const record = { name: old.name, version: old.version, platform: old.platform, registry, install: old.install };
@@ -482,7 +482,7 @@ function retainArmEngine(candidate) {
 test('retained npm engines qualify offline without a release attachment or another staging input', async t => {
   const candidate = fixture(t);
   const { directory, release, env } = candidate;
-  const { record, gzip } = retainArmEngine(candidate);
+  const { record, gzip } = retainWasmEngine(candidate);
   const urls = [];
   await prepareRetainedEngines(directory, { request: async (url, options) => {
     urls.push(url);
@@ -500,9 +500,9 @@ test('retained npm engines qualify offline without a release attachment or anoth
   assert.deepEqual(publication.skipped, []);
   assert.equal(publication.skipApprovalSha256, null);
   assert.equal((await validateNpmPublication(directory, destination, env)).packages.length, 5);
-  assert.ok(publicationAssets(release).every(file => typeof file === 'string' && !file.includes('win32-arm64')));
+  assert.ok(publicationAssets(release).every(file => typeof file === 'string' && !file.includes('wasm')));
   writePublicationIndex(directory, release, release.source.repository);
-  assert.ok(!readFileSync(join(directory, 'SHA256SUMS'), 'utf8').includes('win32-arm64'));
+  assert.ok(!readFileSync(join(directory, 'SHA256SUMS'), 'utf8').includes('wasm'));
   const invalid = structuredClone(publication);
   invalid.retained = [];
   writeFileSync(join(destination, 'npm-publication.json'), JSON.stringify(invalid));
@@ -513,7 +513,7 @@ test('retained npm engines qualify offline without a release attachment or anoth
 
 test('retained downloads reject changed bytes and cannot redirect to another registry', async t => {
   const candidate = fixture(t);
-  const { record, gzip } = retainArmEngine(candidate);
+  const { record, gzip } = retainWasmEngine(candidate);
   for (const registry of [{ ...record.registry, url: 'https://example.com/engine.tgz' }, { ...record.registry, integrity: 'bad' }])
     assert.throws(() => verifyRegistryEngine({ ...record, registry }), /URL or integrity/);
   assert.throws(() => verifyRegistryEngine({ ...record, file: 'engine.tar.xz' }), /release attachment/);

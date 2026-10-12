@@ -15,7 +15,7 @@ export const ENGINE_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
   'darwin-x64': '0.2.0-alpha7',
   'linux-arm64-glibc': '0.1.1',
   'linux-x64-glibc': '0.1.1',
-  'win32-arm64': '0.1.5',
+  'win32-arm64': '0.2.0-alpha7',
   'win32-x64': '0.2.0-alpha7',
   wasm: '0.2.0-alpha5',
 })

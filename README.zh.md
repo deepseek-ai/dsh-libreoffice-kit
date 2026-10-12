@@ -61,7 +61,7 @@ try {
 
 原生 Word、Excel 和 PowerPoint 视图在只读和编辑模式下均隐藏批注正文、锚点、标签、单元格角标和悬浮提示。原格式快照保留批注正文、作者和回复关系；编辑器不提供批注查看界面。
 
-在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。Node adapter 与 macOS ARM64/x64、Windows x64 预览引擎使用 alpha7；WASM 保留 alpha5，Windows ARM64 保留 0.1.5 转换引擎。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
+在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。alpha7 candidate 为 macOS 和 Windows 的 ARM64/x64 平台指定 alpha7 原生预览引擎；WASM 保留 alpha5。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
 
 ## 字体控制
 
@@ -88,7 +88,7 @@ try {
 
 其他原生目录保留为开发构建配方，不代表额外的已发布目标。共享 WASM 包不限制 OS、CPU 或 libc；安装条件本身不代表每种宿主都已验证。文档排版与 PDF 序列化仍由 CPU 完成；桌面原生编辑器可选择 Graphite 进行 GPU 绘制。
 
-npm 安装通用 WASM 包和匹配平台的原生包。转换器优先使用已安装且兼容的原生引擎，否则使用 WASM，包括 Linux ARM32 等没有原生构建的目标。已安装的原生引擎损坏时仍以 `unavailable` 拒绝；转换失败不会切换引擎。Windows ARM64 保留 0.1.5 引擎进行 PDF 转换和栅格输出。只有 `discoverRuntime().nativePreview` 为 true 时才提供原生预览。
+npm 安装通用 WASM 包和匹配平台的原生包。转换器优先使用已安装且兼容的原生引擎，否则使用 WASM，包括 Linux ARM32 等没有原生构建的目标。已安装的原生引擎损坏时仍以 `unavailable` 拒绝；转换失败不会切换引擎。只有 `discoverRuntime().nativePreview` 为 true 时才提供原生预览。
 
 Node API 与平台引擎分别固定兼容的版本。安装使用预先构建的包；安装钩子和转换过程均不会编译 LibreOffice、额外下载引擎，或查找用户的 LibreOffice 安装。npm 分发标准 `.tgz` 包；GitHub Release 引擎下载使用经校验的 XZ 传输包，供应用构建时准备并打包。两种分发路径及安装后转换验证见[打包指南](docs/packaging.md)和[发布流程](docs/building.md)。
 
