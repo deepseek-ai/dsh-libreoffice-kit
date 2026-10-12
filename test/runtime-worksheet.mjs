@@ -21,7 +21,7 @@ export async function verifyMissingWorksheet(converter, cliPath, directory, expe
     await assert.rejects(operation === 'render'
       ? converter.renderImages({ inputPath, outputDir: output, sheet, range: 'A1:B2' })
       : converter.convert({ inputPath, outputPath: output, sheet }), error => {
-      assert.equal(error.name, 'ConversionError');
+      assert.equal(error.name, 'ConversionError', error.message);
       assert.equal(error.code, code);
       assert.match(error.message, /worksheet.*(?:not exist|not found)/i);
       return true;
