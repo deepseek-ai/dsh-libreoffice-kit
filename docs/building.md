@@ -94,7 +94,23 @@ and never replaces existing assets; rebuild a candidate under a new version or a
 run's artifacts are still available.
 
 Qualification is unchanged: dispatch **LibreOffice Kit checks** with `candidate_tag` on
-the matching hosts and attach the receipts with `pnpm release:publish`.
+the matching hosts. `libreoffice-kit-publish-release.yml` then joins those host receipts
+into `verification.json`, runs `pnpm release:publish` to attach the verified release index
+(`artifact-manifest.json`, `SHA256SUMS`, `verification.json`), and derives and uploads the
+public npm packages with `pnpm release:prepare-npm`:
+
+```sh
+gh workflow run libreoffice-kit-publish-release.yml --repo deepseek-harness/libreoffice-kit \
+  --ref master -f release_tag=libreoffice-kit-v0.2.1-alpha1 -f qualification_run=<run-id>
+```
+
+Dispatch it from `master` with the run ID of the qualification dispatch
+(`gh run list --repo deepseek-harness/libreoffice-kit --workflow libreoffice-kit.yml --event workflow_dispatch`).
+It runs publication tools from the dispatch checkout and reads the candidate manifests and
+archives as data. Its `require_all_platforms` input defaults to true and fails instead of
+publishing a subset when a declared platform has no receipt. Because loaded bytes are
+never replaced, collect every host receipt before dispatching it: a later receipt changes
+`verification.json`, which requires a new candidate revision rather than another upload.
 
 ### Native printer policy
 
