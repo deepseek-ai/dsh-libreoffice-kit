@@ -13,6 +13,14 @@ import { stageLinuxRuntime } from './stage-linux-runtime.mjs';
 import { pruneNativePayload, stripNativePayload } from './slim-native.mjs';
 import { assertUiCoreRevision } from '../engine/ui-resource-policy.mjs';
 
+/** Publish build inputs without exposing the host Python installation directory. */
+export function publicWebGpuReceipt(receipt, paths) {
+  return publicBuildValue({ ...receipt, configure: receipt.configure.map(argument =>
+    argument.startsWith('-DPython3_EXECUTABLE=')
+      ? '-DPython3_EXECUTABLE=/build/libreoffice-kit/tools/python'
+      : argument) }, paths);
+}
+
 export function stageNative({ platform, core, build, repo = root }) {
   assert(targets[platform], `Unknown native platform: ${platform}`);
   const configured = readFileSync(join(build, 'autogen.input'), 'utf8').trim().split('\n');
@@ -90,7 +98,7 @@ export function stageNative({ platform, core, build, repo = root }) {
       for (const file of Object.keys(receipt.artifacts).filter(file => file.startsWith(`licenses/${name}/`)))
         webgpuLicenses.push({ component: `WebGPU ${name}`, spdx: 'LicenseRef-WebGPU-Third-Party', path: `licenses/webgpu/${file.slice('licenses/'.length)}` });
     const destination = 'sources/webgpu-build.json';
-    writeFileSync(join(dir, destination), `${JSON.stringify(publicBuildValue(receipt, { workspace: repo, source: core, build }), null, 2)}\n`);
+    writeFileSync(join(dir, destination), `${JSON.stringify(publicWebGpuReceipt(receipt, { workspace: repo, source: core, build }), null, 2)}\n`);
     packagedSource.push(destination);
   }
   for (const file of sourceFiles) {
