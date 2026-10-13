@@ -172,20 +172,22 @@ export function auditNpmArchive(file, options = privacyOptions()) {
       || Object.keys(extended).some(key => !['path', 'size', 'mtime'].includes(key))) fail(name, 'archive ownership or extended metadata');
     if (/(?:^|\/)(?:\._[^/]*|\.DS_Store|\.npmrc|\.env(?:\.[^/]*)?|\.git|\.dsh-dev-api|id_rsa|id_ed25519)(?:\/|$)/.test(name)) fail(name, 'private file');
     if (type === '0') {
-      if (name !== 'package/assets/soffice.data') auditBytes(data, name, options);
+      if (!['package/assets/dsoffice.data', 'package/assets/soffice.data'].includes(name)) auditBytes(data, name, options);
       files.set(name, data);
     }
   });
   if (!files.has('package/package.json')) throw new Error('Archive has no package manifest');
   // The data image can contain compressed resources, so inspect indexed members too.
-  if (files.has('package/assets/soffice.data')) {
-    const data = files.get('package/assets/soffice.data');
-    const metadata = parseJson(files.get('package/assets/soffice.data.js.metadata')?.toString() ?? '{}', 'WASM resource index');
+  for (const prefix of ['dsoffice', 'soffice']) {
+    const file = `package/assets/${prefix}.data`;
+    if (!files.has(file)) continue;
+    const data = files.get(file);
+    const metadata = parseJson(files.get(`${file}.js.metadata`)?.toString() ?? '{}', 'WASM resource index');
     if (metadata.remote_package_size !== data.length || !Array.isArray(metadata.files)) throw new Error('Invalid WASM resource index');
     let cursor = 0;
     for (const item of metadata.files) {
       if (item.start !== cursor || !Number.isSafeInteger(item.end) || item.end < cursor || item.end > data.length) throw new Error('Invalid WASM resource range');
-      auditBytes(data.subarray(cursor, item.end), `soffice.data!${item.filename}`, options);
+      auditBytes(data.subarray(cursor, item.end), `${prefix}.data!${item.filename}`, options);
       cursor = item.end;
     }
     if (cursor !== data.length) throw new Error('Incomplete WASM resource index');

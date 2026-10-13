@@ -179,7 +179,7 @@ export async function withWasmSession<T>(request: Omit<WasmConversionRequest, 'o
       mainScriptUrlOrBlob: engine.loader,
       locateFile(name) {
         const file = basename(name)
-        if (file === 'soffice.wasm') return engine.wasm
+        if (file === 'dsoffice.wasm') return engine.wasm
         for (const asset of [engine.loader, engine.data, engine.wasm, engine.metadata]) {
           if (basename(asset) === file) return asset
         }

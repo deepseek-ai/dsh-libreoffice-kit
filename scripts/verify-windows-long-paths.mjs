@@ -39,7 +39,7 @@ export async function verifyWindowsLongPaths(engine) {
   const cases = [];
   try {
     // A junction for the EXE can retain its long physical module path in Windows.
-    const executable = join(root, 'libreoffice-kit.exe');
+    const executable = join(root, 'dsoffice.exe');
     await copyFile(join(engine, manifest.engine.executable), executable);
     const aliases = new Map();
     async function aliasAt(length) {

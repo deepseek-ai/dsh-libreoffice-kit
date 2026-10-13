@@ -81,7 +81,7 @@ module.exports = async function factory(overrides) {
     UTF8ToString() { return behavior.errorMessage === undefined ? 'engine failure' : behavior.errorMessage },
     PThread: { terminateAllThreads() { if (behavior.terminateThrows) throw new Error('terminate failed') } },
   }
-  for (const asset of ['loader.cjs', 'soffice.wasm', 'soffice.data', 'soffice.data.js.metadata']) overrides.locateFile(asset)
+  for (const asset of ['loader.cjs', 'dsoffice.wasm', 'soffice.data', 'soffice.data.js.metadata']) overrides.locateFile(asset)
   if (behavior.unknownAsset) overrides.locateFile('unlisted.bin')
   overrides.getPreloadedPackage()
   overrides.print()

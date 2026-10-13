@@ -22,7 +22,7 @@ Engine Release assets use `.tar.xz`. Each XZ-compressed outer tar contains exact
 
 Preparation requires system `tar` with XZ support. It verifies the transfer size and SHA-256, rejects any envelope containing additional members, streams `package.tar` into a private file, and verifies its independent size and SHA-256 before installation. npm and pnpm install the prepared plain `.tar`; a frozen lockfile therefore does not depend on the host's gzip encoder. Application distribution may gzip that verified tar during its build and record the resulting archive hash. Runtime conversion has no XZ decoder or archive preparation step. Download bytes, installation tar bytes, and unpacked file bytes are different measurements.
 
-WASM packaging removes named desktop resources from `soffice.data`, preserving every retained byte and metadata attribute while rebuilding offsets and total size. The loader and compiled module remain unchanged. Original compilation hashes and the packaging recipe are both recorded; [the WASM recipe](../engine/wasm-source/README.md) defines when compilation is required.
+WASM packaging removes named desktop resources from `dsoffice.data`, preserving every retained byte and metadata attribute while rebuilding offsets and total size. The compiled module remains unchanged; the loader references the packaged `dsoffice` asset names. Original compilation hashes and the packaging recipe are both recorded; [the WASM recipe](../engine/wasm-source/README.md) defines when compilation is required.
 
 ## Loader manifest, schema version 1
 
@@ -40,7 +40,7 @@ Native manifest fields:
   "status": "unbuilt",
   "engine": {
     "kind": "native",
-    "executable": "bin/libreoffice-kit",
+    "executable": "bin/dsoffice",
     "programDirectory": "program"
   },
   "files": {},
@@ -49,7 +49,7 @@ Native manifest fields:
 }
 ```
 
-Windows uses `bin/libreoffice-kit.exe`. All native recipes link the bundled Core
+Windows uses `bin/dsoffice.exe`; other native targets use `bin/dsoffice`. WASM assets use the `dsoffice` filename prefix. All native recipes link the bundled Core
 libraries into the private helper as static archives, with generated UNO component
 registration. macOS uses Mach-O dead stripping and exports `_main`; Intel also
 exports UNO RTTI data required by its exception bridge's `dlsym` lookups. Hiding
@@ -108,10 +108,10 @@ The WASM manifest uses `platform: "wasm"` and this `engine` object:
 ```json
 {
   "kind": "wasm",
-  "loader": "assets/soffice.cjs",
-  "wasm": "assets/soffice.wasm",
-  "data": "assets/soffice.data",
-  "metadata": "assets/soffice.data.js.metadata",
+  "loader": "assets/dsoffice.cjs",
+  "wasm": "assets/dsoffice.wasm",
+  "data": "assets/dsoffice.data",
+  "metadata": "assets/dsoffice.data.js.metadata",
   "programDirectory": "/instdir/program"
 }
 ```

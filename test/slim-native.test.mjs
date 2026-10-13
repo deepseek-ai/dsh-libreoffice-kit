@@ -68,7 +68,7 @@ for (const platform of ['win32-x64', 'win32-arm64']) test(`${platform} prunes de
       'soffice_safe.exe', 'quickstart.exe', 'uno.exe', 'senddoc.exe', 'regview.exe', 'spsupp_helper.exe',
       ...['basetypes', 'cppuhelper', 'oootypes', 'ure', 'uretypes'].map(name => `cli_${name}.config`)]).map(name => `${program}/${name}`),
   ];
-  const kept = ['bin/libreoffice-kit.exe', 'licenses/LICENSE', 'program/share/fonts/font.ttf', 'program/share/registry/writer.xcd',
+  const kept = ['bin/dsoffice.exe', 'licenses/LICENSE', 'program/share/fonts/font.ttf', 'program/share/registry/writer.xcd',
     ...architectureFiles(['twain32shim.exe', 'gpgme-w32spawn.exe', 'scnlo.dll', 'gpgmepp.dll', 'xsec_xmlsec.dll', 'nss3.dll',
       'directx9canvaslo.dll', 'gdipluscanvaslo.dll', 'emserlo.dll', 'jumplistlo.dll', 'winaccessibility.dll', 'WinUserInfoBelo.dll', 'UAccCOM.dll',
       'mergedlo.dll', 'pdffilterlo.dll', 'pdfiumlo.dll', 'swlo.dll', 'sclo.dll', 'sdlo.dll', 'unknown.exe', 'unknown.com', 'policy.other.dll',

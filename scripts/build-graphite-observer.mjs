@@ -44,7 +44,7 @@ export function buildGraphiteObserver(sdk, output, nodeInclude) {
   const source = fileURLToPath(new URL('../test/iosurface-observer.cc', import.meta.url));
   const addon = resolve(output, 'inspect.node'), include = resolve(nodeInclude);
   assert(existsSync(resolve(include, 'node_api.h')), 'The Node include directory must contain node_api.h.');
-  const args = ['-std=c++17', '-O2', '-shared', '-undefined', 'dynamic_lookup',
+  const args = ['-arch', process.arch === 'x64' ? 'x86_64' : 'arm64', '-std=c++17', '-O2', '-shared', '-undefined', 'dynamic_lookup',
     '-DNAPI_VERSION=8', '-DNODE_GYP_MODULE_NAME=inspect_frame', '-I' + include,
     source, '-framework', 'IOSurface', '-framework', 'CoreGraphics', '-o', addon];
   mkdirSync(dirname(addon), { recursive: true });
