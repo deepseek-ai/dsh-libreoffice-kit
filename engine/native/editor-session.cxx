@@ -34,7 +34,7 @@
 #include <thread>
 #include <vector>
 #include "editor-pixels.hxx"
-#include "dsh_render.h"
+#include "dsh_frame_forwarding.h"
 #ifdef SK_GRAPHITE
 #include "dsh_webgpu.h"
 #include <skia/dsh_graphite.hxx>
@@ -267,7 +267,7 @@ std::string take(char* value)
 }
 
 /** Active Skia drawing backend: `ganesh` for Vulkan or Metal, `raster` for the CPU fallback. */
-extern "C" const char* dsh_native_render_backend()
+extern "C" const char* dsh_frame_forwarding_backend()
 {
 #ifdef SK_GRAPHITE
     if (office_ganesh::initialized()) return "ganesh";
@@ -286,7 +286,7 @@ extern "C" const char* dsh_native_render_backend()
 extern "C" void dsh_native_ganesh_initialize(bool required)
 {
 #ifdef SK_GRAPHITE
-    if (std::strcmp(dsh_native_render_backend(), "ganesh") != 0) return;
+    if (std::strcmp(dsh_frame_forwarding_backend(), "ganesh") != 0) return;
     try { office_ganesh::initialize(); }
     catch (const std::exception& error) {
         if (required) throw;
@@ -303,7 +303,7 @@ void info(LibreOfficeKitDocument* document, tools::JsonWriter& json)
     long width = 0, height = 0;
     document->pClass->getDocumentSize(document, &width, &height);
     json.put("documentType", document->pClass->getDocumentType(document));
-    const char* activeBackend = dsh_native_render_backend();
+    const char* activeBackend = dsh_frame_forwarding_backend();
 #ifdef SK_GRAPHITE
     // Graphite records into Dawn shared textures while VCL keeps its raster Skia method.
     if (graphiteContext) activeBackend = "graphite";
@@ -419,7 +419,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
         settle(*state, document, output);
         diagnosticStage("editor-first-idle-ready");
         tools::JsonWriter ready;
-        ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("nativeRenderProtocol", DSH_RENDER_PROTOCOL_VERSION); info(document, ready); send(output, ready);
+        ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("nativeRenderProtocol", DSH_FRAME_FORWARDING_PROTOCOL_VERSION); info(document, ready); send(output, ready);
         modifications->suppressed = false;
         for (;;) {
             // Deferred view activation can outlive a background paint; input belongs to the primary view.

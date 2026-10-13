@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { buildEnvironment } from '../engine/build-identity.mjs';
 import { windowsCoreEnvironment } from '../engine/native/core-environment.mjs';
 
 // Windows exports from the pinned Core's config_host.mk.in; SDK discovery names retain their spelling.
@@ -40,4 +42,18 @@ test('an unknown case alias of a Core export stops before compilation without ex
   });
   assert.deepEqual(windowsCoreEnvironment({ WINDOWS_SDK_HOME: 'canonical' }, configHostTemplate), { WINDOWS_SDK_HOME: 'canonical' });
   assert.throws(() => windowsCoreEnvironment({ ShowIncludes_Prefix: 'private-environment-value' }, configHostTemplate), /ShowIncludes_Prefix\/SHOWINCLUDES_PREFIX/);
+});
+
+test('Core Git metadata remains readable after credential filtering removes counted override keys', () => {
+  const filtered = buildEnvironment({ ...process.env, GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.proxy', GIT_CONFIG_VALUE_0: 'http://127.0.0.1:7890' }, 'win32-arm64', {});
+  const probe = env => spawnSync('git', ['rev-parse', '--is-inside-work-tree'], {
+    cwd: new URL('..', import.meta.url), env, encoding: 'utf8', timeout: 30000,
+  });
+  const rejected = probe(filtered);
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /missing config key GIT_CONFIG_KEY_0/);
+  const accepted = probe(windowsCoreEnvironment(filtered, configHostTemplate));
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(accepted.stdout.trim(), 'true');
 });

@@ -18,8 +18,8 @@ const manifest = JSON.parse(await readFile(resolve(runtime, 'prebuilds.json'), '
 assert.equal(manifest.platform, `${process.platform}-${process.arch}`);
 const { inspect } = buildGraphiteObserver(sdk, output, nodeInclude);
 const { createBudget, createReceiver } = await import(pathToFileURL(resolve(sdk, 'index.mjs')));
-const displayAdapter = process.env.DSH_RENDER_DISPLAY_ADAPTER ?? null;
-assert(process.platform !== 'win32' || displayAdapter, 'Set DSH_RENDER_DISPLAY_ADAPTER to the observed Windows GPU LUID');
+const displayAdapter = process.env.DSH_FRAME_FORWARDING_DISPLAY_ADAPTER ?? null;
+assert(process.platform !== 'win32' || displayAdapter, 'Set DSH_FRAME_FORWARDING_DISPLAY_ADAPTER to the observed Windows GPU LUID');
 const frameBytes = 960 * 640 * 4;
 // Each Windows relay may hold one source, one target and two staging textures.
 const viewBytes = frameBytes * (process.platform === 'win32' ? 4 : 1);

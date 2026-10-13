@@ -20,7 +20,7 @@ export function buildKitSources() {
   const directory = kitDirectory();
   pnpm(['exec', 'tsc', '-b', join(directory, 'tsconfig.json')], { cwd: root });
   pnpm(['exec', 'tsdown'], { cwd: directory });
-  const sdk = spawnSync(process.execPath, [join(root, 'packages/native-render/scripts/stage.mjs'), '--sources-only'], { cwd: root, stdio: 'inherit' });
+  const sdk = spawnSync(process.execPath, [join(root, 'packages/frame-forwarding/scripts/stage.mjs'), '--sources-only'], { cwd: root, stdio: 'inherit' });
   if (sdk.error) throw sdk.error;
   assert(sdk.status === 0 && sdk.signal === null, 'Native render staging failed');
   for (const entry of BUILT_ENTRIES) assert(existsSync(join(directory, entry)), `The adapter build produced no ${entry}`);

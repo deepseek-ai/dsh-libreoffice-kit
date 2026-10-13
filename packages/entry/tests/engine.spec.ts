@@ -58,7 +58,7 @@ describe('engine discovery', () => {
       const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '../../', platform, 'package.json'), 'utf8')) as { version: string }
       expect(version).toBe(manifest.version)
     }
-    expect(ENGINE_VERSIONS['win32-x64']).toBe('0.2.0-alpha5')
+    expect(ENGINE_VERSIONS['win32-x64']).toBe('0.2.0-alpha7')
     expect(ENGINE_VERSIONS.wasm).toBe('0.2.0-alpha5')
   })
 
@@ -158,7 +158,7 @@ describe('document inspection', () => {
 })
 
 describe('engine resolution', () => {
-  it('accepts retained macOS engines and requires the patched Windows versions', async () => {
+  it('selects preview-capable alpha7 engines on macOS and Windows and rejects older helpers', async () => {
     const fixture = await engineFixture()
     try {
       for (const platform of ['darwin', 'win32']) for (const arch of ['x64', 'arm64']) {
@@ -170,8 +170,10 @@ describe('engine resolution', () => {
         }
         const resolve = () => resolveEngine(() => join(fixture.native, 'package.json'), () => true, { platform, arch })
         await writeVersion(ENGINE_VERSIONS[target]!)
-        await expect(resolve()).resolves.toMatchObject({ backend: 'native' })
-        await writeVersion(platform === 'win32' ? '0.1.1' : '0.1.2')
+        const engine = await resolve()
+        expect(engine).toMatchObject({ backend: 'native' })
+        expect(engine).not.toHaveProperty('legacyInputPath')
+        await writeVersion(platform === 'win32' ? '0.1.5' : '0.1.2')
         await expect(resolve()).rejects.toThrow(/incompatible or incomplete/)
       }
     } finally { await rm(fixture.directory, { recursive: true, force: true }) }

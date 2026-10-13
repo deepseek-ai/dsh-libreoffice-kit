@@ -5,11 +5,11 @@ class RenderConnection {
 public:
     struct Frame {
         std::chrono::steady_clock::time_point drawingStarted;
-        dsh_render_surface* raster = nullptr;
+        dsh_frame_forwarding_surface* raster = nullptr;
         bool ganesh = false;
 #ifdef SK_GRAPHITE
         office_ganesh::Target ganeshTarget(int width, int height) const {
-            return { dsh_render_surface_native(raster), dsh_render_surface_shared_handle(raster), width, height };
+            return { dsh_frame_forwarding_surface_native(raster), dsh_frame_forwarding_surface_shared_handle(raster), width, height };
         }
         DshWebGPUFrame* graphite = nullptr;
         WGPUTexture texture() const { return graphite ? dsh_webgpu_texture(graphite) : nullptr; }
@@ -18,7 +18,7 @@ public:
 #endif
     };
 private:
-    dsh_render_client* client = nullptr;
+    dsh_frame_forwarding_client* client = nullptr;
     std::thread reader;
     std::atomic<bool> stopping{false};
     std::mutex mutex;
@@ -43,7 +43,7 @@ private:
     void emit(tools::JsonWriter& json)
     {
         const OString message = json.finishAndGetAsOString();
-        if (!dsh_render_send(client, message.getStr())) throw std::runtime_error("Native render control channel closed");
+        if (!dsh_frame_forwarding_send(client, message.getStr())) throw std::runtime_error("Native render control channel closed");
     }
     void clearInput()
     {
@@ -137,14 +137,14 @@ public:
         char error[256] = {};
         void* device = nullptr;
 #ifdef SK_GRAPHITE
-        if (std::strcmp(dsh_native_render_backend(), "ganesh") == 0) device = office_ganesh::producerDevice();
+        if (std::strcmp(dsh_frame_forwarding_backend(), "ganesh") == 0) device = office_ganesh::producerDevice();
 #endif
-        client = dsh_render_connect_with_device(endpoint.c_str(), device, error, sizeof(error));
+        client = dsh_frame_forwarding_connect_with_device(endpoint.c_str(), device, error, sizeof(error));
         if (!client) throw std::runtime_error(error);
         reader = std::thread([this] {
             while (!stopping) {
-                dsh_render_event event{};
-                const int result = dsh_render_poll(client, 100, &event);
+                dsh_frame_forwarding_event event{};
+                const int result = dsh_frame_forwarding_poll(client, 100, &event);
                 {
                     std::lock_guard lock(mutex);
                     if (result < 0) { if (!stopping) failure = event.text[0] ? event.text : "Native render producer disconnected"; break; }
@@ -160,9 +160,9 @@ public:
     }
     ~RenderConnection()
     {
-        stopping = true; dsh_render_interrupt(client);
+        stopping = true; dsh_frame_forwarding_interrupt(client);
         if (reader.joinable()) reader.join();
-        dsh_render_close(client);
+        dsh_frame_forwarding_close(client);
         try { clearInput(); } catch (const std::exception&) { /* Document teardown also clears native input state. */ }
     }
     void discard(Frame* frame)
@@ -171,7 +171,7 @@ public:
         if (frame->graphite) dsh_webgpu_release_frame(frame->graphite);
         else
 #endif
-        dsh_render_discard(client, frame->raster);
+        dsh_frame_forwarding_discard(client, frame->raster);
         delete frame;
     }
     void viewport(int x, int y, int pixels, int twips) { originX = x; originY = y; pixelSize = pixels; twipSize = twips; }
@@ -254,7 +254,7 @@ public:
     {
         auto frame = std::make_unique<Frame>();
 #ifdef SK_GRAPHITE
-        frame->ganesh = !graphiteContext && std::strcmp(dsh_native_render_backend(), "ganesh") == 0;
+        frame->ganesh = !graphiteContext && std::strcmp(dsh_frame_forwarding_backend(), "ganesh") == 0;
         if (graphiteContext) {
             char error[512]{};
             const auto result = dsh_webgpu_acquire(graphiteContext, client, width, height, &frame->graphite, error, sizeof(error));
@@ -263,7 +263,7 @@ public:
         } else
 #endif
         {
-            frame->raster = dsh_render_acquire(client, width, height);
+            frame->raster = dsh_frame_forwarding_acquire(client, width, height);
             if (!frame->raster) return nullptr;
         }
         if (diagnostics) frame->drawingStarted = std::chrono::steady_clock::now();
@@ -305,8 +305,8 @@ public:
             dsh_webgpu_release_frame(surface->graphite);
         } else
 #endif
-        if ((!surface->ganesh && !dsh_render_write_bgra(surface->raster, pixels.data(), static_cast<size_t>(width) * 4))
-            || !dsh_render_submit(client, surface->raster, ++frameId, text.getStr()))
+        if ((!surface->ganesh && !dsh_frame_forwarding_write_bgra(surface->raster, pixels.data(), static_cast<size_t>(width) * 4))
+            || !dsh_frame_forwarding_submit(client, surface->raster, ++frameId, text.getStr()))
             throw std::runtime_error("Native shared frame submission failed");
         if (diagnostics) {
             const auto published = std::chrono::steady_clock::now();

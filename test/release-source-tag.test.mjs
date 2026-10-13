@@ -46,12 +46,12 @@ for (const draft of [false, true]) test(`${draft ? 'draft' : 'ready'} open same-
 });
 
 test('prerelease candidate revisions preserve the npm version and bind an independent immutable tag', () => {
-  const f = fixture({ version: '0.2.0-alpha5', tag: 'libreoffice-kit-v0.2.0-alpha5+candidate.2' });
+  const f = fixture({ version: '0.2.0-alpha6', tag: 'libreoffice-kit-v0.2.0-alpha6+candidate.2' });
   assert.deepEqual(verifyReleaseSourceTag(sourceRepository, f.source.tag, f.source, f.read), f.source);
-  assert.equal(f.source.version, '0.2.0-alpha5');
+  assert.equal(f.source.version, '0.2.0-alpha6');
   assert.deepEqual(resolveReleaseSource(sourceRepository, f.source.tag, f.read, { uploaded: true }), { ...f.source, releaseId: 12 });
-  for (const tag of ['libreoffice-kit-v0.2.0-alpha5+candidate.0', 'libreoffice-kit-v0.2.0-alpha5+candidate.02',
-    'libreoffice-kit-v0.2.0-alpha5+candidate.2/other', 'libreoffice-kit-v0.2.0-alpha6+candidate.2'])
+  for (const tag of ['libreoffice-kit-v0.2.0-alpha6+candidate.0', 'libreoffice-kit-v0.2.0-alpha6+candidate.02',
+    'libreoffice-kit-v0.2.0-alpha6+candidate.2/other', 'libreoffice-kit-v0.2.0-alpha5+candidate.2'])
     assert.throws(() => releaseSource(f.source.version, f.source.commit, undefined, tag), /tag differs/);
   assert.throws(() => releaseSource('0.2.0', f.source.commit, undefined, 'libreoffice-kit-v0.2.0+candidate.2'), /tag differs/);
 });
@@ -156,7 +156,7 @@ test('ambiguous PRs and failed reads never grant publication access', () => {
 });
 
 function unpublishedFixture(retained = {}) {
-  const source = releaseSource('0.2.0-alpha5', '1'.repeat(40), 63), names = [];
+  const source = releaseSource('0.2.0-alpha6', '1'.repeat(40), 63), names = [];
   const read = args => {
     assert.ok(args[1].endsWith(`?ref=${source.commit}`));
     const platform = args[1].match(/packages\/([^/]+)\/package.json/)[1];

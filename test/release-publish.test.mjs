@@ -56,7 +56,7 @@ function fixture(t, platforms = releaseTargets([]), version = readJson(join(root
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
   const evidence = { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
     platform, source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
-    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
+    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, hiddenAnnotations: true, adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
       rendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
@@ -148,7 +148,7 @@ test('publication preserves immutable candidate revision tags with the same npm 
 
 test('publication requires background slide selection preservation on preview-capable native hosts', t => {
   const { directory, env, evidence, save } = fixture(t);
-  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm' && record.platform !== 'win32-arm64')) {
+  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm')) {
     const invalid = structuredClone(evidence);
     delete invalid.platforms.find(record => record.platform === platform.platform).native.backgroundPreview;
     save('verification.json', invalid);
@@ -156,13 +156,25 @@ test('publication requires background slide selection preservation on preview-ca
   }
 });
 
-test('retained Windows ARM64 engines require full conversion evidence without native preview receipts', t => {
+test('Windows ARM64 publication requires Office preview and current SDK qualification', t => {
   const { directory, env, evidence, save } = fixture(t);
   const arm = evidence.platforms.find(record => record.platform === 'win32-arm64');
-  delete arm.native.nativeRender;
-  delete arm.native.backgroundPreview;
+  for (const [field, message] of [
+    ['backgroundPreview', /Missing independent background slide evidence: win32-arm64/],
+    ['hiddenAnnotations', /Missing hidden annotation input and preservation evidence: win32-arm64/],
+  ]) {
+    const invalid = structuredClone(evidence);
+    delete invalid.platforms.find(record => record.platform === 'win32-arm64').native[field];
+    save('verification.json', invalid);
+    assert.throws(() => validatePublication(directory, env), message);
+  }
   save('verification.json', evidence);
   assert.doesNotThrow(() => validatePublication(directory, env));
+  const sdk = arm.native.nativeRender;
+  delete arm.native.nativeRender;
+  save('verification.json', evidence);
+  assert.throws(() => validatePublication(directory, env), /Missing installed frame-forwarding evidence: win32-arm64/);
+  arm.native.nativeRender = sdk;
   arm.passed = false;
   save('verification.json', evidence);
   const publication = prepareNpmRelease(directory, join(directory, 'npm'), env);
@@ -487,14 +499,14 @@ test('native SDK qualification requires installed communication, lifecycle and t
     const changed = structuredClone(evidence);
     delete changed.platforms.find(record => record.nativeInstalled).native.nativeRender[field];
     save('verification.json', changed);
-    assert.throws(() => validatePublication(directory, env), /installed native-render evidence/);
+    assert.throws(() => validatePublication(directory, env), /installed frame-forwarding evidence/);
   }
   for (const invalid of [{ version: '0.0.0' }, { protocolVersion: 2 }, { sourceCommit: '9'.repeat(40) },
     { target: 'linux-x64' }, { sha256: 'invalid' }, { lifecycle: false }, { typescriptConsumer: false }, { officeEnginesInstalled: 1 }]) {
     const changed = structuredClone(evidence);
     Object.assign(changed.platforms.find(record => record.nativeInstalled).native.nativeRender, invalid);
     save('verification.json', changed);
-    assert.throws(() => validatePublication(directory, env), /installed native-render evidence/);
+    assert.throws(() => validatePublication(directory, env), /installed frame-forwarding evidence/);
   }
 });
 
@@ -513,5 +525,16 @@ test('publication rejects receipts that omit ordinary installation evidence', t 
     delete first[first.platform === 'wasm' ? 'wasm' : 'native'][flag];
     save('verification.json', invalid);
     assert.throws(() => validatePublication(directory, env), /Missing normal compiler-free installation evidence/);
+  }
+});
+
+
+test('publication requires invisible annotation input and snapshot preservation on preview hosts', t => {
+  const { directory, env, evidence, save } = fixture(t);
+  for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm')) {
+    const invalid = structuredClone(evidence);
+    delete invalid.platforms.find(record => record.platform === platform.platform).native.hiddenAnnotations;
+    save('verification.json', invalid);
+    assert.throws(() => validatePublication(directory, env), /Missing hidden annotation input and preservation evidence/);
   }
 });

@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/libreoffice-kit",
   "description": "Convert, recalculate, and render Office documents with prebuilt LibreOffice",
-  "version": "0.2.0-alpha5",
+  "version": "0.2.0-alpha7",
   "publishConfig": {
     "access": "public"
   },
@@ -29,26 +29,26 @@
       "types": "./lib/types/editor.d.ts",
       "default": "./lib/editor.js"
     },
-    "./native-render": {
-      "types": "./native-render/index.d.ts",
-      "default": "./native-render/index.mjs"
+    "./frame-forwarding": {
+      "types": "./frame-forwarding/index.d.ts",
+      "default": "./frame-forwarding/index.mjs"
     },
-    "./native-render/sdk": "./native-render/sdk.json",
-    "./native-render/verify": {
-      "types": "./native-render/verify.d.mts",
-      "default": "./native-render/verify.mjs"
+    "./frame-forwarding/sdk": "./frame-forwarding/sdk.json",
+    "./frame-forwarding/verify": {
+      "types": "./frame-forwarding/verify.d.mts",
+      "default": "./frame-forwarding/verify.mjs"
     },
-    "./native-render/browser": {
-      "types": "./native-render/lib/browser/index.d.ts",
-      "default": "./native-render/lib/browser/index.js"
+    "./frame-forwarding/browser": {
+      "types": "./frame-forwarding/lib/browser/index.d.ts",
+      "default": "./frame-forwarding/lib/browser/index.js"
     },
-    "./native-render/electron": {
-      "types": "./native-render/lib/electron/index.d.ts",
-      "default": "./native-render/lib/electron/index.js"
+    "./frame-forwarding/electron": {
+      "types": "./frame-forwarding/lib/electron/index.d.ts",
+      "default": "./frame-forwarding/lib/electron/index.js"
     },
-    "./native-render/electron/preload": {
-      "types": "./native-render/lib/electron/preload.d.ts",
-      "default": "./native-render/lib/electron/preload.js"
+    "./frame-forwarding/electron/preload": {
+      "types": "./frame-forwarding/lib/electron/preload.d.ts",
+      "default": "./frame-forwarding/lib/electron/preload.js"
     }
   },
   "files": [
@@ -60,64 +60,64 @@
     "lib/font-snapshot-worker.js",
     "NOTICE",
     "lib/types/**/*.d.ts",
-    "native-render/index.mjs",
-    "native-render/index.d.ts",
-    "native-render/verify.mjs",
-    "native-render/verify.d.mts",
-    "native-render/receipt.json",
-    "native-render/LICENSE",
-    "native-render/README.md",
-    "native-render/README.zh.md",
-    "native-render/include/dsh_render.h",
-    "native-render/include/dsh_render_engine.h",
-    "native-render/include/dsh_render_node.h",
-    "native-render/include/dsh_webgpu.h",
-    "native-render/src/node-producer.cc",
-    "native-render/src/producer-internal.h",
-    "native-render/src/transport.h",
-    "native-render/src/transport.cc",
-    "native-render/src/relay-transport.inc",
-    "native-render/src/producer.cc",
-    "native-render/src/receiver.cc",
-    "native-render/src/win-delay-load.cc",
-    "native-render/src/win-delay-load.LICENSE",
-    "native-render/src/webgpu.cc",
-    "native-render/CMakeLists.txt",
-    "native-render/sdk.json",
-    "native-render/scripts/build.mjs",
-    "native-render/scripts/metadata.mjs",
-    "native-render/scripts/source-identity.mjs",
-    "native-render/scripts/build-webgpu.mjs",
-    "native-render/webgpu-dependencies.json",
-    "native-render/scripts/verify-prebuilds.mjs",
-    "native-render/prebuilds/darwin-arm64/render.node",
-    "native-render/prebuilds/darwin-arm64/libdsh_render_sdk.a",
-    "native-render/prebuilds/darwin-arm64/manifest.json",
-    "native-render/prebuilds/darwin-x64/render.node",
-    "native-render/prebuilds/darwin-x64/libdsh_render_sdk.a",
-    "native-render/prebuilds/darwin-x64/manifest.json",
-    "native-render/prebuilds/win32-x64/render.node",
-    "native-render/prebuilds/win32-x64/dsh_render_sdk.lib",
-    "native-render/prebuilds/win32-x64/manifest.json",
-    "native-render/prebuilds/win32-arm64/render.node",
-    "native-render/prebuilds/win32-arm64/dsh_render_sdk.lib",
-    "native-render/prebuilds/win32-arm64/manifest.json",
-    "native-render/lib/browser/index.js",
-    "native-render/lib/browser/index.d.ts",
-    "native-render/lib/browser/types.js",
-    "native-render/lib/browser/types.d.ts",
-    "native-render/lib/browser/painters.js",
-    "native-render/lib/browser/painters.d.ts",
-    "native-render/lib/browser/display.js",
-    "native-render/lib/browser/display.d.ts",
-    "native-render/lib/electron/index.js",
-    "native-render/lib/electron/index.d.ts",
-    "native-render/lib/electron/adapter.js",
-    "native-render/lib/electron/adapter.d.ts",
-    "native-render/lib/electron/transfer.js",
-    "native-render/lib/electron/transfer.d.ts",
-    "native-render/lib/electron/preload.js",
-    "native-render/lib/electron/preload.d.ts"
+    "frame-forwarding/index.mjs",
+    "frame-forwarding/index.d.ts",
+    "frame-forwarding/verify.mjs",
+    "frame-forwarding/verify.d.mts",
+    "frame-forwarding/receipt.json",
+    "frame-forwarding/LICENSE",
+    "frame-forwarding/README.md",
+    "frame-forwarding/README.zh.md",
+    "frame-forwarding/include/dsh_frame_forwarding.h",
+    "frame-forwarding/include/dsh_frame_forwarding_engine.h",
+    "frame-forwarding/include/dsh_frame_forwarding_node.h",
+    "frame-forwarding/include/dsh_webgpu.h",
+    "frame-forwarding/src/node-producer.cc",
+    "frame-forwarding/src/producer-internal.h",
+    "frame-forwarding/src/transport.h",
+    "frame-forwarding/src/transport.cc",
+    "frame-forwarding/src/relay-transport.inc",
+    "frame-forwarding/src/producer.cc",
+    "frame-forwarding/src/receiver.cc",
+    "frame-forwarding/src/win-delay-load.cc",
+    "frame-forwarding/src/win-delay-load.LICENSE",
+    "frame-forwarding/src/webgpu.cc",
+    "frame-forwarding/CMakeLists.txt",
+    "frame-forwarding/sdk.json",
+    "frame-forwarding/scripts/build.mjs",
+    "frame-forwarding/scripts/metadata.mjs",
+    "frame-forwarding/scripts/source-identity.mjs",
+    "frame-forwarding/scripts/build-webgpu.mjs",
+    "frame-forwarding/webgpu-dependencies.json",
+    "frame-forwarding/scripts/verify-prebuilds.mjs",
+    "frame-forwarding/prebuilds/darwin-arm64/frame-forwarding.node",
+    "frame-forwarding/prebuilds/darwin-arm64/libdsh_frame_forwarding_sdk.a",
+    "frame-forwarding/prebuilds/darwin-arm64/manifest.json",
+    "frame-forwarding/prebuilds/darwin-x64/frame-forwarding.node",
+    "frame-forwarding/prebuilds/darwin-x64/libdsh_frame_forwarding_sdk.a",
+    "frame-forwarding/prebuilds/darwin-x64/manifest.json",
+    "frame-forwarding/prebuilds/win32-x64/frame-forwarding.node",
+    "frame-forwarding/prebuilds/win32-x64/dsh_frame_forwarding_sdk.lib",
+    "frame-forwarding/prebuilds/win32-x64/manifest.json",
+    "frame-forwarding/prebuilds/win32-arm64/frame-forwarding.node",
+    "frame-forwarding/prebuilds/win32-arm64/dsh_frame_forwarding_sdk.lib",
+    "frame-forwarding/prebuilds/win32-arm64/manifest.json",
+    "frame-forwarding/lib/browser/index.js",
+    "frame-forwarding/lib/browser/index.d.ts",
+    "frame-forwarding/lib/browser/types.js",
+    "frame-forwarding/lib/browser/types.d.ts",
+    "frame-forwarding/lib/browser/painters.js",
+    "frame-forwarding/lib/browser/painters.d.ts",
+    "frame-forwarding/lib/browser/display.js",
+    "frame-forwarding/lib/browser/display.d.ts",
+    "frame-forwarding/lib/electron/index.js",
+    "frame-forwarding/lib/electron/index.d.ts",
+    "frame-forwarding/lib/electron/adapter.js",
+    "frame-forwarding/lib/electron/adapter.d.ts",
+    "frame-forwarding/lib/electron/transfer.js",
+    "frame-forwarding/lib/electron/transfer.d.ts",
+    "frame-forwarding/lib/electron/preload.js",
+    "frame-forwarding/lib/electron/preload.d.ts"
   ],
   "dependencies": {
     "fflate": "0.8.2",
@@ -136,6 +136,6 @@
     "dsoffice": "./lib/cli.js"
   },
   "scripts": {
-    "prepack": "node ../native-render/scripts/stage.mjs"
+    "prepack": "node ../frame-forwarding/scripts/stage.mjs"
   }
 }

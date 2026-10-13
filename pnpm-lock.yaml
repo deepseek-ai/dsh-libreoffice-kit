@@ -82,11 +82,7 @@ importers:
         specifier: 3.1.1
         version: 3.1.1
 
-  packages/linux-arm64-glibc: {}
-
-  packages/linux-x64-glibc: {}
-
-  packages/native-render:
+  packages/frame-forwarding:
     devDependencies:
       '@types/node':
         specifier: ^22.20.0
@@ -97,6 +93,10 @@ importers:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
+
+  packages/linux-arm64-glibc: {}
+
+  packages/linux-x64-glibc: {}
 
   packages/wasm: {}
 

@@ -1,18 +1,18 @@
 [
   {
-    "name": "@deepseek-ai/libreoffice-kit-win32-arm64",
-    "version": "0.1.5",
-    "platform": "win32-arm64",
+    "name": "@deepseek-ai/libreoffice-kit-wasm",
+    "version": "0.2.0-alpha5",
+    "platform": "wasm",
     "registry": {
-      "url": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-win32-arm64/-/libreoffice-kit-win32-arm64-0.1.5.tgz",
-      "integrity": "sha512-Av3aFfNLaVxfffu0JXP5mqfmsCU3gQtlUH9UD+zdXl8ON06ukVAmu7LqNyuKAz/68WoOMTQ+YBlVQukgDRKd/A==",
-      "bytes": 67947591,
-      "sha256": "d1ad0440474986dfa48869f313b056fc735867507c5ec6f41f8c0065d72dcfc4"
+      "url": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-wasm/-/libreoffice-kit-wasm-0.2.0-alpha5.tgz",
+      "integrity": "sha512-X0eTo50SDg4vt4WVnfEfV24pt8Sdv55zJ24Yl01hYF6XIhh5tFabZtWoiPbWfZLccGu+g3n/c2bjelZK+i+YQw==",
+      "bytes": 48080294,
+      "sha256": "53e3eb7fa3ece4725313bcb35dd8f009c357161480c8bc23b9ae1962afff0f6f"
     },
     "install": {
-      "file": "deepseek-ai-libreoffice-kit-win32-arm64-0.1.5.tar",
-      "bytes": 180584960,
-      "sha256": "c07f1380f28361660adb4822e7f5f76c30c5dfc30c18dbc9f0b67c81df6c4308"
+      "file": "deepseek-ai-libreoffice-kit-wasm-0.2.0-alpha5.tar",
+      "bytes": 152397824,
+      "sha256": "18741aef691979dc94b261e37a27437a7e19da645715af7e44b990fcf2cc4cdc"
     }
   }
 ]

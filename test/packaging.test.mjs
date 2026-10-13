@@ -45,6 +45,16 @@ test('Windows MSVC comparison builds explicitly disable clang size optimization'
   assert.throws(() => nativeBuildOptions('darwin-arm64', { clangCl: true }), /requires Windows/);
 });
 
+test('Windows ARM64 configure records native and x64 cross-build hosts independently of Cygwin emulation', () => {
+  for (const [cross, build] of [[false, 'aarch64'], [true, 'x86_64']]) {
+    const flags = configureFlags('win32-arm64', '/cache', 2, '2022', cross);
+    assert.ok(flags.includes(`--build=${build}-pc-cygwin`));
+    assert.ok(flags.includes('--host=aarch64-pc-cygwin'));
+    assert.doesNotThrow(() => verifyConfigureInput('win32-arm64', flags));
+    assert.throws(() => verifyConfigureInput('win32-arm64', flags.filter(flag => !flag.startsWith('--build='))), /rebuild Core/);
+  }
+});
+
 const row = packageMatrix().find((row) => row.prebuild.platform === 'darwin-arm64');
 const unbuilt = () => ({ ...structuredClone(row.prebuild), status: 'unbuilt', files: {}, source: null, licenses: [] });
 
@@ -101,9 +111,9 @@ test('engine discovery ignores independent workspace packages and rejects a miss
     writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest));
     writeFileSync(join(directory, 'prebuilds.json'), JSON.stringify(prebuild));
   }
-  const sdk = join(repository, 'packages', 'native-render');
+  const sdk = join(repository, 'packages', 'frame-forwarding');
   mkdirSync(sdk);
-  writeFileSync(join(sdk, 'package.json'), JSON.stringify({ name: '@deepseek-ai/libreoffice-kit-native-render-source', private: true }));
+  writeFileSync(join(sdk, 'package.json'), JSON.stringify({ name: '@deepseek-ai/libreoffice-kit-frame-forwarding-source', private: true }));
   assert.deepEqual(packageMatrix(repository).map(row => row.prebuild.platform),
     packageMatrix().map(row => row.prebuild.platform));
   rmSync(join(repository, 'packages', 'win32-arm64', 'prebuilds.json'));

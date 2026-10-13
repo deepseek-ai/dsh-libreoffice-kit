@@ -13,6 +13,14 @@ import { stageLinuxRuntime } from './stage-linux-runtime.mjs';
 import { pruneNativePayload, stripNativePayload } from './slim-native.mjs';
 import { assertUiCoreRevision } from '../engine/ui-resource-policy.mjs';
 
+/** Publish build inputs without exposing the host Python installation directory. */
+export function publicWebGpuReceipt(receipt, paths) {
+  return publicBuildValue({ ...receipt, configure: receipt.configure.map(argument =>
+    argument.startsWith('-DPython3_EXECUTABLE=')
+      ? '-DPython3_EXECUTABLE=/build/libreoffice-kit/tools/python'
+      : argument) }, paths);
+}
+
 export function stageNative({ platform, core, build, repo = root }) {
   assert(targets[platform], `Unknown native platform: ${platform}`);
   const configured = readFileSync(join(build, 'autogen.input'), 'utf8').trim().split('\n');
@@ -80,9 +88,9 @@ export function stageNative({ platform, core, build, repo = root }) {
     const prefix = join(build, 'dsh-webgpu');
     const receipt = readJson(join(prefix, 'receipt.json'));
     verifyRenderSdkBuildSources(repo, receipt);
-    const dependencies = readJson(join(repo, 'packages/native-render/webgpu-dependencies.json'));
+    const dependencies = readJson(join(repo, 'packages/frame-forwarding/webgpu-dependencies.json'));
     assert(receipt.platform === platform, 'WebGPU build target differs from the engine');
-    assert(receipt.sourceManifestSha256 === sha256(join(repo, 'packages/native-render/webgpu-dependencies.json')), 'WebGPU source manifest differs from the engine recipe');
+    assert(receipt.sourceManifestSha256 === sha256(join(repo, 'packages/frame-forwarding/webgpu-dependencies.json')), 'WebGPU source manifest differs from the engine recipe');
     for (const [file, hash] of Object.entries(receipt.artifacts))
       assert(sha256(join(prefix, file)) === hash, `WebGPU installed artifact changed: ${file}`);
     cpSync(join(prefix, 'licenses'), join(dir, 'licenses/webgpu'), { recursive: true });
@@ -90,7 +98,7 @@ export function stageNative({ platform, core, build, repo = root }) {
       for (const file of Object.keys(receipt.artifacts).filter(file => file.startsWith(`licenses/${name}/`)))
         webgpuLicenses.push({ component: `WebGPU ${name}`, spdx: 'LicenseRef-WebGPU-Third-Party', path: `licenses/webgpu/${file.slice('licenses/'.length)}` });
     const destination = 'sources/webgpu-build.json';
-    writeFileSync(join(dir, destination), `${JSON.stringify(publicBuildValue(receipt, { workspace: repo, source: core, build }), null, 2)}\n`);
+    writeFileSync(join(dir, destination), `${JSON.stringify(publicWebGpuReceipt(receipt, { workspace: repo, source: core, build }), null, 2)}\n`);
     packagedSource.push(destination);
   }
   for (const file of sourceFiles) {

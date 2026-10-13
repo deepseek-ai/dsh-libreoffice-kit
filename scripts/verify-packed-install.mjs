@@ -37,7 +37,7 @@ export function packAdapter(directory, work) {
   return { manifest, file };
 }
 
-/** Qualify the host engine and the preview protocol only when the selected engine supports it. */
+/** Qualify every native host's SDK and its engine's supported preview operations. */
 export function verifyPackedInstall(directory, options = {}) {
   const wasmOnly = options.wasmOnly ?? (!options.nativeOnly && process.platform === 'linux');
   const { nativeOnly = !wasmOnly, expectedBackend = wasmOnly ? 'wasm' : 'native', keep } = options;
@@ -68,7 +68,7 @@ export function verifyPackedInstall(directory, options = {}) {
     const macOS = !wasmOnly && process.platform === 'darwin' ? auditMacOS(join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`)) : undefined;
     verifyKitPackage(join(consumer, 'node_modules', ...adapter.manifest.name.split('/')), true);
     let nativeRender;
-    if (nativePreview) {
+    if (!wasmOnly) {
       const sdkConsumer = join(work, 'sdk-consumer');
       installOffline(sdkConsumer, adapter, archives, work, { omitOptional: true });
       assert(!existsSync(join(sdkConsumer, 'node_modules/koffi')), 'SDK-only installation contains Office pipe dependencies');
@@ -79,23 +79,23 @@ export function verifyPackedInstall(directory, options = {}) {
       for (const key of Object.keys(sdkEnvironment)) if (key.toLowerCase() === 'path') delete sdkEnvironment[key];
       sdkEnvironment.PATH = dirname(process.execPath);
       nativeRender = JSON.parse(run(process.execPath,
-        [join(root, 'packages/native-render/scripts/verify-installed.mjs'), installedKit, platform],
+        [join(root, 'packages/frame-forwarding/scripts/verify-installed.mjs'), installedKit, platform],
         { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
       assert(nativeRender.version === release.version && nativeRender.protocolVersion === 1
         && nativeRender.sourceCommit === release.source.commit && nativeRender.target === platform,
-      'Installed native-render identity differs from the candidate');
+      'Installed frame-forwarding identity differs from the candidate');
       const typecheck = JSON.parse(run(process.execPath,
-        [join(root, 'packages/native-render/scripts/verify-installed-types.mjs'), installedKit],
+        [join(root, 'packages/frame-forwarding/scripts/verify-installed-types.mjs'), installedKit],
         { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
-      assert(typecheck.typescriptConsumer === true, 'Installed native-render TypeScript consumer failed');
+      assert(typecheck.typescriptConsumer === true, 'Installed frame-forwarding TypeScript consumer failed');
       nativeRender.typescriptConsumer = true;
       nativeRender.officeEnginesInstalled = 0;
       if (options.nativeRenderLifecycle) {
-        const sdkRoot = join(root, 'packages/native-render');
+        const sdkRoot = join(root, 'packages/frame-forwarding');
         const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'stream-engine', 'relay-credit', 'keyed-producer', 'installed-presentation'];
         run(process.execPath, ['--test', '--test-concurrency=1', ...tests.map(name => `test/${name}.test.mjs`)], {
           cwd: sdkRoot, timeout: 900_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
-            DSH_NATIVE_RENDER_PACKAGE_ROOT: join(installedKit, 'native-render') },
+            DSH_FRAME_FORWARDING_PACKAGE_ROOT: join(installedKit, 'frame-forwarding') },
         });
         nativeRender.lifecycle = true;
       }
@@ -119,12 +119,14 @@ export function verifyPackedInstall(directory, options = {}) {
         ...(process.env.LIBREOFFICE_RENDER_ARTIFACTS ? { LIBREOFFICE_RENDER_ARTIFACTS: resolve(process.env.LIBREOFFICE_RENDER_ARTIFACTS) } : {}) }, timeout: 1_200_000 });
     const result = readJson(join(consumer, 'smoke-result.json'));
     if (nativePreview) {
-      run(process.execPath, ['--test', join(root, 'test/runtime-editor-background.test.mjs'), join(root, 'test/runtime-mixed-entries.test.mjs')], {
-        cwd: consumer, timeout: 180_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
+      run(process.execPath, ['--test', join(root, 'test/runtime-editor-background.test.mjs'), join(root, 'test/runtime-mixed-entries.test.mjs'),
+        join(root, 'test/runtime-editor-comments.test.mjs')], {
+        cwd: consumer, timeout: 600_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
           LIBREOFFICE_RUNTIME_ENTRY: join(consumer, 'node_modules', ...adapter.manifest.name.split('/'), 'lib/index.js') },
       });
       result.backgroundPreview = true;
       result.mixedEntryPoints = true;
+      result.hiddenAnnotations = true;
     }
     if (!wasmOnly) {
       const installedNative = join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`);

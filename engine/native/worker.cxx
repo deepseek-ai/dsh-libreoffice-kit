@@ -258,8 +258,10 @@ OfficePtr createOffice(const Request& request)
     OfficePtr office(lok_init_2(request.program.c_str(), profileUrl.c_str()),
         [](LibreOfficeKit* value) { if (value) value->pClass->destroy(value); });
     if (!office) throw ConversionError("unavailable", "LibreOfficeKit initialization failed");
-    if (request.operation == "edit" || request.operation == "probe-editor")
-        office->pClass->setOptionalFeatures(office.get(), LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK);
+    const auto features = LOK_FEATURE_NO_TILED_ANNOTATIONS
+        | ((request.operation == "edit" || request.operation == "probe-editor")
+            ? LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK : 0);
+    office->pClass->setOptionalFeatures(office.get(), features);
 #if !defined(__APPLE__) && !defined(_WIN32)
     for (const auto& font : request.fonts) registerFont(font, office.get());
 #endif
@@ -506,7 +508,7 @@ void renderImages(const Request& request, FILE* result)
 extern "C" bool dsh_native_process_events();
 extern "C" void dsh_native_graphite_initialize(unsigned long long);
 extern "C" void dsh_native_graphite_shutdown();
-extern "C" const char* dsh_native_render_backend();
+extern "C" const char* dsh_frame_forwarding_backend();
 extern "C" void dsh_native_ganesh_initialize(bool);
 extern "C" void dsh_native_editor_loading(FILE*);
 extern "C" void dsh_native_editor_session(LibreOfficeKitDocument*, FILE*, unsigned long long, bool);
@@ -740,7 +742,7 @@ int execute(const std::vector<std::string>& args)
                 try { dsh_native_ganesh_initialize(request.renderBackend == "ganesh"); }
                 catch (const std::exception& error) { throw ConversionError("unavailable", error.what()); }
             }
-            if (gpuSkia && std::strcmp(dsh_native_render_backend(), "ganesh") != 0) {
+            if (gpuSkia && std::strcmp(dsh_frame_forwarding_backend(), "ganesh") != 0) {
                 // The driver denylist, a missing GPU context, or a build without Skia disabled GPU
                 // drawing. `ganesh` fails instead of degrading; `auto` keeps CPU drawing and reports it.
                 if (request.renderBackend == "ganesh")
