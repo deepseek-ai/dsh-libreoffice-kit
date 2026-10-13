@@ -136,6 +136,11 @@ jobs:
             New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Force | Out-Null
             New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Name 'AllowDevelopmentWithoutDevLicense' -Value 1 -PropertyType DWord -Force | Out-Null
           } catch { Write-Warning "Enabling developer mode failed: $($_.Exception.Message)" }
+          # The pinned sources contain paths beyond the legacy Windows limit; Git refuses
+          # to check them out until this is enabled.
+          git config --global core.longpaths true
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot enable core.longpaths for Git' }
+          Write-Host "core.longpaths=$(git config --global --get core.longpaths)"
       - name: Install the Cygwin Core toolchain
         if: runner.os == 'Windows'
         shell: pwsh
@@ -146,7 +151,7 @@ jobs:
           if (Test-Path 'C:\cygwin64\bin\bash.exe') { Write-Host 'Cygwin is already installed'; exit 0 }
           $setup = Join-Path $env:RUNNER_TEMP 'cygwin-setup-x86_64.exe'
           Invoke-WebRequest 'https://cygwin.com/setup-x86_64.exe' -OutFile $setup
-          $arguments = @('-q', '-B', '-n', '-R', 'C:\cygwin64', '-s', $env:CYGWIN_MIRROR, '-P', $env:CYGWIN_PACKAGES)
+          $arguments = @('--quiet-mode', '--no-admin', '--no-shortcuts', '--root', 'C:\cygwin64', '--site', $env:CYGWIN_MIRROR, '--packages', $env:CYGWIN_PACKAGES)
           Write-Host "Installing Cygwin packages: $($env:CYGWIN_PACKAGES)"
           $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -NoNewWindow
           if ($process.ExitCode -ne 0) { throw "Cygwin setup failed with $($process.ExitCode)" }
