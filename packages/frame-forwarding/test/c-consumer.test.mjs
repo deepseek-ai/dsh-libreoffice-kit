@@ -45,8 +45,8 @@ int main(int argc, char** argv) {
   const commands = windows
     ? [['cl', ['/nologo', '/TC', '/std:c11', '/MD', '/c', '/I' + include, source, '/Fo' + object]],
       ['cl', ['/nologo', '/MD', object, library, '/Fe' + executable, '/link', 'd3d11.lib', 'dxgi.lib', 'advapi32.lib']]]
-    : [['clang', ['-std=c11', '-I' + include, '-c', source, '-o', object]],
-      ['clang++', [object, library, '-framework', 'IOSurface', '-framework', 'CoreFoundation', '-lbsm', '-o', executable]]];
+    : [['clang', ['-arch', process.arch === 'x64' ? 'x86_64' : 'arm64', '-std=c11', '-I' + include, '-c', source, '-o', object]],
+      ['clang++', ['-arch', process.arch === 'x64' ? 'x86_64' : 'arm64', object, library, '-framework', 'IOSurface', '-framework', 'CoreFoundation', '-lbsm', '-o', executable]]];
   for (const [command, args] of commands) {
     const build = spawnSync(command, args, { cwd: temporary, encoding: 'utf8', timeout: 10000, windowsHide: true });
     assert.ifError(build.error); assert.equal(build.signal, null); assert.equal(build.status, 0, build.stdout + build.stderr);

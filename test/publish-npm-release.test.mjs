@@ -18,16 +18,16 @@ import { publicationAssets, writePublicationIndex } from '../scripts/release-pub
 import { prepareRetainedEngines, retainedArchivePath, retainedInstallTar, verifyRegistryEngine } from '../scripts/retained-engines.mjs';
 
 // These small archives test the publication boundary, not real engine qualification.
-function fixture(t, changeManifest = manifest => manifest) {
+function fixture(t, changeManifest = manifest => manifest, engineVersions = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'kit-npm-publisher-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
   const destination = join(directory, 'npm');
-  const adapterManifest = { ...kitManifest(), optionalDependencies: { ...Object.fromEntries(releaseTargets([]).map(platform => [`${enginePrefix}-${platform}`, engineVersion(platform)])), koffi: '3.1.1' } };
+  const adapterManifest = { ...kitManifest(), optionalDependencies: { ...Object.fromEntries(releaseTargets([]).map(platform => [`${enginePrefix}-${platform}`, engineVersions[platform] ?? engineVersion(platform)])), koffi: '3.1.1' } };
   const version = adapterManifest.version;
   const env = { GITHUB_REF: `refs/tags/${releaseTag(version)}`, GITHUB_SHA: '1'.repeat(40) };
   const platforms = releaseTargets([]);
   const packages = platforms.map((platform, index) => {
-    const version = engineVersion(platform);
+    const version = engineVersions[platform] ?? engineVersion(platform);
     const manifest = changeManifest({ name: `${enginePrefix}-${platform}`, version, publishConfig: { access: 'public' },
       repository: adapterManifest.repository }, index);
     const gzip = join(directory, tarballName(manifest));
@@ -480,7 +480,7 @@ function retainWasmEngine(candidate) {
 }
 
 test('retained npm engines qualify offline without a release attachment or another staging input', async t => {
-  const candidate = fixture(t);
+  const candidate = fixture(t, undefined, { wasm: '0.1.5' });
   const { directory, release, env } = candidate;
   const { record, gzip } = retainWasmEngine(candidate);
   const urls = [];
@@ -512,7 +512,7 @@ test('retained npm engines qualify offline without a release attachment or anoth
 });
 
 test('retained downloads reject changed bytes and cannot redirect to another registry', async t => {
-  const candidate = fixture(t);
+  const candidate = fixture(t, undefined, { wasm: '0.1.5' });
   const { record, gzip } = retainWasmEngine(candidate);
   for (const registry of [{ ...record.registry, url: 'https://example.com/engine.tgz' }, { ...record.registry, integrity: 'bad' }])
     assert.throws(() => verifyRegistryEngine({ ...record, registry }), /URL or integrity/);

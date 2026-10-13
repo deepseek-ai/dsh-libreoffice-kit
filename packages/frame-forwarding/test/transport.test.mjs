@@ -19,7 +19,7 @@ const executable = join(temporary, `transport-producer${process.platform === 'wi
 const compiler = process.platform === 'darwin' ? 'clang++' : 'cl';
 const include = join(packageRoot, 'include'), source = join(root, 'test/producer.cc');
 const args = process.platform === 'darwin'
-  ? ['-std=c++17', '-I' + include, source, join(output, 'libdsh_frame_forwarding_sdk.a'), '-framework', 'IOSurface', '-framework', 'CoreFoundation', '-lbsm', '-o', executable]
+  ? ['-arch', process.arch === 'x64' ? 'x86_64' : 'arm64', '-std=c++17', '-I' + include, source, join(output, 'libdsh_frame_forwarding_sdk.a'), '-framework', 'IOSurface', '-framework', 'CoreFoundation', '-lbsm', '-o', executable]
   : ['/nologo', '/std:c++17', '/EHsc', '/MD', '/I' + include, source, join(output, 'dsh_frame_forwarding_sdk.lib'), '/Fo' + temporary + '/', '/Fe:' + executable, '/link', 'd3d11.lib', 'dxgi.lib', 'advapi32.lib'];
 const build = spawnSync(compiler, args, { cwd: temporary, encoding: 'utf8', timeout: 30000 });
 assert.equal(build.error, undefined, String(build.error));
