@@ -19,6 +19,12 @@
 name: LibreOffice Kit build native
 
 on:
+  # TEMPORARY trigger for the first real compilation run on this pull request branch.
+  # Remove this block (and this comment) before merging: a push event reads the workflow
+  # from the pushed commit, so the commit that deletes it does not start another build.
+  push:
+    branches: [ci/blacksmith-engine-builds]
+    paths: ['.github/workflows/libreoffice-kit-build-native.yml']
   workflow_dispatch:
     inputs:
       platforms:
