@@ -1,0 +1,319 @@
+# TEMPORARY runner probe. Delete this file before merging the pull request.
+#
+# It repeats the provisioning steps of libreoffice-kit-build-native.yml on the same runner
+# families, then checks out the pinned Core and runs `--configure-only`, which executes
+# autogen.sh and Core's configure on the real toolchain. It also builds the WebGPU prefix
+# on one native target per platform. Nothing here compiles the engines.
+#
+# Re-run by changing the marker below and pushing: `on: push` with a path filter on this
+# file is the only trigger, because workflow_dispatch reads the default branch.
+# probe-marker: 1
+name: LibreOffice Kit runner probe
+
+on:
+  push:
+    branches: [ci/blacksmith-engine-builds]
+    paths: ['.github/workflows/libreoffice-kit-runner-probe.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: probe ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            arch: arm64
+            cross: ''
+            webgpu: 'true'
+          - platform: darwin-x64
+            arch: x64
+            cross: '--cross'
+            webgpu: 'false'
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the macOS Core toolchain
+        run: |
+          brew install make pkgconf autoconf automake libtool gperf bison flex gettext cmake ninja nasm
+          for formula in make bison flex gettext; do
+            echo "$(brew --prefix "$formula")/bin" >> "$GITHUB_PATH"
+          done
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Report the runner environment
+        run: |
+          set -x
+          node -e "const os=require('os');console.log(JSON.stringify({cpus:os.availableParallelism(),memGiB:+(os.totalmem()/2**30).toFixed(1)}))"
+          df -h .
+          xcode-select -p; xcodebuild -version; sw_vers
+          for tool in gmake make pkg-config pkgconf autoconf automake glibtoolize libtool gperf bison flex gettext nasm cmake ninja python3 perl; do
+            printf '%s -> %s\n' "$tool" "$(command -v $tool || echo MISSING)"
+          done
+          bison --version | head -1; flex --version; gmake --version | head -1
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm verify:metadata
+      - name: Node headers for the SDK prebuild
+        env:
+          SDK_ARCH: ${{ matrix.arch }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+          import { join, resolve } from 'node:path';
+          import { execFileSync } from 'node:child_process';
+          const version = process.versions.node;
+          const base = `https://nodejs.org/dist/v${version}`;
+          const directory = resolve('.build/frame-forwarding-node');
+          mkdirSync(directory, { recursive: true });
+          const download = async name => {
+            const response = await fetch(`${base}/${name}`, { signal: AbortSignal.timeout(120_000) });
+            assert(response.ok, `Node download failed: ${name}, HTTP ${response.status}`);
+            return Buffer.from(await response.arrayBuffer());
+          };
+          const checksums = (await download('SHASUMS256.txt')).toString('utf8').split(/\r?\n/);
+          const entries = checksums.filter(line => line.endsWith(`  node-v${version}-headers.tar.gz`));
+          assert(entries.length === 1, 'Missing or duplicate Node headers checksum');
+          const bytes = await download(`node-v${version}-headers.tar.gz`);
+          assert(createHash('sha256').update(bytes).digest('hex') === entries[0].slice(0, 64), 'Node headers checksum mismatch');
+          const headers = join(directory, 'headers.tar.gz');
+          writeFileSync(headers, bytes);
+          execFileSync('tar', ['-xzf', headers, '-C', directory]);
+          appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_INCLUDE=${join(directory, `node-v${version}`, 'include/node')}\n`);
+          NODE
+      - name: Build the frame-forwarding SDK prebuild
+        run: node packages/frame-forwarding/scripts/build.mjs --arch ${{ matrix.arch }}
+      - name: Prepare the pinned Core source
+        run: node scripts/checkout-core.mjs
+      - name: Configure the ${{ matrix.platform }} Core
+        run: node scripts/build-native.mjs --platform ${{ matrix.platform }} ${{ matrix.cross }} --jobs 6 --configure-only
+      - name: Build the WebGPU dependency prefix
+        if: matrix.webgpu == 'true'
+        run: |
+          node --input-type=module <<'NODE'
+          const { buildWebGPU } = await import('./packages/frame-forwarding/scripts/build-webgpu.mjs');
+          const prefix = await buildWebGPU({ root: 'packages/frame-forwarding', arch: 'arm64',
+            output: '.build/native-darwin-arm64/dsh-webgpu', cache: '.build/webgpu-cache', jobs: 6 });
+          const { readdirSync } = await import('node:fs');
+          console.log(JSON.stringify({ prefix, files: readdirSync(prefix).slice(0, 20) }, null, 2));
+          NODE
+
+  windows:
+    name: probe ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: win32-x64
+            arch: x64
+            cross: ''
+            msvc: x64
+            webgpu: 'true'
+          - platform: win32-arm64
+            arch: arm64
+            cross: '--cross'
+            msvc: amd64_arm64
+            webgpu: 'false'
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Enable Windows long paths and developer mode
+        shell: pwsh
+        run: |
+          try {
+            New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Value 1 -PropertyType DWord -Force | Out-Null
+          } catch { Write-Warning "Enabling long paths failed: $($_.Exception.Message)" }
+          $longPaths = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -ErrorAction SilentlyContinue).LongPathsEnabled
+          Write-Host "LongPathsEnabled=$longPaths"
+          if ($longPaths -ne 1) { throw 'Win32 long paths must be enabled before the pinned Core sources are extracted' }
+          try {
+            New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Force | Out-Null
+            New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Name 'AllowDevelopmentWithoutDevLicense' -Value 1 -PropertyType DWord -Force | Out-Null
+          } catch { Write-Warning "Enabling developer mode failed: $($_.Exception.Message)" }
+          git config --global core.longpaths true
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot enable core.longpaths for Git' }
+          Write-Host "core.longpaths=$(git config --global --get core.longpaths)"
+      - name: Install the Cygwin Core toolchain
+        shell: pwsh
+        env:
+          CYGWIN_PACKAGES: autoconf,automake,bison,flex,gawk,gcc-core,gcc-g++,gettext-devel,gperf,git,libtool,m4,make,nasm,patch,perl,python3,tar,unzip,wget,which,zip
+          CYGWIN_MIRROR: https://mirrors.kernel.org/sourceware/cygwin/
+        run: |
+          if (Test-Path 'C:\cygwin64\bin\bash.exe') { Write-Host 'Cygwin is already installed'; exit 0 }
+          $setup = Join-Path $env:RUNNER_TEMP 'cygwin-setup-x86_64.exe'
+          Invoke-WebRequest 'https://cygwin.com/setup-x86_64.exe' -OutFile $setup
+          $arguments = @('--quiet-mode', '--no-admin', '--no-shortcuts', '--root', 'C:\cygwin64', '--site', $env:CYGWIN_MIRROR, '--packages', $env:CYGWIN_PACKAGES)
+          Write-Host "Installing Cygwin packages: $($env:CYGWIN_PACKAGES)"
+          $started = Get-Date
+          $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -NoNewWindow
+          Write-Host "Cygwin setup exited $($process.ExitCode) after $([int]((Get-Date) - $started).TotalSeconds)s"
+          if ($process.ExitCode -ne 0) { throw "Cygwin setup failed with $($process.ExitCode)" }
+          if (-not (Test-Path 'C:\cygwin64\bin\bash.exe')) { throw 'Cygwin setup produced no bash.exe' }
+      - name: Ensure the MSVC ARM64 build tools
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $installerRoot = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer'
+          $vswhere = Join-Path $installerRoot 'vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw 'vswhere.exe is missing; this runner has no Visual Studio C++ build tools' }
+          $installation = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if (-not $installation) { throw 'No Visual Studio installation provides the C++ build tools' }
+          function Find-Arm64Compiler {
+            Get-ChildItem -Path (Join-Path $installation 'VC\Tools\MSVC') -Recurse -Filter 'cl.exe' -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -like '*\bin\Hostx64\arm64\cl.exe' } | Select-Object -First 1
+          }
+          if (Find-Arm64Compiler) { Write-Host 'The MSVC ARM64 build tools are already installed'; exit 0 }
+          Write-Warning 'The MSVC ARM64 build tools are missing; the real workflow would install them here'
+          throw 'Missing Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Check the MSVC developer environment
+        shell: pwsh
+        run: |
+          Write-Host "VSCMD_ARG_HOST_ARCH=$env:VSCMD_ARG_HOST_ARCH VSCMD_ARG_TGT_ARCH=$env:VSCMD_ARG_TGT_ARCH VisualStudioVersion=$env:VisualStudioVersion"
+          if ($env:VSCMD_ARG_HOST_ARCH -ne 'x64' -or $env:VSCMD_ARG_TGT_ARCH -ne '${{ matrix.arch }}') {
+            throw "This target requires the x64 -> ${{ matrix.arch }} developer environment"
+          }
+          if ($env:VisualStudioVersion -notmatch '^(17|18)\.') { throw 'Core requires Visual Studio 2022 or 2026 with C++ desktop tools' }
+          foreach ($tool in @('cl.exe', 'clang-cl.exe', 'lld-link.exe')) {
+            $found = (Get-Command $tool -ErrorAction SilentlyContinue).Source
+            if (-not $found) { throw "The native Core build requires $tool on PATH" }
+            Write-Host "$tool -> $found"
+          }
+      - name: Prepare a space-free clang-cl path
+        shell: pwsh
+        run: |
+          $clang = (Get-Command 'clang-cl.exe' -ErrorAction SilentlyContinue).Source
+          if (-not $clang) { throw 'The native Core build requires clang-cl.exe on PATH' }
+          $cygpath = 'C:\cygwin64\bin\cygpath.exe'
+          if (-not (Test-Path $cygpath)) { throw 'Cygwin cygpath.exe is required to resolve the compiler path' }
+          $short = (& $cygpath -m -s $clang).Trim()
+          Write-Host "clang-cl=$clang short=$short"
+          if ($short -match '\s') {
+            $link = 'C:\llvm'
+            if (-not (Test-Path $link)) {
+              $root = Split-Path (Split-Path $clang -Parent) -Parent
+              Write-Host "Creating the junction $link -> $root"
+              New-Item -ItemType Junction -Path $link -Target $root | Out-Null
+            }
+            "$link\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            $clang = Join-Path $link 'bin/clang-cl.exe'
+          }
+          foreach ($tool in @('clang-cl.exe', 'lld-link.exe')) {
+            if (-not (Test-Path (Join-Path (Split-Path $clang -Parent) $tool))) { throw "$tool is missing beside $clang" }
+          }
+          Write-Host "clang-cl: $clang"
+      - name: Prepare the pinned Windows Core tools
+        shell: pwsh
+        run: engine/native/bootstrap-windows.ps1 -CygwinDirectory 'C:\cygwin64'
+      - name: Report the runner environment
+        shell: pwsh
+        run: |
+          node -e "const os=require('os');console.log(JSON.stringify({cpus:os.availableParallelism(),memGiB:+(os.totalmem()/2**30).toFixed(1)}))"
+          Get-PSDrive C | Select-Object Used,Free
+          Write-Host "make=$env:LIBREOFFICE_KIT_MAKE visualStudio=$env:LIBREOFFICE_KIT_VISUAL_STUDIO pkgConfig=$env:PKG_CONFIG pythonForBuild=$env:PYTHON_FOR_BUILD"
+          & 'C:\cygwin64\bin\bash.exe' -c 'PATH=/usr/bin:/bin; for tool in autoconf automake perl python3 nasm gcc g++ make cygpath; do printf "%s -> %s\n" "$tool" "$(command -v $tool || echo MISSING)"; done'
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm verify:metadata
+      - name: Node headers and import library for the SDK prebuild
+        shell: bash
+        env:
+          SDK_ARCH: ${{ matrix.arch }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+          import { join, resolve } from 'node:path';
+          import { execFileSync } from 'node:child_process';
+          const version = process.versions.node;
+          const base = `https://nodejs.org/dist/v${version}`;
+          const directory = resolve('.build/frame-forwarding-node');
+          mkdirSync(directory, { recursive: true });
+          const download = async name => {
+            const response = await fetch(`${base}/${name}`, { signal: AbortSignal.timeout(120_000) });
+            assert(response.ok, `Node download failed: ${name}, HTTP ${response.status}`);
+            return Buffer.from(await response.arrayBuffer());
+          };
+          const checksums = (await download('SHASUMS256.txt')).toString('utf8').split(/\r?\n/);
+          const verified = async (name, destination) => {
+            const entries = checksums.filter(line => line.endsWith(`  ${name}`));
+            assert(entries.length === 1, `Missing or duplicate Node checksum: ${name}`);
+            const bytes = await download(name);
+            assert(createHash('sha256').update(bytes).digest('hex') === entries[0].slice(0, 64), `Node checksum mismatch: ${name}`);
+            writeFileSync(destination, bytes);
+          };
+          const headers = join(directory, 'headers.tar.gz');
+          await verified(`node-v${version}-headers.tar.gz`, headers);
+          execFileSync(join(process.env.SystemRoot, 'System32/tar.exe'), ['-xzf', headers, '-C', directory]);
+          appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_INCLUDE=${join(directory, `node-v${version}`, 'include/node')}\n`);
+          const library = join(directory, 'node.lib');
+          await verified(`win-${process.env.SDK_ARCH}/node.lib`, library);
+          appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_LIB=${library}\n`);
+          NODE
+      - name: Build the frame-forwarding SDK prebuild
+        run: node packages/frame-forwarding/scripts/build.mjs --arch ${{ matrix.arch }}
+      - name: Prepare the pinned Core source
+        run: node scripts/checkout-core.mjs
+      - name: Configure the ${{ matrix.platform }} Core
+        run: node scripts/build-native.mjs --platform ${{ matrix.platform }} ${{ matrix.cross }} --jobs 8 --configure-only
+      - name: Build the WebGPU dependency prefix
+        if: matrix.webgpu == 'true'
+        shell: pwsh
+        run: |
+          @'
+          const { buildWebGPU } = await import('./packages/frame-forwarding/scripts/build-webgpu.mjs');
+          const prefix = await buildWebGPU({ root: 'packages/frame-forwarding', arch: 'x64',
+            output: '.build/native-win32-x64/dsh-webgpu', cache: '.build/webgpu-cache', jobs: 8 });
+          const { readdirSync } = await import('node:fs');
+          console.log(JSON.stringify({ prefix, files: readdirSync(prefix).slice(0, 20) }, null, 2));
+          '@ | Out-File -Encoding utf8 .build/webgpu-probe.mjs
+          node .build/webgpu-probe.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  wasm:
+    name: probe wasm
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Report the runner environment
+        run: |
+          set -x
+          node -e "const os=require('os');console.log(JSON.stringify({cpus:os.availableParallelism(),memGiB:+(os.totalmem()/2**30).toFixed(1)}))"
+          df -h .
+          python3 --version; git --version; which bash tar xz
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm verify:metadata
+      - name: Prepare the pinned Core source and Emscripten SDK
+        run: node scripts/checkout-wasm.mjs
+      - name: Verify the pinned WASM recipe and toolchain
+        run: |
+          bash -c 'source .build/wasm/emsdk/emsdk_env.sh >/dev/null 2>&1; emcc --version | head -1'
+          node engine/wasm-source/build.mjs --stage verify
+          node engine/wasm-source/build.mjs --stage configure --jobs 4
