@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createConverterFactory } from '../src/index.ts'
 import type { ConverterFactory } from '../src/index.ts'
 import type { WorkerRequest } from '../src/worker.ts'
+import { pdfFixture } from './pdf-fixture.ts'
 
 const control = vi.hoisted(() => ({ queue: [] as FakeWorker[], waiting: [] as ((worker: FakeWorker) => void)[] }))
 class FakeWorker extends EventEmitter {
@@ -20,7 +21,7 @@ class FakeWorker extends EventEmitter {
   snapshot(generation: string): void { this.emit('message', { ok: true, snapshot: { generation, records: [], faces: [] } }) }
   finish(key: string): void {
     this.emit('message', { kind: 'font-cache', entries: [{ key, faces: [], codePoints: [65], emptyRequest: false }] })
-    this.emit('message', { ok: true, output: Buffer.from('%PDF-1.7 fixture'), missingFonts: [] })
+    this.emit('message', { ok: true, output: Buffer.from(pdfFixture()), missingFonts: [] })
   }
 }
 vi.mock('node:worker_threads', () => ({ Worker: class { constructor(...args: ConstructorParameters<typeof FakeWorker>) { return new FakeWorker(...args) } } }))

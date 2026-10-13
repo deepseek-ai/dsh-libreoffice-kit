@@ -97,6 +97,7 @@ export async function verifyFontCacheContent(createConverter, directory, expecte
           assert.equal(converted.backend, expectedBackend);
           const direct = await converter.renderImages(request);
           const pdf = await converter.renderImages({ inputPath: outputPath, outputDir: join(dirname(request.inputPath), `${extension}-pdf-images`), pages: [1], dpi: request.dpi });
+          assert.equal(converted.pageCount, pdf.pageCount, `${extension} conversion page count differs from PDFium`);
           const signature = { conversionMissingFonts: converted.missingFonts,
             direct: await rasterSignature(direct, expectedBackend, 'libreoffice'), pdf: await rasterSignature(pdf, expectedBackend, 'pdfium') };
           await writeFile(join(dirname(request.inputPath), `${extension}.cache.json`), `${JSON.stringify(signature, null, 2)}\n`);

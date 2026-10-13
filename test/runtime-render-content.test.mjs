@@ -129,6 +129,7 @@ test('cache qualification uses fresh disk readers and one warm converter, reject
         const record = { options, renders: 0, disposed: 0 };
         created.push(record);
         const missingFonts = changed === 'font-report' && index === 2 ? ['Changed font'] : [];
+        const pdfPages = changed === 'page-count' && index === 2 ? 3 : 2;
         return {
           backend: 'native',
           async render({ outputPath }) {
@@ -138,7 +139,7 @@ test('cache qualification uses fresh disk readers and one warm converter, reject
               await mkdir(options.fontMetadataCacheDirectory, { recursive: true });
               await writeFile(join(options.fontMetadataCacheDirectory, 'font-metadata.json'), '{}');
             }
-            return { backend: 'native', missingFonts };
+            return { backend: 'native', missingFonts, pageCount: pdfPages };
           },
           async renderImages(request) {
             await mkdir(request.outputDir);
@@ -146,7 +147,7 @@ test('cache qualification uses fresh disk readers and one warm converter, reject
             await writeFile(path, image([255, 255, 255, 255], (x, y) => changed === 'pixels' && index === 2 && x === 50 && y === 50
               ? [0, 0, 0, 255] : blocks(x, y)));
             const pdf = request.inputPath.endsWith('.pdf');
-            const pageCount = pdf ? changed === 'page-count' && index === 2 ? 3 : 2 : 1;
+            const pageCount = pdf ? pdfPages : 1;
             return { backend: 'native', rasterEngine: pdf ? 'pdfium' : 'libreoffice',
               source: 'saved', missingFonts, pageCount, images: [{ path, width: 100, height: 80 }] };
           },

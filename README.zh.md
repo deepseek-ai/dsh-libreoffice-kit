@@ -45,13 +45,13 @@ try {
     inputPath: '/private/work/document.docx',
     outputPath: '/private/work/document.pdf',
   });
-  console.log(result.backend, result.missingFonts);
+  console.log(result.backend, result.missingFonts, result.pageCount);
 } finally {
   await converter.dispose();
 }
 ```
 
-路径必须是绝对路径，目录由调用方私有管理，输出文件必须尚不存在。PDF 写入 `outputPath`，`render` 返回所选引擎和缺失字体名称。每次转换使用独立的原生进程或 Node Worker 及私有配置；同一转换器串行执行，取消和释放会等待引擎退出与清理完成。取消、错误和资源限制见 [Node API](packages/entry/README.zh.md)。
+路径必须是绝对路径，目录由调用方私有管理，输出文件必须尚不存在。PDF 写入 `outputPath`，`render` 返回所选引擎、缺失字体名称和 PDF 页数。每次转换使用独立的原生进程或 Node Worker 及私有配置；同一转换器串行执行，取消和释放会等待引擎退出与清理完成。取消、错误和资源限制见 [Node API](packages/entry/README.zh.md)。
 
 ## 原生编辑
 

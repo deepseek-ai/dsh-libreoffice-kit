@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { documentFixture } from './document-fixture.ts'
+import { pdfFixture } from './pdf-fixture.ts'
 import { resolveEngine } from '../src/engine.ts'
 import { ConversionError, createConverter } from '../src/index.ts'
 import type { Converter, ConverterOptions } from '../src/index.ts'
@@ -93,7 +94,8 @@ ${body}
   return { backend: 'native', root: directory, programDirectory: join(directory, 'program'), executable }
 }
 
-const writesPdf = "require('node:fs').writeFileSync(value('--output-path'), '%PDF-1.7 native fixture'); console.log(JSON.stringify({ ok: true }));"
+const pdfText = JSON.stringify(Buffer.from(pdfFixture()).toString('latin1'))
+const writesPdf = `require('node:fs').writeFileSync(value('--output-path'), Buffer.from(${pdfText}, 'latin1')); console.log(JSON.stringify({ ok: true }));`
 
 /** A WASM engine whose loader is a scripted CommonJS Emscripten factory. */
 async function wasmEngine(root: string, loaderBody: string): Promise<WasmEngine> {
@@ -121,7 +123,7 @@ const wasmWritesPdf = `module.exports = async function factory(overrides) {
     ccall(name, returnType, argTypes, args) {
       if (name === 'dsh_lok_initialize') return 1
       if (name === 'dsh_lok_document_load') return 2
-      if (name === 'dsh_lok_document_export') { files.set(String(args[2]).replace('file://', ''), new TextEncoder().encode('%PDF-1.7 wasm fixture')); return 1 }
+      if (name === 'dsh_lok_document_export') { files.set(String(args[2]).replace('file://', ''), new Uint8Array(Buffer.from(${pdfText}, 'latin1'))); return 1 }
       if (name === 'dsh_lok_error') return 0
       return 1
     },
@@ -156,7 +158,7 @@ describe('createConverter', () => {
     try {
       expect(converter.backend).toBe('native')
       const result = await converter.render({ inputPath, outputPath })
-      expect(result).toEqual({ backend: 'native', missingFonts: ['Unavailable Fixture Face'] })
+      expect(result).toEqual({ backend: 'native', missingFonts: ['Unavailable Fixture Face'], pageCount: 1 })
       expect((await readFile(outputPath)).subarray(0, 5).toString()).toBe('%PDF-')
       // Later renders reuse the worker's cached font faces, and each queued one waits for its slot.
       const queued = converter.render({ inputPath, outputPath: join(root, 'queued.pdf') })
@@ -172,7 +174,7 @@ describe('createConverter', () => {
     const converter = await converterFor(await wasmEngine(root, wasmWritesPdf), { fontDirectories: [fonts] })
     try {
       expect(converter.backend).toBe('wasm')
-      await expect(converter.render({ inputPath, outputPath })).resolves.toMatchObject({ backend: 'wasm' })
+      await expect(converter.render({ inputPath, outputPath })).resolves.toMatchObject({ backend: 'wasm', pageCount: 1 })
       expect((await readFile(outputPath)).subarray(0, 5).toString()).toBe('%PDF-')
     } finally { await converter.dispose() }
   })
@@ -245,6 +247,11 @@ describe('createConverter', () => {
     try {
       await expect(notPdf.render({ inputPath, outputPath })).rejects.toMatchObject({ code: 'invalid-output' })
     } finally { await notPdf.dispose() }
+    const truncated = await converterFor(await nativeEngine(join(root, 'truncated-pdf'), "require('node:fs').writeFileSync(value('--output-path'), '%PDF-1.7 truncated'); console.log(JSON.stringify({ ok: true }));"))
+    try {
+      await expect(truncated.render({ inputPath, outputPath })).rejects.toMatchObject({ code: 'invalid-output', message: expect.stringMatching(/readable page tree/) })
+      await expect(stat(outputPath)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally { await truncated.dispose() }
   })
 
   it('enforces the output byte limit on the returned PDF', async () => {

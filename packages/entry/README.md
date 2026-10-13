@@ -29,7 +29,7 @@ try {
     inputPath: '/private/work/document.docx',
     outputPath: '/private/work/document.pdf',
   });
-  console.log(result.backend, result.missingFonts);
+  console.log(result.backend, result.missingFonts, result.pageCount);
 } finally {
   await converter.dispose();
 }
@@ -43,7 +43,7 @@ Converters created through the compatibility `createConverter(options)` API tran
 
 For a long-lived service that wants one explicit lifecycle owner for concurrent conversion slots, create one `createConverterFactory(options)` and obtain converters through `factory.create()`. Those converters use a factory-private cache while retaining separate Workers, native helpers, profiles, and output ownership. Dispose the factory to stop and join every converter it created.
 
-`convert()` exports the format named by the output suffix, `recalculate()` refreshes spreadsheet formula results before saving, and `renderImages()` writes a fresh directory containing PNG tiles plus `manifest.json`. Office images are painted directly from one loaded model; PDF images use PDFium. The CLI exposes the same operations through `dsoffice capabilities|convert|recalculate|render`. Worksheet names are exact: a missing image-render selection rejects with `invalid-document`, and a missing CSV selection rejects with `failed`; neither leaves output behind. Recalculation applies to the entire workbook and rejects `--sheet`. A rejected selection leaves the converter available for subsequent operations.
+`convert()` exports the format named by the output suffix. PDF results from `render()` and `convert()` include `pageCount`, read from the written PDF's page tree; an output whose trailer, catalog, or page tree is unreadable rejects with `invalid-output` and is removed. `recalculate()` refreshes spreadsheet formula results before saving, and `renderImages()` writes a fresh directory containing PNG tiles plus `manifest.json`. Office images are painted directly from one loaded model; PDF images use PDFium. The CLI exposes the same operations through `dsoffice capabilities|convert|recalculate|render`. Worksheet names are exact: a missing image-render selection rejects with `invalid-document`, and a missing CSV selection rejects with `failed`; neither leaves output behind. Recalculation applies to the entire workbook and rejects `--sheet`. A rejected selection leaves the converter available for subsequent operations.
 
 ```sh
 npm exec -- dsoffice render --input report.docx --output-dir report-pages --pages 1

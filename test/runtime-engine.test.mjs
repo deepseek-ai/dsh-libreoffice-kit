@@ -53,6 +53,7 @@ test('real engine converts disk DOCX, XLSX, and PPTX, rejects unsafe inputs, and
     assert.equal((await readFile(outputPath)).subarray(0, 5).toString(), '%PDF-');
     assert.ok((await stat(outputPath)).size > 100);
     assert.ok(result.missingFonts.includes('Unavailable Test Font'));
+    assert.equal(result.pageCount, 1);
     const formats = { docx: { backend: result.backend, pdfBytes: (await stat(outputPath)).size } };
     for (const [extension, fixture] of [['xlsx', 'one-sheet.xlsx'], ['pptx', 'one-slide.pptx']]) {
       const input = join(root, `document.${extension}`);
@@ -64,6 +65,7 @@ test('real engine converts disk DOCX, XLSX, and PPTX, rejects unsafe inputs, and
       assert.equal(bytes.subarray(0, 5).toString('ascii'), '%PDF-', `${extension} output is not PDF`);
       assert.match(bytes.subarray(-2048).toString('latin1'), /%%EOF/, `${extension} PDF is incomplete`);
       assert.ok(bytes.length > 100, `${extension} PDF is empty`);
+      assert.equal(converted.pageCount, 1, `${extension} PDF page count`);
       formats[extension] = { backend: converted.backend, pdfBytes: bytes.length };
     }
     await assert.rejects(converter.render({ inputPath, outputPath }), error => error.code === 'EEXIST');
@@ -115,6 +117,8 @@ test('real engine converts a deterministic generated DOCX, PPTX, and XLSX corpus
         assert.equal(output.subarray(0, 5).toString('ascii'), '%PDF-');
         assert.match(output.subarray(-2048).toString('latin1'), /%%EOF/);
         assert.ok(output.length > 100);
+        const pages = await converter.renderImages({ inputPath: outputPath, outputDir: join(root, `${extension}-${seed}-pages`), pages: [1] });
+        assert.equal(result.pageCount, pages.pageCount, `${extension} seed ${seed} page count differs from PDFium`);
       }
     }
   } finally { await converter.dispose(); await rm(root, { recursive: true, force: true }); }

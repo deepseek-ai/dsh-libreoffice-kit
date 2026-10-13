@@ -45,13 +45,13 @@ try {
     inputPath: '/private/work/document.docx',
     outputPath: '/private/work/document.pdf',
   });
-  console.log(result.backend, result.missingFonts);
+  console.log(result.backend, result.missingFonts, result.pageCount);
 } finally {
   await converter.dispose();
 }
 ```
 
-Supply absolute paths in caller-owned private directories; the output must not already exist. The PDF is written to `outputPath`, and `render` returns the selected backend and missing-font names. Each render owns a fresh native process or Node worker and private profile. Renders on one converter are serialized; cancellation and disposal wait for engine exit and cleanup. See the [Node API](packages/entry/README.md) for cancellation, errors, and resource limits.
+Supply absolute paths in caller-owned private directories; the output must not already exist. The PDF is written to `outputPath`, and `render` returns the selected backend, missing-font names, and the PDF's page count. Each render owns a fresh native process or Node worker and private profile. Renders on one converter are serialized; cancellation and disposal wait for engine exit and cleanup. See the [Node API](packages/entry/README.md) for cancellation, errors, and resource limits.
 
 ## Native editing
 

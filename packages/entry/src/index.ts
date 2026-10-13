@@ -15,6 +15,7 @@ import { resolveOptions } from './options.ts'
 import { resolveEngine } from './engine.ts'
 import { ConversionError, failureCode } from './errors.ts'
 import { resolveConversion, validateOutput } from './operations.ts'
+import { pdfPageCount } from './pdf.ts'
 import type { ConversionRequest, ConversionSpec } from './operations.ts'
 export { CONVERSION_FORMATS } from './operations.ts'
 export type { ConversionRequest } from './operations.ts'
@@ -71,6 +72,8 @@ export interface RenderResult {
   readonly backend: 'native' | 'wasm'
   /** Declared OOXML families no installed font provides; binary formats return an empty list. */
   readonly missingFonts: string[]
+  /** Pages in the written PDF's page tree; present exactly when the output is PDF. */
+  readonly pageCount?: number
 }
 
 /** A converter serializes document operations; cancellation and disposal await process/worker exit. */
@@ -82,7 +85,7 @@ export interface Converter {
    * Rejects existing output paths; removes a newly created output on failure or cancellation.
    * @param request - Absolute paths. Input suffixes are listed in CONVERSION_FORMATS.
    * @param signal - Optional cancellation, including while queued.
-   * @returns Engine choice and missing declared font families.
+   * @returns Engine choice, missing declared font families, and the PDF page count.
    */
   render(request: { inputPath: string; outputPath: string }, signal?: AbortSignal): Promise<RenderResult>
   /** Render Office directly to PNG, or PDF through PDFium, in one fresh output directory.
@@ -90,7 +93,7 @@ export interface Converter {
    * Failure/cancellation removes the complete batch. The manifest describes one saved input snapshot.
    */
   renderImages(request: RenderImagesRequest, signal?: AbortSignal): Promise<RenderImagesResult>
-  /** Convert to the output extension; CSV requires a sheet for multi-sheet inputs. */
+  /** Convert to the output extension; CSV requires a sheet for multi-sheet inputs. PDF results include `pageCount`. */
   convert(request: ConversionRequest, signal?: AbortSignal): Promise<RenderResult>
   /**
    * Recalculate the entire workbook synchronously and save formulas with refreshed cached results.
@@ -320,12 +323,13 @@ function createConverterWith(resolvedOptions: ReturnType<typeof resolveOptions>,
         bytes = await readBounded(path, resolvedOptions.maxOutputBytes, stopped, 'output')
       }
       validateOutput(bytes, format)
+      const pageCount = format === 'pdf' ? pdfPageCount(bytes) : undefined
       await validateFontSnapshot(fonts)
       stopped.throwIfAborted()
       await output.writeFile(bytes)
       stopped.throwIfAborted()
       succeeded = true
-      return { backend: engine.backend, missingFonts: result.missingFonts }
+      return { backend: engine.backend, missingFonts: result.missingFonts, ...(pageCount === undefined ? {} : { pageCount }) }
     } catch (error) {
       failure = error
       throw error

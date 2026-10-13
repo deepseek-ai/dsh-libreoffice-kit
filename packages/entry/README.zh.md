@@ -29,7 +29,7 @@ try {
     inputPath: '/private/work/document.docx',
     outputPath: '/private/work/document.pdf',
   });
-  console.log(result.backend, result.missingFonts);
+  console.log(result.backend, result.missingFonts, result.pageCount);
 } finally {
   await converter.dispose();
 }
@@ -43,7 +43,7 @@ try {
 
 长驻服务如果需要为多个并发转换槽提供一个显式生命周期所有者，可创建 `createConverterFactory(options)`，再通过 `factory.create()` 建立转换器。这些转换器使用 factory 私有缓存，同时仍分别拥有 Worker、原生 helper、配置目录和输出。释放 factory 会停止并等待它创建的全部转换器。
 
-`convert()` 按输出后缀导出格式，`recalculate()` 在保存前刷新电子表格公式结果，`renderImages()` 在全新目录中写入 PNG tile 和 `manifest.json`。Office 图像直接从一次加载的模型绘制，PDF 使用 PDFium。CLI 通过 `dsoffice capabilities|convert|recalculate|render` 提供相同行为。工作表名称按精确名称匹配：图像渲染指定不存在的工作表时返回 `invalid-document`，CSV 导出返回 `failed`，两者均不保留输出。重算作用于整个工作簿并拒绝 `--sheet`。选择失败后仍可复用转换器。
+`convert()` 按输出后缀导出格式。`render()` 和 `convert()` 的 PDF 结果包含从输出 PDF 页面树读取的 `pageCount`；尾部、目录或页面树无法读取的输出返回 `invalid-output` 并被删除。`recalculate()` 在保存前刷新电子表格公式结果，`renderImages()` 在全新目录中写入 PNG tile 和 `manifest.json`。Office 图像直接从一次加载的模型绘制，PDF 使用 PDFium。CLI 通过 `dsoffice capabilities|convert|recalculate|render` 提供相同行为。工作表名称按精确名称匹配：图像渲染指定不存在的工作表时返回 `invalid-document`，CSV 导出返回 `failed`，两者均不保留输出。重算作用于整个工作簿并拒绝 `--sheet`。选择失败后仍可复用转换器。
 
 ```sh
 npm exec -- dsoffice render --input report.docx --output-dir report-pages --pages 1
