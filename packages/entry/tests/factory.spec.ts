@@ -14,8 +14,9 @@ vi.mock('../src/engine.ts', async importOriginal => ({
 
 const observations = vi.hoisted(() => [] as WorkerRequest[])
 const scans = vi.hoisted(() => ({ count: 0 }))
-vi.mock('node:worker_threads', () => ({
-  Worker: class extends EventEmitter {
+vi.mock('node:worker_threads', async () => {
+  const { pdfFixture } = await import('./pdf-fixture.ts')
+  return { Worker: class extends EventEmitter {
     stdout = { resume() {} }
     stderr = { resume() {} }
     constructor(entry: URL, options: { workerData: WorkerRequest }) {
@@ -37,12 +38,12 @@ vi.mock('node:worker_threads', () => ({
           codePoints: [65 + turn], emptyRequest: false,
           faces: [{ path: '/font.ttf', faceIndex: 0 }],
         }] })
-        this.emit('message', { ok: true, output: Buffer.from('%PDF-1.7 fixture'), missingFonts: [] })
+        this.emit('message', { ok: true, output: Buffer.from(pdfFixture()), missingFonts: [] })
       })
     }
     async terminate(): Promise<number> { return 0 }
-  },
-}))
+  } }
+})
 
 const roots: string[] = []
 afterEach(async () => {

@@ -207,9 +207,10 @@ jobs:
           const engine = JSON.parse(readFileSync(`packages/${target}/package.json`, 'utf8'));
           const adapter = JSON.parse(readFileSync('.release/built-exports/package.json', 'utf8'));
           const consumer = mkdtempSync(join(process.env.RUNNER_TEMP, 'worksheet-exports-'));
-          const dependencies = Object.entries(adapter.dependencies).map(([name, version]) => `${name}@${version}`);
+          const dependencies = Object.entries(adapter.dependencies);
+          if (process.platform === 'win32') dependencies.push(['koffi', adapter.optionalDependencies.koffi]);
           run(process.execPath, [npmCli(), 'install', '--prefix', consumer, '--ignore-scripts', '--no-audit', '--no-fund',
-            `${engine.name}@${engine.version}`, ...dependencies], { timeout: 300_000 });
+            `${engine.name}@${engine.version}`, ...dependencies.map(([name, version]) => `${name}@${version}`)], { timeout: 300_000 });
           const directory = join(consumer, 'node_modules/@deepseek-ai/libreoffice-kit');
           mkdirSync(directory, { recursive: true });
           cpSync('.release/built-exports/lib', join(directory, 'lib'), { recursive: true });

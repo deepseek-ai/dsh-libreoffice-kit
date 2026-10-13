@@ -17,8 +17,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 })
 
 const worker = vi.hoisted(() => ({ terminations: 0 }))
-vi.mock('node:worker_threads', () => ({
-  Worker: class extends EventEmitter {
+vi.mock('node:worker_threads', async () => {
+  const { pdfFixture } = await import('./pdf-fixture.ts')
+  return { Worker: class extends EventEmitter {
     stdout = { resume() {} }
     stderr = { resume() {} }
     snapshot: boolean
@@ -27,11 +28,11 @@ vi.mock('node:worker_threads', () => ({
       this.snapshot = entry.pathname.endsWith('/font-snapshot-worker.js')
       queueMicrotask(() => this.emit('message', this.snapshot
         ? { ok: true, snapshot: { faces: [], records: [], generation: 'empty' } }
-        : { ok: true, output: Buffer.from('%PDF-1.7 fixture'), missingFonts: [] }))
+        : { ok: true, output: Buffer.from(pdfFixture()), missingFonts: [] }))
     }
     async terminate(): Promise<number> { if (!this.snapshot) worker.terminations++; return 0 }
-  },
-}))
+  } }
+})
 
 const roots: string[] = []
 const converters: Converter[] = []
