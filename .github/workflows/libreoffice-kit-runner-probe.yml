@@ -1,12 +1,13 @@
 # TEMPORARY runner probe. Delete this file before merging the pull request.
 #
-# Round 3: round 2 showed that Cygwin ships pkg.m4 in the separate pkg-config package,
-# not in pkgconf, and that Core's wasm build needs gperf on the Linux host. This round
-# installs both and re-runs the Windows and WASM configure stages.
+# Round 4: round 3 confirmed the pkg.m4 fix (autoconf 2.73 runs after the Cygwin install)
+# and passed the WASM configure stage, but both Windows jobs died in this probe's own
+# PowerShell-to-bash report step. The report now writes a script file instead of passing
+# the text through -c, and the WASM job is dropped because it already passed.
 #
 # Re-run by changing the marker below and pushing: `on: push` with a path filter on this
 # file is the only trigger, because workflow_dispatch reads the default branch.
-# probe-marker: 3
+# probe-marker: 4
 name: LibreOffice Kit runner probe
 
 on:
@@ -87,18 +88,35 @@ jobs:
       - name: Report the Cygwin autoconf environment
         shell: pwsh
         run: |
-          & 'C:\cygwin64\bin\bash.exe' -c @'
+          # A here-string passed through -c mangles embedded double quotes on PowerShell's
+          # native argument path, so write the report to a file and run that.
+          $script = Join-Path $env:RUNNER_TEMP 'cygwin-report.sh'
+          @'
           PATH=/usr/bin:/bin
-          echo "--- pkg macros:"; ls -l /usr/share/aclocal/pkg.m4 2>&1 | head -2
-          echo "--- tools:"; for tool in autoconf aclocal automake m4 perl pkgconf gcc g++ make nasm; do printf "%s -> %s\n" "$tool" "$(command -v $tool || echo MISSING)"; done
-          echo "--- versions:"; autoconf --version | head -1; automake --version | head -1; m4 --version | head -1
-          echo "--- versioned autoconf binaries:"; ls /usr/bin/autoconf-* 2>&1 | head -5
-          echo "--- package database:"; ls -l /etc/setup/ 2>&1 | head -5
+          echo "--- pkg macros:"
+          ls -l /usr/share/aclocal/pkg.m4 2>&1 | head -2
+          echo "--- tools:"
+          for tool in autoconf aclocal automake m4 perl pkgconf gcc g++ make nasm; do
+            printf '%s -> %s\n' "$tool" "$(command -v $tool || echo MISSING)"
+          done
+          echo "--- versions:"
+          autoconf --version | head -1
+          automake --version | head -1
+          m4 --version | head -1
+          echo "--- versioned autoconf binaries:"
+          ls /usr/bin/autoconf-* 2>&1 | head -5
+          echo "--- package database:"
+          ls -l /etc/setup/ 2>&1 | head -5
           echo "--- minimal autoconf smoke test:"
-          rm -rf /tmp/acsmoke; mkdir -p /tmp/acsmoke; cd /tmp/acsmoke
+          rm -rf /tmp/acsmoke
+          mkdir -p /tmp/acsmoke
+          cd /tmp/acsmoke || exit 1
           printf 'AC_INIT([smoke],[1.0])\nAC_MSG_ERROR([expected smoke failure])\n' > configure.ac
-          autoconf && echo "SMOKE: configure generated" && grep -c "expected smoke failure" configure
-          '@
+          autoconf || exit 1
+          echo "SMOKE: configure generated"
+          grep -c 'expected smoke failure' configure
+          '@ | Out-File -Encoding ascii $script
+          & 'C:\cygwin64\bin\bash.exe' $script
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Ensure the MSVC ARM64 build tools
         if: matrix.arch == 'arm64'
@@ -168,28 +186,3 @@ jobs:
           '@ | Out-File -Encoding utf8 .build/webgpu-probe.mjs
           node .build/webgpu-probe.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-  wasm:
-    name: probe wasm configure
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Install the WASM build host tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends gperf bison flex libtool autoconf automake ninja-build
-      - run: pnpm install --ignore-scripts --frozen-lockfile
-      - run: pnpm verify:metadata
-      - name: Prepare the pinned Core source and Emscripten SDK
-        run: node scripts/checkout-wasm.mjs
-      - name: Configure the WASM Core
-        run: |
-          bash -c 'source .build/wasm/emsdk/emsdk_env.sh >/dev/null 2>&1; emcc --version | head -1'
-          node engine/wasm-source/build.mjs --stage configure --jobs 4
