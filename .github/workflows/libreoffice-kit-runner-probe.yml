@@ -1,14 +1,12 @@
 # TEMPORARY runner probe. Delete this file before merging the pull request.
 #
-# Round 2: macOS ARM64/x64 and the Emscripten toolchain passed round 1. Windows failed
-# because the Cygwin install carried no pkg-config macros (pkg.m4), so Core's autogen.sh
-# left PKG_PROG_PKG_CONFIG undefined and autoconf reported the cascading "undefined or
-# overquoted macro" errors. This round adds the pkgconf package and re-runs Core's
-# configure for both Windows targets plus the WASM configure stage.
+# Round 3: round 2 showed that Cygwin ships pkg.m4 in the separate pkg-config package,
+# not in pkgconf, and that Core's wasm build needs gperf on the Linux host. This round
+# installs both and re-runs the Windows and WASM configure stages.
 #
 # Re-run by changing the marker below and pushing: `on: push` with a path filter on this
 # file is the only trigger, because workflow_dispatch reads the default branch.
-# probe-marker: 2
+# probe-marker: 3
 name: LibreOffice Kit runner probe
 
 on:
@@ -66,7 +64,7 @@ jobs:
       - name: Install the Cygwin Core toolchain
         shell: pwsh
         env:
-          CYGWIN_PACKAGES: autoconf,automake,bison,flex,gawk,gcc-core,gcc-g++,gettext-devel,gperf,git,libtool,m4,make,nasm,patch,perl,pkgconf,python3,tar,unzip,wget,which,zip
+          CYGWIN_PACKAGES: autoconf,automake,bison,flex,gawk,gcc-core,gcc-g++,gettext-devel,gperf,git,libtool,m4,make,nasm,patch,perl,pkg-config,pkgconf,python3,tar,unzip,wget,which,zip
           CYGWIN_MIRROR: https://mirrors.kernel.org/sourceware/cygwin/
         run: |
           $root = 'C:\cygwin64'
@@ -83,8 +81,9 @@ jobs:
             Write-Host "Cygwin setup exited $($process.ExitCode) after $([int]((Get-Date) - $started).TotalSeconds)s"
             if ($process.ExitCode -ne 0) { throw "Cygwin setup failed with $($process.ExitCode)" }
           }
-          & "$root\bin\bash.exe" -c 'PATH=/usr/bin:/bin; test -f /usr/share/aclocal/pkg.m4 || exit 1; autoconf --version | head -1'
-          if ($LASTEXITCODE -ne 0) { throw 'Cygwin has no usable autoconf pkg-config macros' }
+          $check = & "$root\bin\bash.exe" -c 'PATH=/usr/bin:/bin; test -f /usr/share/aclocal/pkg.m4 && autoconf --version | head -1'
+          if ($LASTEXITCODE -ne 0 -or -not $check) { throw "Cygwin has no usable autoconf pkg-config macros: $check" }
+          Write-Host "Cygwin autoconf: $check"
       - name: Report the Cygwin autoconf environment
         shell: pwsh
         run: |
@@ -182,6 +181,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Install the WASM build host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gperf bison flex libtool autoconf automake ninja-build
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - run: pnpm verify:metadata
       - name: Prepare the pinned Core source and Emscripten SDK

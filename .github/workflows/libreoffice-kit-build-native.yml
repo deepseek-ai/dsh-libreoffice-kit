@@ -145,7 +145,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          CYGWIN_PACKAGES: autoconf,automake,bison,flex,gawk,gcc-core,gcc-g++,gettext-devel,gperf,git,libtool,m4,make,nasm,patch,perl,pkgconf,python3,tar,unzip,wget,which,zip
+          CYGWIN_PACKAGES: autoconf,automake,bison,flex,gawk,gcc-core,gcc-g++,gettext-devel,gperf,git,libtool,m4,make,nasm,patch,perl,pkg-config,pkgconf,python3,tar,unzip,wget,which,zip
           CYGWIN_MIRROR: https://mirrors.kernel.org/sourceware/cygwin/
         run: |
           $root = 'C:\cygwin64'
@@ -163,10 +163,11 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "Cygwin setup failed with $($process.ExitCode)" }
           }
           # Core's autogen.sh regenerates configure and needs the pkg-config macros
-          # (pkg.m4) that the pkgconf package installs; the pinned PKG_CONFIG executable
-          # only serves the build itself.
-          & "$root\bin\bash.exe" -c 'PATH=/usr/bin:/bin; test -f /usr/share/aclocal/pkg.m4 || exit 1; autoconf --version | head -1'
-          if ($LASTEXITCODE -ne 0) { throw 'Cygwin has no usable autoconf pkg-config macros' }
+          # (pkg.m4) that the pkg-config package installs; the pinned PKG_CONFIG
+          # executable only serves the build itself.
+          $check = & "$root\bin\bash.exe" -c 'PATH=/usr/bin:/bin; test -f /usr/share/aclocal/pkg.m4 && autoconf --version | head -1'
+          if ($LASTEXITCODE -ne 0 -or -not $check) { throw "Cygwin has no usable autoconf pkg-config macros: $check" }
+          Write-Host "Cygwin autoconf: $check"
       - name: Ensure the MSVC ARM64 build tools
         if: runner.os == 'Windows' && matrix.arch == 'arm64'
         shell: pwsh
@@ -331,6 +332,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Install the WASM build host tools
+        run: |
+          # Core's wasm build configures a BUILD platform that runs on this host and
+          # needs the code generators; the hosted image has no gperf.
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gperf bison flex libtool autoconf automake ninja-build
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - run: pnpm verify:metadata
       - name: Check the runner capacity
