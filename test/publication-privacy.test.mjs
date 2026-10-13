@@ -62,15 +62,17 @@ test('npm archives reject ownership, private files, duplicate paths and internal
 
 test('WASM data members are scanned with their resource identity and complete offsets', t => {
   const file = join(scratch(t), 'package.tgz');
-  const data = Buffer.from('Vendor=private-builder\n');
-  const metadata = { remote_package_size: data.length, files: [{ filename: '/instdir/program/versionrc', start: 0, end: data.length }] };
-  const put = () => writeFileSync(file, npmFixture({ name: 'fixture', version: '1.0.0' }, {
-    'package/assets/soffice.data': data, 'package/assets/soffice.data.js.metadata': JSON.stringify(metadata),
-  }));
-  put();
-  assert.throws(() => auditNpmArchive(file, options), /vendor.*versionrc/);
-  metadata.files[0].start = 1; put();
-  assert.throws(() => auditNpmArchive(file, options), /resource range/);
+  for (const prefix of ['dsoffice', 'soffice']) {
+    const data = Buffer.from('Vendor=private-builder\n');
+    const metadata = { remote_package_size: data.length, files: [{ filename: '/instdir/program/versionrc', start: 0, end: data.length }] };
+    const put = () => writeFileSync(file, npmFixture({ name: 'fixture', version: '1.0.0' }, {
+      [`package/assets/${prefix}.data`]: data, [`package/assets/${prefix}.data.js.metadata`]: JSON.stringify(metadata),
+    }));
+    put();
+    assert.throws(() => auditNpmArchive(file, options), /vendor.*versionrc/);
+    metadata.files[0].start = 1; put();
+    assert.throws(() => auditNpmArchive(file, options), /resource range/);
+  }
 });
 
 
@@ -83,8 +85,8 @@ test('compressed ZIP resources cannot hide paths or known credentials from the p
   assert.throws(() => auditNpmArchive(file, { ...options, secrets: [secret] }), /known credential/);
   const data = Buffer.from(zipSync({ 'content.xml': Buffer.from('/Users/private-builder/work') }, { level: 9 }));
   writeFileSync(file, npmFixture({ name: 'fixture', version: '1.0.0' }, {
-    'package/assets/soffice.data': data,
-    'package/assets/soffice.data.js.metadata': JSON.stringify({ remote_package_size: data.length, files: [{ filename: '/instdir/resource.bau', start: 0, end: data.length }] }),
+    'package/assets/dsoffice.data': data,
+    'package/assets/dsoffice.data.js.metadata': JSON.stringify({ remote_package_size: data.length, files: [{ filename: '/instdir/resource.bau', start: 0, end: data.length }] }),
   }));
   assert.throws(() => auditNpmArchive(file, options), /personal home path/);
 });

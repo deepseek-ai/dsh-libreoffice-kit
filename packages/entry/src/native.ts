@@ -85,7 +85,7 @@ export async function prepareNativeEngine(engine: NativeEngine, profile: string)
   const root = join(profile, 'engine')
   await symlink(engine.root, root, 'junction')
   try {
-    const executable = join(profile, 'libreoffice-kit.exe')
+    const executable = join(profile, 'dsoffice.exe')
     await copyFile(engine.executable, executable, constants.COPYFILE_EXCL)
     return { engine: { ...engine, root, executable, programDirectory: join(root, relative(engine.root, engine.programDirectory)) },
       release: () => unlink(root) }

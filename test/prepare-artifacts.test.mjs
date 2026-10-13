@@ -73,7 +73,7 @@ function fixture(t, platform = 'darwin-arm64') {
   writeFileSync(join(target, 'package.json'), JSON.stringify(manifest));
   writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest));
   const prebuild = { ...readJson(join(root, 'packages', platform, 'prebuilds.json')), status: 'built', files: {} };
-  if (platform !== 'wasm') prebuild.engine = { kind: 'native', executable: 'bin/libreoffice-kit', programDirectory: 'program' };
+  if (platform !== 'wasm') prebuild.engine = { kind: 'native', executable: 'bin/dsoffice', programDirectory: 'program' };
   const put = (path, bytes) => {
     mkdirSync(dirname(join(directory, path)), { recursive: true });
     writeFileSync(join(directory, path), bytes);
@@ -91,8 +91,8 @@ function fixture(t, platform = 'darwin-arm64') {
     binary.writeUInt32LE(0xfeedfacf, 0); binary.writeUInt32LE(0x0100000c, 4); binary.writeUInt32LE(2, 12);
     binary.writeUInt32LE(1, 16); binary.writeUInt32LE(72, 20); binary.writeUInt32LE(0x19, 32);
     binary.writeUInt32LE(72, 36); binary.writeBigUInt64LE(104n, 80); binary.writeUInt32LE(4, 92);
-    put('bin/libreoffice-kit', binary);
-    chmodSync(join(directory, 'bin/libreoffice-kit'), 0o755);
+    put('bin/dsoffice', binary);
+    chmodSync(join(directory, 'bin/dsoffice'), 0o755);
     put('program/resource', 'fixture');
   }
   put('licenses/MPL.txt', 'MPL-2.0 fixture');

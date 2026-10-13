@@ -47,7 +47,7 @@ export function rebuildNativeHelper({ platform = hostTarget(), core = join(root,
   const { prebuild } = verifyCoreReuse(directory, core, repo);
   const build = join(repo, '.build', `helper-${platform}`);
   mkdirSync(build, { recursive: true });
-  const executable = join(build, platform.startsWith('win32-') ? 'libreoffice-kit.exe' : 'libreoffice-kit');
+  const executable = join(build, platform.startsWith('win32-') ? 'dsoffice.exe' : 'dsoffice');
   const compilation = buildHelper({ platform, core, executable, cwd: build, repo });
   verifyNativeImage(executable, platform);
   copyFileSync(executable, join(directory, prebuild.engine.executable));

@@ -103,6 +103,22 @@ test('the release declares macOS and Windows on ARM64/x64, and WASM while other 
   verifyKitMetadata(packedAdapterManifest(manifest), true);
 });
 
+test('engine metadata rejects executable names outside the dsoffice family', () => {
+  for (const { manifest, prebuild } of packageMatrix()) {
+    const invalid = structuredClone(prebuild);
+    if (prebuild.platform === 'wasm') {
+      for (const field of ['loader', 'wasm', 'data', 'metadata']) {
+        const changed = structuredClone(prebuild);
+        changed.engine[field] = changed.engine[field].replace('dsoffice', 'soffice');
+        assert.throws(() => verifyEngineMetadata(manifest, changed), /WASM engine paths/);
+      }
+    } else {
+      invalid.engine.executable = invalid.engine.executable.replace('dsoffice', 'libreoffice-kit');
+      assert.throws(() => verifyEngineMetadata(manifest, invalid), /native engine paths/);
+    }
+  }
+});
+
 test('engine discovery ignores independent workspace packages and rejects a missing declared engine', (t) => {
   const repository = scratch(t);
   for (const { manifest, prebuild } of packageMatrix()) {
@@ -198,7 +214,7 @@ test('an unbuilt target cannot be packed even with valid metadata', (t) => {
   writeFileSync(join(dir, 'prebuilds.json'), JSON.stringify(unbuilt()));
   assert.throws(() => verifyEnginePackage(dir), /unbuilt target cannot be packed/);
   const fake = unbuilt();
-  fake.files['bin/libreoffice-kit'] = '0'.repeat(64);
+  fake.files['bin/dsoffice'] = '0'.repeat(64);
   assert.throws(() => verifyEngineMetadata(row.manifest, fake), /Unbuilt target must not claim/);
   // The fixture keeps the engine workspace where the adapter's relative manifest path resolves.
   const repo = join(dir, 'native/libreoffice');

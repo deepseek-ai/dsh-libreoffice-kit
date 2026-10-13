@@ -5,7 +5,7 @@
   "status": "unbuilt",
   "engine": {
     "kind": "native",
-    "executable": "bin/libreoffice-kit",
+    "executable": "bin/dsoffice",
     "programDirectory": "program"
   },
   "files": {},

@@ -179,7 +179,7 @@ if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
     'desktop/source/lib/producer-internal.h', 'desktop/source/lib/transport.h', 'desktop/source/lib/relay-transport.inc', 'desktop/source/lib/dsh_frame_forwarding_transport.cxx', 'desktop/source/lib/dsh_frame_forwarding_producer.cxx'], core);
 }
 run(make, ['build', `PARALLELISM=${parallelism}`], build, coreEnvironment);
-const executable = join(build, `libreoffice-kit${process.platform === 'win32' ? '.exe' : ''}`);
+const executable = join(build, `dsoffice${process.platform === 'win32' ? '.exe' : ''}`);
 const config = readFileSync(join(build, 'config_host.mk'), 'utf8');
 if (!/^export DISABLE_DYNLOADING=TRUE$/m.test(config)) throw new Error('Native engines require static Core linkage');
 const setting = name => {

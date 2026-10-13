@@ -143,7 +143,7 @@ it.each([false, true])('keeps long Windows engine paths reachable until exit (st
     }
     await Promise.race([closing.promise, finished])
     const profile = join(scratch(), 'profile')
-    expect(fixture.executable).toBe(join(profile, 'libreoffice-kit.exe'))
+    expect(fixture.executable).toBe(join(profile, 'dsoffice.exe'))
     expect(fixture.args[fixture.args.indexOf('--program-directory') + 1]).toBe(join(profile, 'engine', 'program'))
     expect(await readFile(fixture.executable, 'utf8')).toBe('helper fixture')
     expect(await readFile(join(profile, 'engine', 'program', 'resource'), 'utf8')).toBe('engine resource')
