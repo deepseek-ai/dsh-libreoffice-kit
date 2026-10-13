@@ -1,13 +1,12 @@
 # TEMPORARY runner probe. Delete this file before merging the pull request.
 #
-# Round 5: the pkg.m4 fix is confirmed (autoconf 2.73 runs after the Cygwin install) and
-# the WASM configure stage passed in round 3. Round 4 died in this probe's own report step
-# because the runner writes step scripts with CRLF, which bash rejects. The report step is
-# dropped: the configure step below is the check that matters.
+# Round 6: round 5 passed Core's configure for both Windows targets (including the ARM64
+# cross build) and failed only in this probe's WebGPU step, which imported a module path
+# relative to the script file instead of the workspace. Only win32-x64 remains.
 #
 # Re-run by changing the marker below and pushing: `on: push` with a path filter on this
 # file is the only trigger, because workflow_dispatch reads the default branch.
-# probe-marker: 5
+# probe-marker: 6
 name: LibreOffice Kit runner probe
 
 on:
@@ -31,11 +30,6 @@ jobs:
             cross: ''
             msvc: x64
             webgpu: 'true'
-          - platform: win32-arm64
-            arch: arm64
-            cross: '--cross'
-            msvc: amd64_arm64
-            webgpu: 'false'
     runs-on: blacksmith-8vcpu-windows-2025
     timeout-minutes: 150
     steps:
@@ -145,7 +139,7 @@ jobs:
         shell: pwsh
         run: |
           @'
-          const { buildWebGPU } = await import('./packages/frame-forwarding/scripts/build-webgpu.mjs');
+          const { buildWebGPU } = await import('../packages/frame-forwarding/scripts/build-webgpu.mjs');
           const prefix = await buildWebGPU({ root: 'packages/frame-forwarding', arch: 'x64',
             output: '.build/native-win32-x64/dsh-webgpu', cache: '.build/webgpu-cache', jobs: 8 });
           const { readdirSync } = await import('node:fs');
