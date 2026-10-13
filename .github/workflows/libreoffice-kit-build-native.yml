@@ -145,17 +145,28 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          CYGWIN_PACKAGES: autoconf,automake,bison,flex,gawk,gcc-core,gcc-g++,gettext-devel,gperf,git,libtool,m4,make,nasm,patch,perl,python3,tar,unzip,wget,which,zip
+          CYGWIN_PACKAGES: autoconf,automake,bison,flex,gawk,gcc-core,gcc-g++,gettext-devel,gperf,git,libtool,m4,make,nasm,patch,perl,pkgconf,python3,tar,unzip,wget,which,zip
           CYGWIN_MIRROR: https://mirrors.kernel.org/sourceware/cygwin/
         run: |
-          if (Test-Path 'C:\cygwin64\bin\bash.exe') { Write-Host 'Cygwin is already installed'; exit 0 }
-          $setup = Join-Path $env:RUNNER_TEMP 'cygwin-setup-x86_64.exe'
-          Invoke-WebRequest 'https://cygwin.com/setup-x86_64.exe' -OutFile $setup
-          $arguments = @('--quiet-mode', '--no-admin', '--no-shortcuts', '--root', 'C:\cygwin64', '--site', $env:CYGWIN_MIRROR, '--packages', $env:CYGWIN_PACKAGES)
-          Write-Host "Installing Cygwin packages: $($env:CYGWIN_PACKAGES)"
-          $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -NoNewWindow
-          if ($process.ExitCode -ne 0) { throw "Cygwin setup failed with $($process.ExitCode)" }
-          if (-not (Test-Path 'C:\cygwin64\bin\bash.exe')) { throw 'Cygwin setup produced no bash.exe' }
+          $root = 'C:\cygwin64'
+          if (-not (Test-Path "$root\bin\bash.exe")) {
+            $setup = Join-Path $env:RUNNER_TEMP 'cygwin-setup-x86_64.exe'
+            Invoke-WebRequest 'https://cygwin.com/setup-x86_64.exe' -OutFile $setup
+            # Setup caches downloads in the current directory by default, which would leave
+            # a mirror-URL directory inside the workspace.
+            $cache = Join-Path $env:RUNNER_TEMP 'cygwin-packages'
+            New-Item -ItemType Directory -Force -Path $cache | Out-Null
+            $arguments = @('--quiet-mode', '--no-admin', '--no-shortcuts', '--root', $root,
+              '--local-package-dir', $cache, '--site', $env:CYGWIN_MIRROR, '--packages', $env:CYGWIN_PACKAGES)
+            Write-Host "Installing Cygwin packages: $($env:CYGWIN_PACKAGES)"
+            $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -NoNewWindow
+            if ($process.ExitCode -ne 0) { throw "Cygwin setup failed with $($process.ExitCode)" }
+          }
+          # Core's autogen.sh regenerates configure and needs the pkg-config macros
+          # (pkg.m4) that the pkgconf package installs; the pinned PKG_CONFIG executable
+          # only serves the build itself.
+          & "$root\bin\bash.exe" -c 'PATH=/usr/bin:/bin; test -f /usr/share/aclocal/pkg.m4 || exit 1; autoconf --version | head -1'
+          if ($LASTEXITCODE -ne 0) { throw 'Cygwin has no usable autoconf pkg-config macros' }
       - name: Ensure the MSVC ARM64 build tools
         if: runner.os == 'Windows' && matrix.arch == 'arm64'
         shell: pwsh
