@@ -129,6 +129,9 @@ The recorded local macOS ARM64 check installed the same candidate offline with n
 See [Building and qualifying engines](docs/building.md) for platform prerequisites,
 caller-selected paths, explicit parallelism, and package qualification. Use the
 source and toolchain versions pinned in the checkout being built.
+`.github/workflows/libreoffice-kit-build-native.yml` compiles every declared engine on
+hosted runners, and `.github/workflows/libreoffice-kit-candidate.yml` assembles and
+uploads the qualification candidate from those artifacts.
 
 ## Development
 

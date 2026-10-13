@@ -1,0 +1,246 @@
+# Assemble and upload a qualification candidate from the payloads of one successful
+# LibreOffice Kit build native run.
+#
+# This workflow compiles nothing: it imports the staged engines and SDK prebuilds from
+# that run, verifies them against the tagged source, packs the engine family and the Node
+# adapter, and creates the GitHub Release the host qualification expects. Runtime
+# qualification stays on matching target hardware: dispatch LibreOffice Kit checks with
+# `candidate_tag` afterwards, then attach the receipts with `pnpm release:publish`.
+#
+# The tag must already exist and is never moved or replaced. Create it with, for example:
+#   git fetch origin
+#   git tag -a libreoffice-kit-v0.2.1-alpha1 -m "LibreOffice Kit 0.2.1-alpha1" <commit>
+#   git push origin libreoffice-kit-v0.2.1-alpha1
+name: LibreOffice Kit candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag to record, for example libreoffice-kit-v0.2.1-alpha1 or its +candidate.1 revision
+        type: string
+        required: true
+      pull_request:
+        description: Open same-repository pull request number when the tagged commit is its head
+        type: string
+        default: ''
+      build_run:
+        description: Run ID of the successful engine build; empty selects the newest successful run for the tagged commit
+        type: string
+        default: ''
+
+concurrency:
+  group: libreoffice-kit-candidate
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Resolve the tagged source and its engine build
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
+      run: ${{ steps.build.outputs.run }}
+      url: ${{ steps.build.outputs.url }}
+      native-runs: ${{ steps.build.outputs.native-runs }}
+      prerelease: ${{ steps.build.outputs.prerelease }}
+    steps:
+      - name: Check out the dispatch policy
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - name: Verify the tagged source and reject a published version
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+        run: |
+          if [ -n "$PULL_REQUEST" ]; then
+            node scripts/release-source-tag.mjs "$RELEASE_TAG" --pull-request "$PULL_REQUEST" --require-unpublished
+          else
+            node scripts/release-source-tag.mjs "$RELEASE_TAG" --require-unpublished
+          fi
+      - name: Reject an existing release for the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "::error::Release $RELEASE_TAG already exists. Existing assets are never replaced; tag a new version or a new candidate revision."
+            exit 1
+          fi
+      - name: Select the successful engine build run
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+          SOURCE_VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync } from 'node:fs';
+          import { githubMatrix } from './scripts/github-matrix.mjs';
+
+          const workflow = '.github/workflows/libreoffice-kit-build-native.yml';
+          const repository = process.env.GITHUB_REPOSITORY;
+          const commit = process.env.SOURCE_COMMIT;
+          const gh = (...args) => JSON.parse(execFileSync('gh', args, { encoding: 'utf8' }));
+          let id = process.env.BUILD_RUN;
+          if (!id) {
+            const runs = gh('run', 'list', '--repo', repository, '--workflow', workflow.split('/').pop(),
+              '--commit', commit, '--status', 'success', '--limit', '1', '--json', 'databaseId');
+            assert(runs.length === 1,
+              `No successful ${workflow} run records commit ${commit}; dispatch LibreOffice Kit build native for that commit first`);
+            id = String(runs[0].databaseId);
+          }
+          assert(/^[1-9][0-9]*$/.test(id), 'The engine build run ID must be a positive integer');
+          const run = gh('api', `repos/${repository}/actions/runs/${id}`);
+          assert(run.repository?.full_name === repository, 'The engine build run belongs to another repository');
+          assert(run.path === workflow, `The engine build run is not a ${workflow} run`);
+          assert(run.status === 'completed' && run.conclusion === 'success', 'The engine build run has not completed successfully');
+          assert(run.head_sha === commit, 'The engine build run records a different commit than the tag');
+          const artifacts = [];
+          for (let page = 1; ; page += 1) {
+            const response = gh('api', `repos/${repository}/actions/runs/${id}/artifacts?per_page=100&page=${page}`);
+            artifacts.push(...response.artifacts);
+            if (response.artifacts.length === 0 || artifacts.length >= response.total_count) break;
+          }
+          const declared = githubMatrix(['--released-only']).include.map(row => row.platform);
+          const expected = [...declared.map(platform => `core-payload-${platform}`),
+            ...declared.filter(platform => platform !== 'wasm').map(platform => `sdk-prebuild-${platform}`)];
+          for (const name of expected) {
+            const found = artifacts.filter(artifact => artifact.name === name);
+            assert(found.length === 1, `The engine build run has no ${name} artifact`);
+            assert(found[0].expired === false, `The ${name} artifact has expired`);
+          }
+          const native = Object.fromEntries(declared.filter(platform => platform !== 'wasm').map(platform => [platform, id]));
+          appendFileSync(process.env.GITHUB_OUTPUT, [
+            `run=${id}`,
+            `url=${run.html_url}`,
+            `native-runs=${JSON.stringify(native)}`,
+            `prerelease=${process.env.SOURCE_VERSION.includes('-')}`,
+            '',
+          ].join('\n'));
+          console.log(JSON.stringify({ run: id, url: run.html_url, commit, artifacts: expected }, null, 2));
+          NODE
+
+  assemble:
+    name: Pack and upload the qualification candidate
+    needs: verify
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: read
+    env:
+      CANDIDATE_COMMIT: ${{ needs.verify.outputs.commit }}
+      CANDIDATE_VERSION: ${{ needs.verify.outputs.version }}
+      CANDIDATE_TAG: ${{ inputs.release_tag }}
+      BUILD_RUN: ${{ needs.verify.outputs.run }}
+      BUILD_RUN_URL: ${{ needs.verify.outputs.url }}
+    steps:
+      - name: Check out the verified source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - name: Import the native engine payloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_RUNS: ${{ needs.verify.outputs.native-runs }}
+        run: node scripts/import-qualified-native.mjs
+      - name: Import the WASM payload and the SDK prebuilds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p .release/native-payload
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name core-payload-wasm --dir .release/native-payload
+          tar -xzf .release/native-payload/core-payload-wasm.tar.gz
+          for platform in darwin-arm64 darwin-x64 win32-arm64 win32-x64; do
+            gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name "sdk-prebuild-$platform" --dir "packages/frame-forwarding/prebuilds/$platform"
+          done
+      - name: Verify the imported payloads against this checkout
+        run: node scripts/prepare-artifacts.mjs --verify node24-macos-arm64,node24-macos-x64,node24-win-arm64,node24-win-x64
+      - name: Pack the engine family
+        run: |
+          export GITHUB_SHA="$CANDIDATE_COMMIT"
+          export LIBREOFFICE_KIT_RELEASE_TAG="$CANDIDATE_TAG"
+          pnpm release:pack .release/candidate
+      - name: Pack the Node adapter
+        run: |
+          export GITHUB_SHA="$CANDIDATE_COMMIT"
+          pnpm run build:adapter --pack .release/candidate
+      - name: Archive the offline dependency closure
+        run: tar -czf .release/candidate/dependencies.tar.gz -C .release/candidate dependencies
+      - name: Check the candidate asset set against its manifest
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readdirSync, readFileSync } from 'node:fs';
+          const directory = '.release/candidate';
+          const release = JSON.parse(readFileSync(`${directory}/release.json`, 'utf8'));
+          const expected = new Set([...release.packages.filter(record => !record.registry).map(record => record.file),
+            'release.json', 'dependencies.tar.gz']);
+          const present = new Set(readdirSync(directory).filter(name => name !== 'dependencies'));
+          const missing = [...expected].filter(name => !present.has(name));
+          const extra = [...present].filter(name => !expected.has(name));
+          assert(missing.length === 0, `Missing candidate asset: ${missing[0]}`);
+          assert(extra.length === 0, `Unexpected candidate file: ${extra[0]}`);
+          console.log(JSON.stringify([...expected].sort(), null, 2));
+          NODE
+      - name: Describe the candidate
+        run: |
+          cat > .release/candidate-notes.md <<EOF
+          Qualification candidate for LibreOffice Kit $CANDIDATE_VERSION, compiled by [engine build run $BUILD_RUN]($BUILD_RUN_URL).
+
+          The engine archives and the Node adapter are attached exactly as built. No host qualification is recorded in this release: dispatch **LibreOffice Kit checks** with \`candidate_tag=$CANDIDATE_TAG\` on matching target hardware, then attach the receipts with \`pnpm release:publish\`.
+          EOF
+          cat .release/candidate-notes.md
+      - name: Upload the candidate to its release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          candidate=.release/candidate
+          args=()
+          if [ "$PRERELEASE" = 'true' ]; then args+=(--prerelease); fi
+          gh release create "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "LibreOffice Kit $CANDIDATE_VERSION candidate" \
+            --notes-file .release/candidate-notes.md \
+            ${args[@]+"${args[@]}"} \
+            "$candidate"/deepseek-ai-libreoffice-kit-*.tar.xz \
+            "$candidate"/deepseek-ai-libreoffice-kit-*.tgz \
+            "$candidate"/release.json \
+            "$candidate"/dependencies.tar.gz
+      - name: Report the uploaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "### Candidate $CANDIDATE_TAG"
+            echo
+            gh release view "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \
+              --jq '"Release: \(.url)", "", (.assets[] | "- \(.name) (\(.size) bytes)")'
+            echo
+            echo "Next: dispatch **LibreOffice Kit checks** with \`candidate_tag=$CANDIDATE_TAG\` from master or the exact candidate pull request, then run \`pnpm release:publish\`."
+          } >> "$GITHUB_STEP_SUMMARY"
