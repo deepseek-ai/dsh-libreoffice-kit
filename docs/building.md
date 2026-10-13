@@ -67,8 +67,17 @@ this workflow.
 
 `libreoffice-kit-candidate.yml` imports those artifacts from one successful build run,
 verifies every payload against the tagged source, packs the engine family and the Node
-adapter, and creates the GitHub Release. Dispatch it from `master`, not from the release
-tag, and pass a tag that already exists:
+adapter, and creates the GitHub Release. Dispatch it from `master`, or from the exact
+candidate pull request head, with the tag it should record:
+
+```sh
+gh workflow run libreoffice-kit-candidate.yml --repo deepseek-harness/libreoffice-kit \
+  --ref master -f release_tag=libreoffice-kit-v0.2.1-alpha1
+```
+
+A tag that does not exist yet is created at the commit of the selected build run; an
+existing tag is never moved. Create the tag first when its commit must be recorded before
+the candidate is assembled:
 
 ```sh
 git fetch origin
@@ -76,12 +85,13 @@ git tag -a libreoffice-kit-v0.2.1-alpha1 -m "LibreOffice Kit 0.2.1-alpha1" <comm
 git push origin libreoffice-kit-v0.2.1-alpha1
 ```
 
-The tagged commit must belong to `master`, or be the exact head of one open
-same-repository pull request for a prerelease. The workflow rejects a tag that already has
-a release and never replaces existing assets; tag a new version or a new candidate
-revision instead. It selects the newest successful build run for the tagged commit, or the
-run named by its `build_run` input, and requires that run to record the same commit. Build
-artifacts expire, so assemble the candidate while the run's artifacts are still available.
+That commit must belong to `master`, or be the exact head of one open same-repository pull
+request for a prerelease. The workflow selects the newest successful build run for the
+recorded commit, or the run named by its `build_run` input, and requires the tag, that run
+and every payload to record the same commit. It rejects a tag whose release already exists
+and never replaces existing assets; rebuild a candidate under a new version or a new
+`+candidate.<n>` revision tag. Build artifacts expire, so assemble the candidate while the
+run's artifacts are still available.
 
 Qualification is unchanged: dispatch **LibreOffice Kit checks** with `candidate_tag` on
 the matching hosts and attach the receipts with `pnpm release:publish`.

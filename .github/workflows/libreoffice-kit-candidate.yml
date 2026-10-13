@@ -7,17 +7,17 @@
 # qualification stays on matching target hardware: dispatch LibreOffice Kit checks with
 # `candidate_tag` afterwards, then attach the receipts with `pnpm release:publish`.
 #
-# The tag must already exist and is never moved or replaced. Create it with, for example:
-#   git fetch origin
-#   git tag -a libreoffice-kit-v0.2.1-alpha1 -m "LibreOffice Kit 0.2.1-alpha1" <commit>
-#   git push origin libreoffice-kit-v0.2.1-alpha1
+# `release_tag` names an existing tag, or a tag this workflow creates at the engine build
+# commit when it does not exist yet. An existing tag is never moved and an existing
+# release is never replaced, so a rebuilt candidate needs a new version or a new
+# `+candidate.<n>` revision tag.
 name: LibreOffice Kit candidate
 
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing tag to record, for example libreoffice-kit-v0.2.1-alpha1 or its +candidate.1 revision
+        description: Tag to record, for example libreoffice-kit-v0.2.1-alpha1 or its +candidate.1 revision; created when missing
         type: string
         required: true
       pull_request:
@@ -39,16 +39,16 @@ jobs:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write
       actions: read
       pull-requests: read
     outputs:
       commit: ${{ steps.source.outputs.commit }}
       version: ${{ steps.source.outputs.version }}
+      source: ${{ steps.source.outputs.source }}
       run: ${{ steps.build.outputs.run }}
       url: ${{ steps.build.outputs.url }}
       native-runs: ${{ steps.build.outputs.native-runs }}
-      prerelease: ${{ steps.build.outputs.prerelease }}
     steps:
       - name: Check out the dispatch policy
         uses: actions/checkout@v4
@@ -59,34 +59,38 @@ jobs:
         with:
           node-version: 24
       - run: pnpm install --ignore-scripts --frozen-lockfile
-      - name: Verify the tagged source and reject a published version
-        id: source
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          PULL_REQUEST: ${{ inputs.pull_request }}
-        run: |
-          if [ -n "$PULL_REQUEST" ]; then
-            node scripts/release-source-tag.mjs "$RELEASE_TAG" --pull-request "$PULL_REQUEST" --require-unpublished
-          else
-            node scripts/release-source-tag.mjs "$RELEASE_TAG" --require-unpublished
-          fi
-      - name: Reject an existing release for the tag
+      - name: Resolve the release tag
+        id: tag
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > /dev/null 2>&1; then
-            echo "::error::Release $RELEASE_TAG already exists. Existing assets are never replaced; tag a new version or a new candidate revision."
-            exit 1
-          fi
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync } from 'node:fs';
+          import { sourceRepository } from './scripts/platform-matrix.mjs';
+
+          assert(process.env.GITHUB_REPOSITORY === sourceRepository, 'This workflow only records releases in its own repository');
+          const repository = process.env.GITHUB_REPOSITORY;
+          const tag = process.env.RELEASE_TAG;
+          const read = path => {
+            try {
+              return JSON.parse(execFileSync('gh', ['api', `repos/${repository}/${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+            } catch { return undefined; }
+          };
+          const object = read(`git/ref/tags/${tag}`)?.object;
+          const commit = object === undefined ? '' : (object.type === 'tag' ? read(`git/tags/${object.sha}`)?.object?.sha : object.sha);
+          assert(commit === '' || /^[a-f0-9]{40}$/.test(commit), 'The release tag does not identify a commit');
+          appendFileSync(process.env.GITHUB_OUTPUT, `commit=${commit}\ncreated=${commit === ''}\n`);
+          console.log(JSON.stringify({ tag, commit: commit || null, created: commit === '' }, null, 2));
+          NODE
       - name: Select the successful engine build run
         id: build
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN: ${{ inputs.build_run }}
-          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
-          SOURCE_VERSION: ${{ steps.source.outputs.version }}
+          TAG_COMMIT: ${{ steps.tag.outputs.commit }}
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
@@ -96,14 +100,21 @@ jobs:
 
           const workflow = '.github/workflows/libreoffice-kit-build-native.yml';
           const repository = process.env.GITHUB_REPOSITORY;
-          const commit = process.env.SOURCE_COMMIT;
+          // A missing tag selects the build of the dispatched commit; that run's commit
+          // then becomes the tag target inside the verified source.
+          const selector = process.env.TAG_COMMIT || process.env.GITHUB_SHA;
           const gh = (...args) => JSON.parse(execFileSync('gh', args, { encoding: 'utf8' }));
           let id = process.env.BUILD_RUN;
           if (!id) {
-            const runs = gh('run', 'list', '--repo', repository, '--workflow', workflow.split('/').pop(),
-              '--commit', commit, '--status', 'success', '--limit', '1', '--json', 'databaseId');
+            let runs;
+            try {
+              runs = gh('run', 'list', '--repo', repository, '--workflow', workflow.split('/').pop(),
+                '--commit', selector, '--status', 'success', '--limit', '1', '--json', 'databaseId');
+            } catch (error) {
+              throw new Error(`Cannot list ${workflow} runs for ${selector}: ${(error.stderr ?? '').toString().trim().split('\n')[0] || error.message}`);
+            }
             assert(runs.length === 1,
-              `No successful ${workflow} run records commit ${commit}; dispatch LibreOffice Kit build native for that commit first`);
+              `No successful ${workflow} run records commit ${selector}; dispatch LibreOffice Kit build native for that commit first`);
             id = String(runs[0].databaseId);
           }
           assert(/^[1-9][0-9]*$/.test(id), 'The engine build run ID must be a positive integer');
@@ -111,7 +122,7 @@ jobs:
           assert(run.repository?.full_name === repository, 'The engine build run belongs to another repository');
           assert(run.path === workflow, `The engine build run is not a ${workflow} run`);
           assert(run.status === 'completed' && run.conclusion === 'success', 'The engine build run has not completed successfully');
-          assert(run.head_sha === commit, 'The engine build run records a different commit than the tag');
+          assert(run.head_sha === selector, 'The engine build run records a different commit than the tag');
           const artifacts = [];
           for (let page = 1; ; page += 1) {
             const response = gh('api', `repos/${repository}/actions/runs/${id}/artifacts?per_page=100&page=${page}`);
@@ -129,13 +140,52 @@ jobs:
           const native = Object.fromEntries(declared.filter(platform => platform !== 'wasm').map(platform => [platform, id]));
           appendFileSync(process.env.GITHUB_OUTPUT, [
             `run=${id}`,
+            `head-sha=${run.head_sha}`,
             `url=${run.html_url}`,
             `native-runs=${JSON.stringify(native)}`,
-            `prerelease=${process.env.SOURCE_VERSION.includes('-')}`,
             '',
           ].join('\n'));
-          console.log(JSON.stringify({ run: id, url: run.html_url, commit, artifacts: expected }, null, 2));
+          console.log(JSON.stringify({ run: id, url: run.html_url, commit: run.head_sha, artifacts: expected }, null, 2));
           NODE
+      - name: Create the missing release tag
+        if: steps.tag.outputs.created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          HEAD_SHA: ${{ steps.build.outputs.head-sha }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$HEAD_SHA"
+          echo "Created refs/tags/$RELEASE_TAG at $HEAD_SHA"
+      - name: Verify the tagged source and reject a published version
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+        run: |
+          if [ -n "$PULL_REQUEST" ]; then
+            node scripts/release-source-tag.mjs "$RELEASE_TAG" --pull-request "$PULL_REQUEST" --require-unpublished
+          else
+            node scripts/release-source-tag.mjs "$RELEASE_TAG" --require-unpublished
+          fi
+      - name: Require one commit for the tag and the build run
+        env:
+          TAG_COMMIT: ${{ steps.source.outputs.commit }}
+          RUN_COMMIT: ${{ steps.build.outputs.head-sha }}
+        run: |
+          if [ "$TAG_COMMIT" != "$RUN_COMMIT" ]; then
+            echo "::error::The tag records $TAG_COMMIT but the engine build run records $RUN_COMMIT"
+            exit 1
+          fi
+      - name: Reject an existing release for the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "::error::Release $RELEASE_TAG already exists. Existing assets are never replaced; tag a new version or a new candidate revision."
+            exit 1
+          fi
 
   assemble:
     name: Pack and upload the qualification candidate
@@ -148,6 +198,7 @@ jobs:
     env:
       CANDIDATE_COMMIT: ${{ needs.verify.outputs.commit }}
       CANDIDATE_VERSION: ${{ needs.verify.outputs.version }}
+      CANDIDATE_SOURCE: ${{ needs.verify.outputs.source }}
       CANDIDATE_TAG: ${{ inputs.release_tag }}
       BUILD_RUN: ${{ needs.verify.outputs.run }}
       BUILD_RUN_URL: ${{ needs.verify.outputs.url }}
@@ -209,23 +260,29 @@ jobs:
           NODE
       - name: Describe the candidate
         run: |
-          cat > .release/candidate-notes.md <<EOF
-          Qualification candidate for LibreOffice Kit $CANDIDATE_VERSION, compiled by [engine build run $BUILD_RUN]($BUILD_RUN_URL).
-
-          The engine archives and the Node adapter are attached exactly as built. No host qualification is recorded in this release: dispatch **LibreOffice Kit checks** with \`candidate_tag=$CANDIDATE_TAG\` on matching target hardware, then attach the receipts with \`pnpm release:publish\`.
-          EOF
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          const source = JSON.parse(process.env.CANDIDATE_SOURCE);
+          const origin = source.pullRequest ? `pull request #${source.pullRequest}` : 'master';
+          writeFileSync('.release/candidate-notes.md', [
+            `Source: \`${source.commit}\` on ${origin}.`,
+            '',
+            `The engine archives and the Node adapter are attached exactly as compiled by [build run ${process.env.BUILD_RUN}](${process.env.BUILD_RUN_URL}).`,
+            `Uploaded candidate qualification is pending; npm staging has not been dispatched. Dispatch **LibreOffice Kit checks** with \`candidate_tag=${process.env.CANDIDATE_TAG}\` on the matching hosts before publication.`,
+            '',
+          ].join('\n'));
+          NODE
           cat .release/candidate-notes.md
       - name: Upload the candidate to its release
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
           set -euo pipefail
           candidate=.release/candidate
           args=()
-          if [ "$PRERELEASE" = 'true' ]; then args+=(--prerelease); fi
+          case "$CANDIDATE_VERSION" in *-*) args+=(--prerelease) ;; esac
           gh release create "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "LibreOffice Kit $CANDIDATE_VERSION candidate" \
+            --title "LibreOffice Kit $CANDIDATE_VERSION qualification candidate" \
             --notes-file .release/candidate-notes.md \
             ${args[@]+"${args[@]}"} \
             "$candidate"/deepseek-ai-libreoffice-kit-*.tar.xz \
