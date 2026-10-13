@@ -130,7 +130,7 @@ test('native host receipts require installed WASM fallback conversion and visibl
 });
 
 test('publication preserves immutable candidate revision tags with the same npm version', t => {
-  const { directory, env, release, evidence, save } = fixture(t);
+  const { directory, env, release, evidence, save } = fixture(t, releaseTargets([]), '0.2.0-alpha7');
   const source = releaseSource(release.version, env.GITHUB_SHA, undefined, `${release.source.tag}+candidate.2`);
   release.source = source;
   save('release.json', release);
@@ -511,7 +511,7 @@ test('native SDK qualification requires installed communication, lifecycle and t
 });
 
 test('each host qualification retains the candidate PR identity', t => {
-  const { directory, env, evidence, save } = fixture(t);
+  const { directory, env, evidence, save } = fixture(t, releaseTargets([]), '0.2.0-alpha7');
   evidence.platforms[0].source = { ...evidence.source, pullRequest: 73 };
   save('verification.json', evidence);
   assert.throws(() => validatePublication(directory, env), /different release PR/);
