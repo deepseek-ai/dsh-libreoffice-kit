@@ -25,7 +25,7 @@ test('engine streaming skips unchanged frames without losing pending changes', {
       '/DNAPI_VERSION=8', '/DNODE_GYP_MODULE_NAME=dsh_frame_forwarding', '/LD', ...sources, 'src/win-delay-load.cc',
       `/Fo${temporary}/`, '/link', '/DELAYLOAD:node.exe', 'delayimp.lib', `/OUT:${library}`,
       process.env.DSH_NODE_LIB, 'd3d11.lib', 'dxgi.lib', 'advapi32.lib', 'bcrypt.lib', 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'ole32.lib', 'windowscodecs.lib']
-    : ['-std=c++17', '-O2', '-fPIC', '-Iinclude', '-Isrc', `-I${nodeInclude}`, '-DNAPI_VERSION=8',
+    : ['-arch', process.arch === 'x64' ? 'x86_64' : 'arm64', '-std=c++17', '-O2', '-fPIC', '-Iinclude', '-Isrc', `-I${nodeInclude}`, '-DNAPI_VERSION=8',
       '-DNODE_GYP_MODULE_NAME=dsh_frame_forwarding', '-shared', '-undefined', 'dynamic_lookup', ...sources,
       '-framework', 'IOSurface', '-framework', 'CoreFoundation', '-lbsm', '-o', library];
   if (process.platform === 'win32') assert.ok(process.env.DSH_NODE_LIB, 'Stream fixture requires the Node import library');

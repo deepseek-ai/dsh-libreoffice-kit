@@ -59,7 +59,7 @@ describe('engine discovery', () => {
       expect(version).toBe(manifest.version)
     }
     expect(ENGINE_VERSIONS['win32-x64']).toBe('0.2.0')
-    expect(ENGINE_VERSIONS.wasm).toBe('0.2.0-alpha5')
+    expect(ENGINE_VERSIONS.wasm).toBe('0.2.0')
   })
 
   it('selects glibc and rejects unsupported libc or host architectures', () => {

@@ -26,7 +26,8 @@ const run = (command, args) => {
 if (process.platform === 'darwin') {
   const common = ['-arch', arch === 'x64' ? 'x86_64' : 'arm64', '-mmacosx-version-min=11.0', '-std=c++17', '-O2', '-fPIC', '-Iinclude', '-Isrc', '-Wall', '-Wextra'];
   const libs = ['-framework', 'IOSurface', '-framework', 'CoreFoundation', '-lbsm'];
-  run('clang++', [...common, '-I' + nodeInclude, '-DNAPI_VERSION=8', '-DNODE_GYP_MODULE_NAME=dsh_frame_forwarding', '-shared', '-undefined', 'dynamic_lookup', 'src/receiver.cc', 'src/node-producer.cc', 'src/producer.cc', 'src/transport.cc', ...libs, '-o', resolve(output, 'frame-forwarding.node')]);
+  run('clang++', [...common, '-I' + nodeInclude, '-DNAPI_VERSION=8', '-DNODE_GYP_MODULE_NAME=dsh_frame_forwarding', '-shared', '-undefined', 'dynamic_lookup', '-Wl,-install_name,@rpath/frame-forwarding.node', 'src/receiver.cc', 'src/node-producer.cc', 'src/producer.cc', 'src/transport.cc', ...libs, '-o', resolve(output, 'frame-forwarding.node')]);
+  run('codesign', ['--force', '--sign', '-', resolve(output, 'frame-forwarding.node')]);
   for (const source of ['producer', 'transport']) run('clang++', [...common, '-c', `src/${source}.cc`, '-o', resolve(output, `${source}.o`)]);
   run('ar', ['rcs', resolve(output, 'libdsh_frame_forwarding_sdk.a'), resolve(output, 'producer.o'), resolve(output, 'transport.o')]);
 } else if (process.platform === 'win32') {

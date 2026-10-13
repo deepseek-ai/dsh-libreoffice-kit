@@ -17,7 +17,7 @@ export const ENGINE_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
   'linux-x64-glibc': '0.1.1',
   'win32-arm64': '0.2.0',
   'win32-x64': '0.2.0',
-  wasm: '0.2.0-alpha5',
+  wasm: '0.2.0',
 })
 
 /** npm scope and name prefix shared by the engine packages this adapter installs. */

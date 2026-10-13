@@ -89,7 +89,7 @@ test('submitted GPU work retains resources and budget until completion or device
   const compiler = process.platform === 'win32' ? 'cl' : 'clang++';
   const args = process.platform === 'win32'
     ? ['/nologo', '/std:c++17', '/EHsc', '/MD', `/I${temporary}`, fixture, `/Fo${temporary}/`, `/Fe${executable}`]
-    : ['-std=c++17', '-pthread', '-I', temporary, fixture, '-o', executable];
+    : ['-arch', process.arch === 'x64' ? 'x86_64' : 'arm64', '-std=c++17', '-pthread', '-I', temporary, fixture, '-o', executable];
   const build = spawnSync(compiler, args, { cwd: temporary, encoding: 'utf8', timeout: 30000, windowsHide: true });
   assert.equal(build.error, undefined, `${build.error}\n${build.stdout}\n${build.stderr}`);
   assert.equal(build.signal, null, build.stdout + build.stderr);
