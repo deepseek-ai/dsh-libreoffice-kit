@@ -139,7 +139,7 @@ test('relay rejects a frame that exceeds its share of the fixed storage budget',
   const s = session(t, { maxFrames: 3, maxBytes: 8 * bytes - 1 });
   await s.producer.ready;
   await assert.rejects(s.producer.acquire(64, 64), /closed|disconnected/);
-  assert.ok(s.errors.some(error => /Invalid native render allocation request/.test(error)));
+  assert.ok(s.errors.some(error => /Invalid frame-forwarding allocation request/.test(error)));
   await s.close();
   assert.equal(s.used(), 0);
 });

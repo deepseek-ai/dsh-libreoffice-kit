@@ -68,7 +68,7 @@ dsh_frame_forwarding_client* dsh_frame_forwarding_connect(const char* endpoint_t
 static dsh_frame_forwarding_client* connect_impl(const char* endpoint_text, void* device,
     const dsh_frame_forwarding_connect_options* options, char* error, size_t error_size) {
   try {
-    if (!endpoint_text) throw std::runtime_error("Missing native render endpoint");
+    if (!endpoint_text) throw std::runtime_error("Missing frame-forwarding endpoint");
     auto endpoint = parse_endpoint(endpoint_text);
     auto client = std::make_unique<dsh_frame_forwarding_client>();
     const auto started = std::chrono::steady_clock::now();
@@ -90,16 +90,16 @@ static dsh_frame_forwarding_client* connect_impl(const char* endpoint_text, void
 #else
     if (device) throw std::runtime_error("IOSurface producer does not accept a graphics device");
 #endif
-    if (!client->channel->send(packet)) throw std::runtime_error("Cannot send native render handshake");
+    if (!client->channel->send(packet)) throw std::runtime_error("Cannot send frame-forwarding handshake");
     Received received;
     int result;
     do {
-      if (cancelled()) throw std::runtime_error("Native render connection cancelled or timed out");
+      if (cancelled()) throw std::runtime_error("Frame-forwarding connection cancelled or timed out");
       result = client->channel->receive(received, 100);
     } while (result == 0);
     if (result < 0 || received.packet.marker != magic || received.packet.version != DSH_FRAME_FORWARDING_PROTOCOL_VERSION || received.packet.kind != ready ||
         !received.packet.max_frames || !received.packet.max_bytes)
-      throw std::runtime_error("Native render receiver rejected handshake");
+      throw std::runtime_error("Frame-forwarding receiver rejected handshake");
     client->max_frames = received.packet.max_frames; client->max_bytes = received.packet.max_bytes;
     return client.release();
   } catch (const std::exception& exception) { copy_error(error, error_size, exception.what()); return nullptr; }
@@ -115,7 +115,7 @@ dsh_frame_forwarding_client* dsh_frame_forwarding_connect_with_options(const cha
 dsh_frame_forwarding_surface* dsh_frame_forwarding_acquire(dsh_frame_forwarding_client* client, uint32_t width, uint32_t height) {
   if (!client || client->stopped) return nullptr;
   std::lock_guard<std::mutex> lock(client->pool_mutex);
-  if (!width || !height || width > 16384 || height > 16384) { client->error = "Native render dimensions outside supported range"; return nullptr; }
+  if (!width || !height || width > 16384 || height > 16384) { client->error = "Frame-forwarding dimensions outside supported range"; return nullptr; }
   dsh_frame_forwarding_surface* granted_surface = nullptr;
   for (auto& surface : client->surfaces) {
     if (surface->width != width || surface->height != height) continue;
@@ -141,13 +141,13 @@ dsh_frame_forwarding_surface* dsh_frame_forwarding_acquire(dsh_frame_forwarding_
 #else
     uint64_t required_bytes = static_cast<uint64_t>(width) * height * 4;
 #endif
-    if (required_bytes > client->max_bytes) { client->error = "Native render texture exceeds view byte budget"; return nullptr; }
+    if (required_bytes > client->max_bytes) { client->error = "Frame-forwarding texture exceeds view byte budget"; return nullptr; }
     if (client->surfaces.size() >= client->max_frames || allocated_bytes + required_bytes > client->max_bytes) return nullptr;
     auto pending_surface = std::make_unique<dsh_frame_forwarding_surface>();
     pending_surface->width = width; pending_surface->height = height; pending_surface->owner = client;
     pending_surface->bytes = required_bytes; pending_surface->allocation_id = client->next_allocation++;
     Packet request; request.kind = allocate; request.allocation_id = pending_surface->allocation_id; request.max_bytes = required_bytes;
-    if (!client->channel->send(request)) { client->error = "Native render allocation channel closed"; return nullptr; }
+    if (!client->channel->send(request)) { client->error = "Frame-forwarding allocation channel closed"; return nullptr; }
     client->surfaces.push_back(std::move(pending_surface)); return nullptr;
   }
   auto surface = granted_surface;

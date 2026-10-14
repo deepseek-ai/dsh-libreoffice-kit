@@ -43,7 +43,7 @@ private:
     void emit(tools::JsonWriter& json)
     {
         const OString message = json.finishAndGetAsOString();
-        if (!dsh_frame_forwarding_send(client, message.getStr())) throw std::runtime_error("Native render control channel closed");
+        if (!dsh_frame_forwarding_send(client, message.getStr())) throw std::runtime_error("Frame-forwarding control channel closed");
     }
     void clearInput()
     {
@@ -147,7 +147,7 @@ public:
                 const int result = dsh_frame_forwarding_poll(client, 100, &event);
                 {
                     std::lock_guard lock(mutex);
-                    if (result < 0) { if (!stopping) failure = event.text[0] ? event.text : "Native render producer disconnected"; break; }
+                    if (result < 0) { if (!stopping) failure = event.text[0] ? event.text : "Frame-forwarding producer disconnected"; break; }
                     if (event.kind == 1) {
                         const auto length = std::strlen(event.text);
                         if (incomingBytes + length > MaxQueuedBytes) { failure = "Native input queue exceeded its byte limit"; break; }

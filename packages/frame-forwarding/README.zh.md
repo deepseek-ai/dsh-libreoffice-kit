@@ -76,7 +76,7 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_frame_forw
 
 ## 分发
 
-公开 Kit 包独立提供 Node SDK、SDK 元数据、校验器、browser 和 Electron 入口。以 SDK JSON 所在目录为根解析 `header`、`sources` 和 `staticLibraries[target]`。原生渲染无需 LibreOffice 引擎，只使用此功能时可用 `--omit=optional` 安装 Kit。正常安装和运行使用包内插件，不编译或下载额外原生二进制。
+公开 Kit 包独立提供 Node SDK、SDK 元数据、校验器、browser 和 Electron 入口。以 SDK JSON 所在目录为根解析 `header`、`sources` 和 `staticLibraries[target]`。正常安装和运行使用包内插件，不编译或下载额外原生二进制。
 
 浏览器绘制器、display、Electron 适配器探测及通用纹理所有权测试源自 DeepSeek Harness 提交 `21261bee8b9a820c62c9e42cade3ff644b747a29` 的 `packages/client/frame-forwarding` 与 `apps/desktop`。单元测试随实现维护；DSH 保留产品集成测试。
 

@@ -419,7 +419,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
         settle(*state, document, output);
         diagnosticStage("editor-first-idle-ready");
         tools::JsonWriter ready;
-        ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("nativeRenderProtocol", DSH_FRAME_FORWARDING_PROTOCOL_VERSION); info(document, ready); send(output, ready);
+        ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("frameForwardingProtocol", DSH_FRAME_FORWARDING_PROTOCOL_VERSION); info(document, ready); send(output, ready);
         modifications->suppressed = false;
         for (;;) {
             // Deferred view activation can outlive a background paint; input belongs to the primary view.
@@ -534,7 +534,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                 if (player && operation != "presentation" && operation != "presentationSurface" && operation != "attachSurfaceTransport" && operation != "detachSurfaceTransport" && operation != "inputBarrier" && operation != "info" && operation != "close")
                     throw std::runtime_error("Stop the slideshow before editing or changing views");
                 if (operation == "attachSurfaceTransport") {
-                    if (render) throw std::runtime_error("Native render transport is already attached");
+                    if (render) throw std::runtime_error("Frame-forwarding transport is already attached");
                     render = std::make_unique<RenderConnection>(value.get<std::string>("endpoint"), document, *state, output, writable, *modifications, [&] { return player != nullptr; });
                 } else if (operation == "detachSurfaceTransport") { streamId.clear(); render.reset(); }
                 else if (operation == "inputBarrier") {
@@ -542,7 +542,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                     if (!render && sequence) throw std::runtime_error("Native input transport is not attached");
                     if (render) render->barrier(sequence);
                 } else if (operation == "paintSurface" || operation == "presentationSurface") {
-                    if (!render) throw std::runtime_error("Native render transport is not attached");
+                    if (!render) throw std::runtime_error("Frame-forwarding transport is not attached");
                     const bool presentation = operation == "presentationSurface";
                     if (presentation && !player) throw std::runtime_error("Slideshow is not running");
                     const int width = presentation ? slideWidth : bounded(value, "pixelWidth", 1, 4096);
@@ -603,7 +603,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                         if (!player) throw std::runtime_error("Slideshow is not running");
                         if (action == "stream") {
                             if (value.get<bool>("enabled")) {
-                                if (!render) throw std::runtime_error("Native render transport is not attached");
+                                if (!render) throw std::runtime_error("Frame-forwarding transport is not attached");
                                 const auto generation = value.get<uint64_t>("generation");
                                 if (generation != render->generation()) throw std::runtime_error("Native stream viewport is stale");
                                 const auto requestId = value.get<std::string>("requestId");

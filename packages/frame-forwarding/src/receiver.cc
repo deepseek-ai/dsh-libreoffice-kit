@@ -652,18 +652,18 @@ struct Receiver {
       const auto received_at = std::chrono::steady_clock::now();
       auto& packet = received.packet;
       if (packet.marker != magic || packet.version != DSH_FRAME_FORWARDING_PROTOCOL_VERSION || !std::memchr(packet.text, 0, sizeof(packet.text))) {
-        release_resource(received.resource); fail("Native render protocol mismatch"); break;
+        release_resource(received.resource); fail("Frame-forwarding protocol mismatch"); break;
       }
       if (!authenticated) {
         if (packet.kind != hello || received.resource || std::strncmp(packet.token, endpoint.token.c_str(), sizeof(packet.token)) != 0) {
-          release_resource(received.resource); fail("Native render producer authentication failed"); break;
+          release_resource(received.resource); fail("Frame-forwarding producer authentication failed"); break;
         }
         {
           std::unique_lock<std::mutex> lock(ledger->mutex);
           while (!stopped && !expected_pid) bound.wait_for(lock, std::chrono::milliseconds(100));
         }
         if (stopped) break;
-        if (received.pid != expected_pid) { fail("Native render producer identity mismatch"); break; }
+        if (received.pid != expected_pid) { fail("Frame-forwarding producer identity mismatch"); break; }
         producer_adapter = packet.text;
         presentation_path = resolve_presentation_path(producer_adapter, display_adapter, (packet.max_frames & hello_keyed_mutex) != 0);
         allocation_factor = allocation_bytes_factor(presentation_path);
@@ -673,7 +673,7 @@ struct Receiver {
         auto event = new Event; event->type = "connected"; event->pid = received.pid; emit(event);
         continue;
       }
-      if (received.pid != expected_pid) { release_resource(received.resource); fail("Native render sender identity changed"); break; }
+      if (received.pid != expected_pid) { release_resource(received.resource); fail("Frame-forwarding sender identity changed"); break; }
       if (packet.kind == allocate && !received.resource) {
         bool valid;
         {
@@ -690,7 +690,7 @@ struct Receiver {
 #endif
           if (valid) ledger->allocations.emplace(packet.allocation_id, ledger->budget->request(packet.allocation_id, packet.max_bytes * allocation_factor, output));
         }
-        if (!valid) { fail("Invalid native render allocation request"); break; }
+        if (!valid) { fail("Invalid frame-forwarding allocation request"); break; }
       } else if (packet.kind == deallocate && !received.resource) {
         bool used = false;
         std::shared_ptr<Reservation> reservation;
@@ -702,7 +702,7 @@ struct Receiver {
             reservation = allocation->second; ledger->allocations.erase(allocation);
           }
         }
-        if (used) { fail("Producer released an in-use native render allocation"); break; }
+        if (used) { fail("Producer released an in-use frame-forwarding allocation"); break; }
         if (reservation) {
           GpuJob job{{}, packet.allocation_id, std::move(reservation)};
           if (!post(std::move(job))) {
@@ -721,7 +721,7 @@ struct Receiver {
 #else
             packet.stride != packet.width * 4) {
 #endif
-          release_resource(received.resource); fail("Invalid native render frame fields"); break;
+          release_resource(received.resource); fail("Invalid frame-forwarding frame fields"); break;
         }
 #if defined(__APPLE__)
         const auto size = resource_bytes(received.resource);
@@ -739,7 +739,7 @@ struct Receiver {
           for (auto& frame : ledger->frames) if (frame.second.resource && (frame.second.allocation == packet.allocation_id || frame.second.source_id == packet.frame_id)) accepted = false;
           if (accepted) { ledger->frames.emplace(delivery, HeldFrame{received.resource, size, packet.allocation_id, packet.frame_id}); ledger->bytes += size; }
         }
-        if (!accepted) { release_resource(received.resource); fail("Native render frame budget or identifier violated"); break; }
+        if (!accepted) { release_resource(received.resource); fail("Frame-forwarding frame budget or identifier violated"); break; }
         auto event = std::make_unique<Event>(); event->type = "frame"; event->packet = packet; event->resource = received.resource; event->delivery = delivery;
         event->ledger = ledger; event->deadline = received_at + std::chrono::milliseconds(readback_timeout);
         if (presentation_path == PresentationPath::iosurface) process_frame(std::move(event));
@@ -750,7 +750,7 @@ struct Receiver {
       } else if (packet.kind == message && !received.resource) {
         auto event = new Event; event->type = "message"; event->text = packet.text; if (!emit(event)) break;
       } else if (packet.kind == goodbye && !received.resource) break;
-      else { release_resource(received.resource); fail("Unexpected native render message"); break; }
+      else { release_resource(received.resource); fail("Unexpected frame-forwarding message"); break; }
     }
   }
   void run() {
@@ -844,7 +844,7 @@ void dispatch(napi_env env, napi_value callback, void* context, void* data) {
       if (pending) { napi_value exception; napi_get_and_clear_last_exception(env, &exception); }
       napi_create_object(env, &object);
       property(env, object, "type", string(env, "error"));
-      property(env, object, "text", string(env, "Cannot allocate native render handle buffer"));
+      property(env, object, "text", string(env, "Cannot allocate frame-forwarding handle buffer"));
     } else {
       property(env, object, "handle", buffer);
       napi_value presentation;
@@ -900,7 +900,7 @@ napi_value create(napi_env env, napi_callback_info info) {
       napi_get_value_string_utf8(env, args[4], adapter, sizeof(adapter), &adapter_size) != napi_ok || adapter_size >= sizeof(adapter) - 1 ||
       napi_typeof(env, args[2], &callback_type) != napi_ok || callback_type != napi_function) return fail(env, "Invalid native receiver options");
 #if defined(_WIN32)
-  if (!adapter_size) return fail(env, "Native rendering unavailable: Windows requires a display adapter");
+  if (!adapter_size) return fail(env, "Frame forwarding unavailable: Windows requires a display adapter");
 #endif
   std::shared_ptr<Receiver> value;
   bool handle_initialized = false;
@@ -914,9 +914,9 @@ napi_value create(napi_env env, napi_callback_info info) {
     value->max_frames = static_cast<uint32_t>(max_frames); value->max_bytes = max_bytes;
     value->display_adapter = adapter; value->readback_timeout = static_cast<uint32_t>(timeout); value->latest = latest;
     void* budget_pointer = nullptr;
-    if (napi_get_value_external(env, args[3], &budget_pointer) != napi_ok || !budget_pointer) return fail(env, "Invalid native render budget");
+    if (napi_get_value_external(env, args[3], &budget_pointer) != napi_ok || !budget_pointer) return fail(env, "Invalid frame-forwarding budget");
     value->ledger->budget = *static_cast<std::shared_ptr<Budget>*>(budget_pointer);
-    if (max_bytes > value->ledger->budget->limit) return fail(env, "View budget exceeds shared native render budget");
+    if (max_bytes > value->ledger->budget->limit) return fail(env, "View budget exceeds shared frame-forwarding budget");
     value->endpoint.pid = process_id(); value->endpoint.token = token();
 #if defined(__APPLE__)
     value->endpoint.name = "ai.deepseek.render." + token();
@@ -925,12 +925,12 @@ napi_value create(napi_env env, napi_callback_info info) {
 #endif
     value->channel = listen_channel(value->endpoint);
     auto endpoint = std::string("1|") + std::to_string(value->endpoint.pid) + "|" + value->endpoint.token + "|" + value->endpoint.name;
-    auto name = string(env, "DSH native render receiver");
+    auto name = string(env, "DSH frame-forwarding receiver");
     auto dispatcher = std::make_unique<std::shared_ptr<Dispatcher>>(value->dispatcher);
     if (napi_create_threadsafe_function(env, args[2], nullptr, name, 256, 2, dispatcher.get(), [](napi_env env, void* data, void*) {
       std::unique_ptr<std::shared_ptr<Dispatcher>> dispatcher(static_cast<std::shared_ptr<Dispatcher>*>(data));
     }, dispatcher.get(), dispatch, &value->callback) != napi_ok)
-      return fail(env, "Cannot create native render event dispatcher");
+      return fail(env, "Cannot create frame-forwarding event dispatcher");
     dispatcher.release();
     uv_loop_t* loop;
     if (napi_get_uv_event_loop(env, &loop) != napi_ok) {
@@ -982,9 +982,9 @@ napi_value send(napi_env env, napi_callback_info info) {
   if (count != 2) return fail(env, "Expected receiver and control JSON");
   auto value = receiver(env, args[0]); if (!value) return nullptr;
   Packet packet; packet.kind = message; size_t length;
-  if (napi_get_value_string_utf8(env, args[1], nullptr, 0, &length) != napi_ok || length >= sizeof(packet.text)) return fail(env, "Control message exceeds native render limit");
+  if (napi_get_value_string_utf8(env, args[1], nullptr, 0, &length) != napi_ok || length >= sizeof(packet.text)) return fail(env, "Control message exceeds frame-forwarding limit");
   napi_get_value_string_utf8(env, args[1], packet.text, sizeof(packet.text), &length);
-  if (!value->enqueue(packet)) return fail(env, "Native render producer is disconnected");
+  if (!value->enqueue(packet)) return fail(env, "Frame-forwarding producer is disconnected");
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 napi_value release(napi_env env, napi_callback_info info) {
@@ -1018,7 +1018,7 @@ napi_value close(napi_env env, napi_callback_info info) {
 napi_value create_budget(napi_env env, napi_callback_info info) {
   napi_value args[1]; size_t count = 1; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   uint64_t bytes;
-  if (count != 1 || !uint_value(env, args[0], bytes)) return fail(env, "Invalid shared native render byte budget");
+  if (count != 1 || !uint_value(env, args[0], bytes)) return fail(env, "Invalid shared frame-forwarding byte budget");
   auto budget = new std::shared_ptr<Budget>(std::make_shared<Budget>(bytes));
   napi_value result;
   napi_create_external(env, budget, [](napi_env, void* data, void*) { delete static_cast<std::shared_ptr<Budget>*>(data); }, nullptr, &result);

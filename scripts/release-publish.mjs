@@ -85,7 +85,7 @@ export function validatePublication(directory, env = process.env, { target = 'gi
       assertRenderingEvidence(fallback.cliRendering, 'wasm');
     }
     if (platform !== 'wasm') {
-      const sdk = conversion.nativeRender;
+      const sdk = conversion.frameForwarding;
       assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
         && sdk.lifecycle === true && sdk.typescriptConsumer === true && sdk.officeEnginesInstalled === 0
         && sdk.target === platform && /^[a-f0-9]{64}$/.test(sdk.sha256 ?? ''), `Missing installed frame-forwarding evidence: ${platform}`);
