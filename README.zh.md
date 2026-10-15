@@ -127,6 +127,7 @@ Writer、Calc、Impress、二进制 Office 与 OOXML 过滤器、PDF 导出、�
 
 平台依赖、构建路径、并行度及包验证要求见[通用构建指南](docs/building.md)。
 使用当前检出版本固定的源码和工具链，在相应平台上逐个构建、验证目标。
+`.github/workflows/libreoffice-kit-build-native.yml` 在托管 runner 上编译全部声明的引擎，`.github/workflows/libreoffice-kit-candidate.yml` 用这些产物组装并上传资格候选版本。
 
 ## 开发
 

@@ -37,6 +37,81 @@ Automated Core compilation requires more than four vCPUs on every platform and
 at least sixteen on Windows. `scripts/verify-core-build-resources.mjs` checks
 capacity; choose a suitable runner without relying on a particular vendor or host.
 
+### Hosted engine builds
+
+`libreoffice-kit-build-native.yml` compiles every declared engine on Blacksmith runners
+and archives the staged payloads. It never qualifies or publishes a payload: runtime
+qualification stays on matching target hardware. Dispatch it from the exact commit that
+will be tagged. One job builds one target, so the declared target list, the
+cross-compilation arguments and the MSVC environment come from the checked-out scripts:
+
+| Target | Runner | Compilation |
+| --- | --- | --- |
+| `darwin-arm64` | `blacksmith-12vcpu-macos-15` | host |
+| `darwin-x64` | `blacksmith-12vcpu-macos-15` | `--cross` |
+| `win32-x64` | `blacksmith-32vcpu-windows-2025` | host |
+| `win32-arm64` | `blacksmith-32vcpu-windows-2025` | `--cross` |
+| `wasm` | `blacksmith-16vcpu-ubuntu-2404` | host |
+
+The runner labels are the only host-specific input; they are the `hosts` mapping in the
+plan job of that workflow. macOS runners are ARM64-only and Windows runners are x64-only,
+so both architectures on those systems are cross-built, which
+`engine/native/build-platform.mjs` already permits. The Windows jobs install Cygwin, and
+the ARM64 job installs the MSVC ARM64 build tools when the image does not provide them.
+Each native job also builds its frame-forwarding SDK prebuild with `--arch`, so one
+dispatch produces the complete engine family plus the four SDK targets the adapter pack
+requires. The run uploads a `core-payload-<platform>` artifact for every target and a
+`sdk-prebuild-<platform>` artifact for the native targets;
+`scripts/import-qualified-native.mjs` accepts native payloads from a successful run of
+this workflow.
+
+`libreoffice-kit-candidate.yml` imports those artifacts from one successful build run,
+verifies every payload against the tagged source, packs the engine family and the Node
+adapter, and creates the GitHub Release. Dispatch it from `master`, or from the exact
+candidate pull request head, with the tag it should record:
+
+```sh
+gh workflow run libreoffice-kit-candidate.yml --repo deepseek-harness/libreoffice-kit \
+  --ref master -f release_tag=libreoffice-kit-v0.2.1-alpha1
+```
+
+A tag that does not exist yet is created at the commit of the selected build run; an
+existing tag is never moved. Create the tag first when its commit must be recorded before
+the candidate is assembled:
+
+```sh
+git fetch origin
+git tag -a libreoffice-kit-v0.2.1-alpha1 -m "LibreOffice Kit 0.2.1-alpha1" <commit>
+git push origin libreoffice-kit-v0.2.1-alpha1
+```
+
+That commit must belong to `master`, or be the exact head of one open same-repository pull
+request for a prerelease. The workflow selects the newest successful build run for the
+recorded commit, or the run named by its `build_run` input, and requires the tag, that run
+and every payload to record the same commit. It rejects a tag whose release already exists
+and never replaces existing assets; rebuild a candidate under a new version or a new
+`+candidate.<n>` revision tag. Build artifacts expire, so assemble the candidate while the
+run's artifacts are still available.
+
+Qualification is unchanged: dispatch **LibreOffice Kit checks** with `candidate_tag` on
+the matching hosts. `libreoffice-kit-publish-release.yml` then joins those host receipts
+into `verification.json`, runs `pnpm release:publish` to attach the verified release index
+(`artifact-manifest.json`, `SHA256SUMS`, `verification.json`), and derives and uploads the
+public npm packages with `pnpm release:prepare-npm`:
+
+```sh
+gh workflow run libreoffice-kit-publish-release.yml --repo deepseek-harness/libreoffice-kit \
+  --ref master -f release_tag=libreoffice-kit-v0.2.1-alpha1 -f qualification_run=<run-id>
+```
+
+Dispatch it from `master` with the run ID of the qualification dispatch
+(`gh run list --repo deepseek-harness/libreoffice-kit --workflow libreoffice-kit.yml --event workflow_dispatch`).
+It runs publication tools from the dispatch checkout and reads the candidate manifests and
+archives as data. Its `require_all_platforms` input defaults to true and fails instead of
+publishing a subset when a declared platform has no receipt. Because loaded bytes are
+never replaced, collect every host receipt before dispatching it: a later receipt changes
+`verification.json`, which requires a new candidate revision rather than another upload.
+
 ### Native printer policy
 
 The native-only `0069-native-virtual-printers.patch` keeps VCL's printer queue
@@ -124,6 +199,11 @@ and release payloads. The repository does not include deployment-specific runner
 provisioning or account-specific dispatch rules.
 
 ## Upload manually built candidates and stage npm packages
+
+[Hosted engine builds](#hosted-engine-builds) run this sequence for every declared target:
+`libreoffice-kit-build-native.yml` compiles and archives the payloads, and
+`libreoffice-kit-candidate.yml` imports them, packs the family and creates the release. The
+manual sequence below builds a target the hosted workflows do not cover, or builds without CI.
 
 Stable versions must identify a commit in `master`. A prerelease version may identify the current head of one open PR whose head and base repositories are both `deepseek-harness/libreoffice-kit`; draft PRs are eligible. A recorded PR identity remains valid after merge when its exact head commit belongs to `master`. Closed unmerged PRs, forks, moved heads, conflicting tags, and adapter versions different from the tag reject publication. Record the repository, full commit, version, tag and optional PR number in `release.json.source`; every host receipt and `npm-publication.json` retains that identity. `node scripts/release-source-tag.mjs <tag> [--pull-request <number>]` verifies it through read-only GitHub requests.
 

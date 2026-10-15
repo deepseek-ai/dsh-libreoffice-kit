@@ -1,0 +1,230 @@
+# Attach the host qualification receipts to an uploaded candidate, publish its verified
+# release index, and derive the public npm packages.
+#
+# This workflow compiles nothing and hosts nothing: it reads the candidate bytes from the
+# GitHub Release, joins the receipts produced on matching target hardware by a
+# LibreOffice Kit checks dispatch (`candidate_tag`), then runs `pnpm release:publish` and
+# `pnpm release:prepare-npm`. Loaded bytes are never replaced, so collect every host
+# receipt before dispatching: a later receipt changes `verification.json`, which needs a
+# new candidate revision instead of an upload.
+#
+# Publication tools run from the dispatch checkout, matching
+# libreoffice-kit-publish-npm.yml; the candidate manifests and archives are data.
+#
+# npm staging stays a separate action: dispatch **LibreOffice Kit stage npm** with the same
+# tag afterwards. Missing or failed host receipts exclude that engine package from staging
+# and require the skip plan confirmation that workflow prints.
+name: LibreOffice Kit publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Tag of the uploaded candidate release, for example libreoffice-kit-v0.2.1-alpha1
+        type: string
+        required: true
+      qualification_run:
+        description: Run ID of the LibreOffice Kit checks dispatch that qualified this candidate
+        type: string
+        required: true
+      require_all_platforms:
+        description: Fail unless the qualification run holds a receipt for every declared platform
+        type: boolean
+        default: true
+
+concurrency:
+  group: libreoffice-kit-publish-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish the verified release and its npm packages
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    env:
+      CANDIDATE_TAG: ${{ inputs.release_tag }}
+      QUALIFICATION_RUN: ${{ inputs.qualification_run }}
+      REQUIRE_ALL_PLATFORMS: ${{ inputs.require_all_platforms }}
+    steps:
+      - name: Check out the dispatch policy
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - name: Verify the uploaded candidate release
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-source-tag.mjs "$CANDIDATE_TAG" --uploaded
+      - name: Publish the candidate commit to the environment
+        env:
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: echo "CANDIDATE_COMMIT=$COMMIT" >> "$GITHUB_ENV"
+      - name: Check the qualification run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync } from 'node:fs';
+
+          const workflow = '.github/workflows/libreoffice-kit.yml';
+          const repository = process.env.GITHUB_REPOSITORY;
+          const run = JSON.parse(execFileSync('gh', ['api', `repos/${repository}/actions/runs/${process.env.QUALIFICATION_RUN}`], { encoding: 'utf8' }));
+          assert(run.repository?.full_name === repository, 'The qualification run belongs to another repository');
+          assert(run.path === workflow, `The qualification run is not a ${workflow} run`);
+          assert(run.status === 'completed', 'The qualification run has not completed');
+          const artifacts = [];
+          for (let page = 1; ; page += 1) {
+            const response = JSON.parse(execFileSync('gh', ['api', `repos/${repository}/actions/runs/${run.id}/artifacts?per_page=100&page=${page}`], { encoding: 'utf8' }));
+            artifacts.push(...response.artifacts);
+            if (response.artifacts.length === 0 || artifacts.length >= response.total_count) break;
+          }
+          const receipts = artifacts.filter(artifact => artifact.name.startsWith('candidate-qualification-'));
+          assert(receipts.length > 0, 'The qualification run holds no candidate-qualification-* artifact');
+          for (const artifact of receipts) assert(artifact.expired === false, `The ${artifact.name} artifact has expired`);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### Qualification run', '',
+            `- [run ${run.id}](${run.html_url}) concluded \`${run.conclusion}\``,
+            ...receipts.map(artifact => `- \`${artifact.name}\``)].join('\n') + '\n');
+          console.log(JSON.stringify({ run: run.id, conclusion: run.conclusion, artifacts: receipts.map(artifact => artifact.name) }, null, 2));
+          NODE
+      - name: Download the uploaded candidate bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p .release/candidate
+          gh release download "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" --dir .release/candidate \
+            --pattern 'deepseek-ai-libreoffice-kit*.tar.xz' \
+            --pattern 'deepseek-ai-libreoffice-kit*.tgz' \
+            --pattern release.json \
+            --pattern dependencies.tar.gz
+      - name: Collect the host qualification receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p .release/qualification
+          gh run download "$QUALIFICATION_RUN" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'candidate-qualification-*' --dir .release/qualification
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { copyFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+          import { join, relative } from 'node:path';
+
+          const source = '.release/qualification';
+          const destination = '.release/candidate/evidence';
+          mkdirSync(destination, { recursive: true });
+          const found = [];
+          const walk = directory => {
+            for (const entry of readdirSync(directory, { withFileTypes: true })) {
+              const path = join(directory, entry.name);
+              if (entry.isDirectory()) { walk(path); continue; }
+              const match = /(?:^|\/)evidence\/([a-z0-9-]+)\.json$/.exec(relative(source, path));
+              if (match) found.push({ platform: match[1], path });
+            }
+          };
+          walk(source);
+          assert(found.length > 0, 'The qualification artifacts hold no evidence directory');
+          for (const receipt of found) copyFileSync(receipt.path, join(destination, `${receipt.platform}.json`));
+          const declared = JSON.parse(readFileSync('.release/candidate/release.json', 'utf8')).platforms;
+          const covered = new Set(found.map(receipt => receipt.platform));
+          const missing = declared.filter(platform => !covered.has(platform));
+          const unknown = found.map(receipt => receipt.platform).filter(platform => !declared.includes(platform));
+          assert(unknown.length === 0, `Qualification receipt names an undeclared platform: ${unknown[0]}`);
+          if (process.env.REQUIRE_ALL_PLATFORMS === 'true')
+            assert(missing.length === 0, `The qualification run has no receipt for ${missing.join(', ')}`);
+          console.log(JSON.stringify({ receipts: found.map(receipt => receipt.platform).sort(), missing }, null, 2));
+          NODE
+      - name: Join the receipts into verification.json
+        run: |
+          export GITHUB_SHA="$CANDIDATE_COMMIT"
+          node scripts/collect-release-evidence.mjs .release/candidate
+          cat .release/candidate/verification.json
+      - name: Publish the verified release index
+        run: |
+          export GITHUB_SHA="$CANDIDATE_COMMIT"
+          export GITHUB_REF="refs/tags/$CANDIDATE_TAG"
+          pnpm release:publish .release/candidate --validate-only
+          pnpm release:publish .release/candidate --publish
+      - name: Derive the public npm packages
+        run: |
+          export GITHUB_SHA="$CANDIDATE_COMMIT"
+          export GITHUB_REF="refs/tags/$CANDIDATE_TAG"
+          pnpm release:prepare-npm .release/candidate .release/npm-public
+      - name: Upload the npm packages and the publication inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE' > .release/upload-list.txt
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync, readdirSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const repository = process.env.GITHUB_REPOSITORY;
+          const directory = '.release/npm-public';
+          const files = readdirSync(directory).filter(name => name.endsWith('.tgz') || name === 'npm-publication.json');
+          assert(files.includes('npm-publication.json'), 'The candidate derived no npm publication inventory');
+          const release = JSON.parse(execFileSync('gh', ['api', `repos/${repository}/releases/tags/${process.env.CANDIDATE_TAG}`], { encoding: 'utf8' }));
+          const existing = new Map(release.assets.map(asset => [asset.name, asset]));
+          const upload = [];
+          for (const name of files) {
+            const path = join(directory, name);
+            const digest = `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;
+            const published = existing.get(name);
+            if (published === undefined) { upload.push(path); continue; }
+            // Published bytes are never replaced: an identical asset is already complete.
+            assert(published.size === statSync(path).size && published.digest === digest,
+              `The ${release.tag_name} release already carries different ${name} bytes`);
+          }
+          console.error(`${upload.length} of ${files.length} npm assets are missing; the others are already published with identical bytes`);
+          console.log(upload.join('\n'));
+          NODE
+          mapfile -t upload < .release/upload-list.txt
+          if [ "${#upload[@]}" -eq 0 ]; then
+            echo "Every npm asset is already published with identical bytes"
+          else
+            gh release upload "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" ${upload[@]+"${upload[@]}"}
+          fi
+      - name: Report the publication plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE' > .release/publication-plan.txt
+          import { readFileSync } from 'node:fs';
+          const publication = JSON.parse(readFileSync('.release/npm-public/npm-publication.json', 'utf8'));
+          console.log('npm staging selection:');
+          for (const record of publication.packages) console.log(`- ${record.name}@${record.version}`);
+          if (publication.retained.length) {
+            console.log('', 'Existing npm dependencies (not uploaded):');
+            for (const record of publication.retained) console.log(`- ${record.name}@${record.version}`);
+          }
+          if (publication.skipped.length) {
+            console.log('', 'Skipped packages:');
+            for (const record of publication.skipped) console.log(`- ${record.name}@${record.version}: ${record.reason}`);
+            console.log('', `Skip approval SHA-256: ${publication.skipApprovalSha256}`);
+            console.log('The staging dispatch needs this exact fingerprint after the user confirms the skips.');
+          }
+          NODE
+          {
+            echo "### Published release $CANDIDATE_TAG"
+            echo
+            gh release view "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \
+              --jq '"Release: \(.url)", "", (.assets[] | "- \(.name) (\(.size) bytes)")'
+            echo
+            cat .release/publication-plan.txt
+            echo
+            echo "Next: dispatch **LibreOffice Kit stage npm** from master with \`release_tag=$CANDIDATE_TAG\`."
+          } >> "$GITHUB_STEP_SUMMARY"

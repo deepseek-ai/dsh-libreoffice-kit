@@ -1,0 +1,375 @@
+# Compile the pinned LibreOffice Core engines and the frame-forwarding SDK prebuilds.
+#
+# Compilation only: this workflow archives payloads and never qualifies or publishes
+# them. Runtime qualification stays on matching target hardware, which later dispatches
+# LibreOffice Kit checks with `candidate_tag`. A cross build establishes artifact
+# generation and binary architecture, not runtime behavior on the target.
+#
+# `scripts/import-qualified-native.mjs` accepts native payloads only from a successful
+# run of this workflow or of libreoffice-kit-import-native.yml, so this file name and
+# these artifact names are a contract:
+#   core-payload-<platform>   the staged `packages/<platform>` tree, native and wasm
+#   sdk-prebuild-<platform>   the staged `packages/frame-forwarding/prebuilds/<platform>`
+#
+# Core compilation needs more than four vCPUs on every platform and at least sixteen on
+# Windows (scripts/verify-core-build-resources.mjs). macOS and Windows each build both
+# architectures on one cross-compiling host, because engine/native/build-platform.mjs
+# permits only darwin-arm64 -> darwin-x64 and win32-x64 -> win32-arm64; the macOS and
+# Windows runner families here are ARM64-only and x64-only respectively.
+name: LibreOffice Kit build native
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Comma-separated released targets to build; empty builds every declared target
+        type: string
+        default: ''
+      jobs:
+        description: Explicit Core parallelism per target; empty sizes each runner by CPU and memory
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: libreoffice-kit-build-native
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan the declared targets
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    outputs:
+      native: ${{ steps.plan.outputs.native }}
+      wasm-runner: ${{ steps.plan.outputs.wasm-runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - name: Plan the declared engine targets
+        id: plan
+        env:
+          SELECTED_PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+          import { githubMatrix } from './scripts/github-matrix.mjs';
+
+          // Runner families are the only host-specific input in this workflow. Replace a
+          // label to move one target to another runner family: the declared target list,
+          // the cross-compilation arguments, the MSVC environment and the parallel job
+          // count stay owned by this checkout's scripts.
+          const hosts = {
+            'darwin-arm64': { runner: 'blacksmith-12vcpu-macos-15', arch: 'arm64', cross: '' },
+            'darwin-x64': { runner: 'blacksmith-12vcpu-macos-15', arch: 'x64', cross: '--cross' },
+            'win32-arm64': { runner: 'blacksmith-32vcpu-windows-2025', arch: 'arm64', cross: '--cross', msvc: 'amd64_arm64' },
+            'win32-x64': { runner: 'blacksmith-32vcpu-windows-2025', arch: 'x64', cross: '', msvc: 'x64' },
+            wasm: { runner: 'blacksmith-16vcpu-ubuntu-2404' },
+          };
+          const declared = githubMatrix(['--released-only']).include;
+          const selected = (process.env.SELECTED_PLATFORMS ?? '').split(',').map(value => value.trim()).filter(Boolean);
+          for (const platform of selected)
+            if (!declared.some(row => row.platform === platform)) throw new Error(`Unknown or undeclared target: ${platform}`);
+          for (const row of declared)
+            if (!hosts[row.platform]) throw new Error(`No runner family is configured for the declared target ${row.platform}`);
+          const planned = declared.filter(row => selected.length === 0 || selected.includes(row.platform))
+            .map(row => ({ platform: row.platform, ...hosts[row.platform] }));
+          if (planned.length === 0) throw new Error('No declared target matches the selection');
+          const native = planned.filter(row => row.platform !== 'wasm');
+          const wasm = planned.find(row => row.platform === 'wasm');
+          appendFileSync(process.env.GITHUB_OUTPUT,
+            `native=${JSON.stringify(native)}\nwasm-runner=${wasm ? wasm.runner : ''}\n`);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### Engine build plan', '',
+            ...planned.map(row => `- \`${row.platform}\` on \`${row.runner}\`${row.cross === '--cross' ? ' (cross-compiled)' : ''}`),
+            '', 'Compiled payloads are qualified later on matching target hardware.'].join('\n') + '\n');
+          console.log(JSON.stringify({ native, wasm }, null, 2));
+          NODE
+
+  native:
+    name: ${{ matrix.platform }}
+    needs: plan
+    if: needs.plan.outputs.native != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.native) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the macOS Core toolchain
+        if: runner.os == 'macOS'
+        run: |
+          brew install make pkgconf autoconf automake libtool gperf bison flex gettext cmake ninja nasm
+          # Homebrew keeps GNU make, bison, flex and gettext outside the default PATH.
+          for formula in make bison flex gettext; do
+            echo "$(brew --prefix "$formula")/bin" >> "$GITHUB_PATH"
+          done
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Enable Windows long paths and developer mode
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try {
+            New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Value 1 -PropertyType DWord -Force | Out-Null
+          } catch { Write-Warning "Enabling long paths failed: $($_.Exception.Message)" }
+          $longPaths = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -ErrorAction SilentlyContinue).LongPathsEnabled
+          Write-Host "LongPathsEnabled=$longPaths"
+          if ($longPaths -ne 1) { throw 'Win32 long paths must be enabled before the pinned Core sources are extracted' }
+          # Developer mode only removes the elevation prompt for symlink creation; Core is
+          # built from an elevated account either way.
+          try {
+            New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Force | Out-Null
+            New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Name 'AllowDevelopmentWithoutDevLicense' -Value 1 -PropertyType DWord -Force | Out-Null
+          } catch { Write-Warning "Enabling developer mode failed: $($_.Exception.Message)" }
+          # The pinned sources contain paths beyond the legacy Windows limit; Git refuses
+          # to check them out until this is enabled.
+          git config --global core.longpaths true
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot enable core.longpaths for Git' }
+          Write-Host "core.longpaths=$(git config --global --get core.longpaths)"
+      - name: Install the Cygwin Core toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CYGWIN_PACKAGES: autoconf,automake,bison,flex,gawk,gcc-core,gcc-g++,gettext-devel,gperf,git,libtool,m4,make,nasm,patch,perl,pkg-config,pkgconf,python3,tar,unzip,wget,which,zip
+          CYGWIN_MIRROR: https://mirrors.kernel.org/sourceware/cygwin/
+        run: |
+          $root = 'C:\cygwin64'
+          if (-not (Test-Path "$root\bin\bash.exe")) {
+            $setup = Join-Path $env:RUNNER_TEMP 'cygwin-setup-x86_64.exe'
+            Invoke-WebRequest 'https://cygwin.com/setup-x86_64.exe' -OutFile $setup
+            # Setup caches downloads in the current directory by default, which would leave
+            # a mirror-URL directory inside the workspace.
+            $cache = Join-Path $env:RUNNER_TEMP 'cygwin-packages'
+            New-Item -ItemType Directory -Force -Path $cache | Out-Null
+            $arguments = @('--quiet-mode', '--no-admin', '--no-shortcuts', '--root', $root,
+              '--local-package-dir', $cache, '--site', $env:CYGWIN_MIRROR, '--packages', $env:CYGWIN_PACKAGES)
+            Write-Host "Installing Cygwin packages: $($env:CYGWIN_PACKAGES)"
+            $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -NoNewWindow
+            if ($process.ExitCode -ne 0) { throw "Cygwin setup failed with $($process.ExitCode)" }
+          }
+          # Core's autogen.sh regenerates configure and needs the pkg-config macros
+          # (pkg.m4) that the pkg-config package installs; the pinned PKG_CONFIG
+          # executable only serves the build itself.
+          $check = & "$root\bin\bash.exe" -c 'PATH=/usr/bin:/bin; test -f /usr/share/aclocal/pkg.m4 && autoconf --version | head -1'
+          if ($LASTEXITCODE -ne 0 -or -not $check) { throw "Cygwin has no usable autoconf pkg-config macros: $check" }
+          Write-Host "Cygwin autoconf: $check"
+      - name: Ensure the MSVC ARM64 build tools
+        if: runner.os == 'Windows' && matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $installerRoot = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer'
+          $vswhere = Join-Path $installerRoot 'vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw 'vswhere.exe is missing; this runner has no Visual Studio C++ build tools' }
+          $installation = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if (-not $installation) { throw 'No Visual Studio installation provides the C++ build tools' }
+          function Find-Arm64Compiler {
+            Get-ChildItem -Path (Join-Path $installation 'VC\Tools\MSVC') -Recurse -Filter 'cl.exe' -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -like '*\bin\Hostx64\arm64\cl.exe' } | Select-Object -First 1
+          }
+          if (Find-Arm64Compiler) { Write-Host 'The MSVC ARM64 build tools are already installed'; exit 0 }
+          $setup = Join-Path $installerRoot 'setup.exe'
+          if (-not (Test-Path $setup)) { throw 'The Visual Studio Installer engine setup.exe is missing' }
+          Write-Host 'Installing Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+          $process = Start-Process -FilePath $setup -Wait -PassThru -NoNewWindow -ArgumentList @('modify',
+            '--installPath', "`"$installation`"", '--add', 'Microsoft.VisualStudio.Component.VC.Tools.ARM64',
+            '--quiet', '--norestart', '--wait')
+          if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "ARM64 build tools installation failed with $($process.ExitCode)" }
+          if (-not (Find-Arm64Compiler)) { throw 'The MSVC ARM64 build tools are still missing after installation' }
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Check the MSVC developer environment
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Write-Host "VSCMD_ARG_HOST_ARCH=$env:VSCMD_ARG_HOST_ARCH VSCMD_ARG_TGT_ARCH=$env:VSCMD_ARG_TGT_ARCH VisualStudioVersion=$env:VisualStudioVersion"
+          if ($env:VSCMD_ARG_HOST_ARCH -ne 'x64' -or $env:VSCMD_ARG_TGT_ARCH -ne '${{ matrix.arch }}') {
+            throw "This target requires the x64 -> ${{ matrix.arch }} developer environment"
+          }
+          if ($env:VisualStudioVersion -notmatch '^(17|18)\.') { throw 'Core requires Visual Studio 2022 or 2026 with C++ desktop tools' }
+          foreach ($tool in @('cl.exe', 'clang-cl.exe', 'lld-link.exe')) {
+            $found = (Get-Command $tool -ErrorAction SilentlyContinue).Source
+            if (-not $found) { throw "The native Core build requires $tool on PATH" }
+            Write-Host "$tool -> $found"
+          }
+      - name: Prepare a space-free clang-cl path
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # scripts/build-native.mjs rejects a clang-cl path containing a space, and Core's
+          # nmake/autoconf wrappers need a real path rather than a PATH lookup name.
+          $clang = (Get-Command 'clang-cl.exe' -ErrorAction SilentlyContinue).Source
+          if (-not $clang) { throw 'The native Core build requires clang-cl.exe on PATH' }
+          $cygpath = 'C:\cygwin64\bin\cygpath.exe'
+          if (-not (Test-Path $cygpath)) { throw 'Cygwin cygpath.exe is required to resolve the compiler path' }
+          $short = (& $cygpath -m -s $clang).Trim()
+          if ($short -match '\s') {
+            $link = 'C:\llvm'
+            if (-not (Test-Path $link)) {
+              $root = Split-Path (Split-Path $clang -Parent) -Parent
+              Write-Host "Creating the junction $link -> $root"
+              New-Item -ItemType Junction -Path $link -Target $root | Out-Null
+            }
+            "$link\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            $clang = Join-Path $link 'bin/clang-cl.exe'
+          }
+          foreach ($tool in @('clang-cl.exe', 'lld-link.exe')) {
+            if (-not (Test-Path (Join-Path (Split-Path $clang -Parent) $tool))) { throw "$tool is missing beside $clang" }
+          }
+          Write-Host "clang-cl: $clang"
+      - name: Prepare the pinned Windows Core tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: engine/native/bootstrap-windows.ps1 -CygwinDirectory 'C:\cygwin64'
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm verify:metadata
+      - name: Check the runner capacity
+        run: node scripts/verify-core-build-resources.mjs
+      - name: Select Core parallelism
+        id: resources
+        env:
+          LIBREOFFICE_KIT_BUILD_JOBS: ${{ inputs.jobs }}
+        run: node scripts/ci-build-resources.mjs ${{ matrix.platform }}
+      - name: Compute the build cache keys
+        id: cache
+        run: node scripts/ci-build-cache.mjs ${{ matrix.platform }}
+      - name: Restore the Core and WebGPU source download caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/tarballs
+            .build/webgpu-cache
+          key: ${{ runner.os }}-${{ matrix.platform }}-${{ steps.cache.outputs.download-key }}
+      - name: Prepare the pinned Core source
+        run: node scripts/checkout-core.mjs
+      - name: Build the ${{ matrix.platform }} engine
+        run: node scripts/build-native.mjs --platform ${{ matrix.platform }} ${{ matrix.cross }} --jobs ${{ steps.resources.outputs.jobs }}
+      - name: Archive the staged engine
+        run: node scripts/archive-engine.mjs ${{ matrix.platform }}
+      - name: Prepare verified Node headers for the SDK prebuild
+        shell: bash
+        env:
+          SDK_ARCH: ${{ matrix.arch }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+          import { join, resolve } from 'node:path';
+          import { execFileSync } from 'node:child_process';
+          const version = process.versions.node;
+          const base = `https://nodejs.org/dist/v${version}`;
+          const directory = resolve('.build/frame-forwarding-node');
+          mkdirSync(directory, { recursive: true });
+          const download = async name => {
+            const response = await fetch(`${base}/${name}`, { signal: AbortSignal.timeout(120_000) });
+            assert(response.ok, `Node download failed: ${name}, HTTP ${response.status}`);
+            return Buffer.from(await response.arrayBuffer());
+          };
+          const checksums = (await download('SHASUMS256.txt')).toString('utf8').split(/\r?\n/);
+          const verified = async (name, destination) => {
+            const entries = checksums.filter(line => line.endsWith(`  ${name}`));
+            assert(entries.length === 1 && /^[a-f0-9]{64}  /.test(entries[0]) && entries[0].length === 66 + name.length,
+              `Missing or duplicate Node checksum: ${name}`);
+            const bytes = await download(name);
+            assert(createHash('sha256').update(bytes).digest('hex') === entries[0].slice(0, 64), `Node checksum mismatch: ${name}`);
+            writeFileSync(destination, bytes);
+          };
+          const headers = join(directory, 'headers.tar.gz');
+          await verified(`node-v${version}-headers.tar.gz`, headers);
+          const tar = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32/tar.exe') : 'tar';
+          execFileSync(tar, ['-xzf', headers, '-C', directory]);
+          appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_INCLUDE=${join(directory, `node-v${version}`, 'include/node')}\n`);
+          if (process.platform === 'win32') {
+            // The build target, not the runner, selects its import library.
+            const library = join(directory, 'node.lib');
+            await verified(`win-${process.env.SDK_ARCH}/node.lib`, library);
+            appendFileSync(process.env.GITHUB_ENV, `DSH_NODE_LIB=${library}\n`);
+          }
+          NODE
+      - name: Build the frame-forwarding SDK prebuild
+        run: node packages/frame-forwarding/scripts/build.mjs --arch ${{ matrix.arch }}
+      - name: Upload the staged engine payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-payload-${{ matrix.platform }}
+          path: .release/core-payload-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+      - name: Upload the SDK prebuild
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-prebuild-${{ matrix.platform }}
+          path: packages/frame-forwarding/prebuilds/${{ matrix.platform }}
+          if-no-files-found: error
+
+  wasm:
+    name: wasm
+    needs: plan
+    if: needs.plan.outputs.wasm-runner != ''
+    runs-on: ${{ needs.plan.outputs.wasm-runner }}
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the WASM build host tools
+        run: |
+          # Core's wasm build configures a BUILD platform that runs on this host and
+          # needs the code generators; the hosted image has no gperf.
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gperf bison flex libtool autoconf automake ninja-build
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm verify:metadata
+      - name: Check the runner capacity
+        run: node scripts/verify-core-build-resources.mjs
+      - name: Select build parallelism
+        id: resources
+        env:
+          LIBREOFFICE_KIT_BUILD_JOBS: ${{ inputs.jobs }}
+        run: node scripts/ci-build-resources.mjs wasm
+      - name: Compute the build cache keys
+        id: cache
+        run: node scripts/ci-build-cache.mjs wasm
+      - name: Restore the Emscripten toolchain and Core download cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/wasm/emsdk
+            .build/wasm/tarballs
+          key: ${{ runner.os }}-wasm-${{ steps.cache.outputs.toolchain-key }}-${{ steps.cache.outputs.download-key }}
+      - name: Prepare the pinned Core source and Emscripten SDK
+        run: node scripts/checkout-wasm.mjs
+      - name: Build the portable WASM engine
+        run: node engine/wasm-source/build.mjs --stage build --jobs ${{ steps.resources.outputs.jobs }}
+      - name: Stage the WASM engine package
+        run: |
+          node engine/wasm-source/stage.mjs --source .build/wasm/core --emsdk .build/wasm/emsdk \
+            --build .build/wasm/build --bundle .build/wasm/dist
+      - name: Archive the staged engine
+        run: node scripts/archive-engine.mjs wasm
+      - name: Upload the staged engine payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-payload-wasm
+          path: .release/core-payload-wasm.tar.gz
+          if-no-files-found: error
