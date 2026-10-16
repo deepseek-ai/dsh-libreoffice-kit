@@ -1,4 +1,4 @@
-/** Produce public npm tarballs only from an audited, conversion-qualified candidate. */
+/** Produce public npm tarballs for the complete engine family of an audited candidate. */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -8,11 +8,11 @@ import { materializeEngineArchive } from './engine-archive.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
 import { isMain, tarballName } from './platform-matrix.mjs';
 import { sha256 } from './verify-artifacts.mjs';
-import { npmPublicationPlan, skipApprovalSha256 } from './npm-publication-plan.mjs';
+import { npmPublicationPlan } from './npm-publication-plan.mjs';
 
 export function prepareNpmRelease(directory, destination, env = process.env) {
   const release = validatePublication(directory, env, { target: 'npm' });
-  const plan = npmPublicationPlan(directory, release);
+  const plan = npmPublicationPlan(release);
   // Never mix new tarballs with stale or already reviewed publication output.
   mkdirSync(destination);
   const work = mkdtempSync(join(tmpdir(), 'kit-npm-release-'));
@@ -26,19 +26,16 @@ export function prepareNpmRelease(directory, destination, env = process.env) {
     }
     const adapter = candidateAdapter(directory, release);
     const adapterFile = tarballName(adapter);
-    if (plan.includeAdapter) {
-      copyFileSync(join(directory, adapterFile), join(destination, adapterFile));
-      packages.push({ name: adapter.name, version: adapter.version, file: adapterFile });
-    }
+    copyFileSync(join(directory, adapterFile), join(destination, adapterFile));
+    packages.push({ name: adapter.name, version: adapter.version, file: adapterFile });
     for (const record of packages) {
       const file = join(destination, record.file);
       const checked = auditNpmArchive(file);
       if (checked.manifest.name !== record.name || checked.manifest.version !== record.version) throw new Error('npm package identity mismatch');
       Object.assign(record, { sha256: sha256(file), bytes: statSync(file).size, access: 'public' });
     }
-    const result = { schemaVersion: 1, source: release.source, sourceCommit: env.GITHUB_SHA,
-      releaseManifestSha256: sha256(join(directory, 'release.json')), packages, skipped: plan.skipped, retained: plan.retained };
-    result.skipApprovalSha256 = skipApprovalSha256(result);
+    const result = { schemaVersion: 2, source: release.source, sourceCommit: env.GITHUB_SHA,
+      releaseManifestSha256: sha256(join(directory, 'release.json')), packages, retained: plan.retained };
     writeFileSync(join(destination, 'npm-publication.json'), `${JSON.stringify(result, null, 2)}\n`);
     writeFileSync(join(destination, 'publish-order.txt'), packages.map(record => `${record.file}\n`).join(''));
     return result;

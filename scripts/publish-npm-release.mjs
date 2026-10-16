@@ -1,4 +1,4 @@
-/** Publish qualified npm archives from the public mirror through trusted publishing with provenance. */
+/** Publish candidate npm archives from the public mirror through trusted publishing with provenance. */
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -14,7 +14,7 @@ import { validateReleaseSource, verifyReleaseSourceTag } from './release-source-
 import { auditNpmArchive } from './publication-privacy.mjs';
 import { isMain, publicRepository, readJson, tarballName } from './platform-matrix.mjs';
 import { assert, sha256 } from './verify-artifacts.mjs';
-import { npmPublicationPlan, skipApprovalSha256 } from './npm-publication-plan.mjs';
+import { npmPublicationPlan } from './npm-publication-plan.mjs';
 
 export const npmRegistry = 'https://registry.npmjs.org/';
 const diagnosticCodes = new Set(['E409', 'E429', 'E500', 'E502', 'E503', 'E504', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN',
@@ -28,7 +28,7 @@ async function digestFile(file, { gzip = false, maximumBytes = Infinity } = {}) 
   let bytes = 0;
   const sink = new Writable({ write(chunk, encoding, callback) {
     bytes += chunk.length;
-    if (bytes > maximumBytes) return callback(new Error('npm archive exceeds the qualified engine tar size'));
+    if (bytes > maximumBytes) return callback(new Error('npm archive exceeds the candidate engine tar size'));
     for (const hash of Object.values(hashes)) hash.update(chunk);
     callback();
   } });
@@ -41,25 +41,24 @@ function repositoryUrl(repository) {
   return typeof value === 'string' ? value.replace(/^git\+/, '').replace(/\.git\/?$/, '').replace(/\/$/, '') : undefined;
 }
 
-/** Validate the prepared npm archives against both their index and the qualified engine bytes. */
+/** Validate the prepared npm archives against both their index and the candidate engine bytes. */
 export async function validateNpmPublication(candidateDirectory, npmDirectory, env = process.env) {
   const release = validatePublication(candidateDirectory, env, { target: 'npm' });
   const publication = readJson(join(npmDirectory, 'npm-publication.json'));
-  assert(publication.schemaVersion === 1, 'Unsupported npm publication manifest');
+  assert(publication.schemaVersion === 2, 'Unsupported npm publication manifest');
   assert(publication.sourceCommit === env.GITHUB_SHA, 'npm publication belongs to a different source commit');
   assert(publication.releaseManifestSha256 === sha256(join(candidateDirectory, 'release.json')),
-    'npm publication belongs to a different qualified candidate');
+    'npm publication belongs to a different candidate');
   validateReleaseSource(publication.source, release.version, env.GITHUB_SHA);
   assert(publication.source.pullRequest === release.source.pullRequest, 'npm publication belongs to a different release PR');
   const adapter = candidateAdapter(candidateDirectory, release);
-  assert(adapter.version === release.version, 'npm Node API version differs from the qualified engine family');
+  assert(adapter.version === release.version, 'npm Node API version differs from the candidate engine family');
   assert(repositoryUrl(adapter.repository) === `https://github.com/${publicRepository}`,
     'npm provenance requires the package repository to name the public mirror');
-  const plan = npmPublicationPlan(candidateDirectory, release);
-  assert(JSON.stringify(publication.skipped) === JSON.stringify(plan.skipped), 'npm skipped packages differ from qualification');
+  const plan = npmPublicationPlan(release);
   assert(JSON.stringify(publication.retained) === JSON.stringify(plan.retained), 'npm retained dependencies differ from the candidate');
-  const expected = [...plan.packages, ...(plan.includeAdapter ? [adapter] : [])].map(record => ({ name: record.name, version: record.version, file: tarballName(record) }));
-  assert(Array.isArray(publication.packages) && publication.packages.length === expected.length, 'npm publication requires every qualified package');
+  const expected = [...plan.packages, adapter].map(record => ({ name: record.name, version: record.version, file: tarballName(record) }));
+  assert(Array.isArray(publication.packages) && publication.packages.length === expected.length, 'npm publication requires every candidate package');
   const order = readFileSync(join(npmDirectory, 'publish-order.txt'), 'utf8');
   assert(order === expected.map(record => `${record.file}\n`).join(''), 'npm publish order must list each engine before the Node API');
   const packages = [];
@@ -78,9 +77,9 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
     if (engine) {
       const inner = await digestFile(file, { gzip: true, maximumBytes: engine.install.bytes });
       assert(inner.bytes === engine.install.bytes && inner.sha256 === engine.install.sha256,
-        `npm engine differs from its qualified installation tar: ${identity.name}`);
+        `npm engine differs from its candidate installation tar: ${identity.name}`);
     } else {
-      assert(digest.sha256 === sha256(join(candidateDirectory, identity.file)), 'npm Node API differs from its qualified archive');
+      assert(digest.sha256 === sha256(join(candidateDirectory, identity.file)), 'npm Node API differs from its candidate archive');
     }
     const { manifest } = auditNpmArchive(file);
     assert(manifest.name === identity.name && manifest.version === identity.version, 'npm archive manifest identity mismatch');
@@ -91,8 +90,7 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
     packages.push({ ...identity, path: file, integrity: digest.integrity,
       ...(engine ? { engineInstall: { bytes: engine.install.bytes, sha256: engine.install.sha256 } } : {}) });
   }
-  assert(publication.skipApprovalSha256 === skipApprovalSha256(publication), 'npm skip approval does not match the publication bytes');
-  return { version: release.version, source: release.source, packages, skipped: plan.skipped, skipApprovalSha256: publication.skipApprovalSha256 };
+  return { version: release.version, source: release.source, packages };
 }
 
 function npm(args) {
@@ -153,7 +151,7 @@ export async function downloadRegistryArchive(url, file, maximumBytes, request =
 /**
  * gzip output varies across zlib versions. An existing engine with a different
  * gzip digest may be skipped only after checking the registry digest, auditing
- * the downloaded archive, and proving its exact tar is the qualified tar.
+ * the downloaded archive, and proving its exact tar is the candidate tar.
  * The Node API has no such exception: its original archive must match exactly.
  */
 async function assertMatching(record, state, { run, download }) {
@@ -176,7 +174,7 @@ async function assertMatching(record, state, { run, download }) {
     assert(archive.integrity === state.integrity, `Existing npm engine archive disagrees with registry integrity: ${record.name}`);
     const inner = await digestFile(file, { gzip: true, maximumBytes: record.engineInstall.bytes });
     assert(inner.bytes === record.engineInstall.bytes && inner.sha256 === record.engineInstall.sha256,
-      `npm engine ${record.name}@${record.version} already exists with different qualified installation bytes; publication stopped`);
+      `npm engine ${record.name}@${record.version} already exists with different candidate installation bytes; publication stopped`);
     const { manifest } = auditNpmArchive(file);
     assert(manifest.name === record.name && manifest.version === record.version, 'Existing npm engine archive identity mismatch');
     state.equivalentEngineTar = true;
@@ -209,7 +207,7 @@ export async function publishNpmPackages(publication, { tag, run = npm, download
   let skippedPublished = 0;
   for (const [index, record] of publication.packages.entries()) {
     if (states[index].kind === 'present') {
-      log(`npm publish: ${record.name}@${record.version} is already published with ${states[index].equivalentEngineTar ? 'the identical qualified engine tar (gzip differs)' : 'identical bytes'}; skipped`);
+      log(`npm publish: ${record.name}@${record.version} is already published with ${states[index].equivalentEngineTar ? 'the identical candidate engine tar (gzip differs)' : 'identical bytes'}; skipped`);
       skippedPublished++;
       continue;
     }
@@ -233,15 +231,13 @@ export async function publishNpmRelease(candidateDirectory, npmDirectory, option
   const publication = await validateNpmPublication(candidateDirectory, npmDirectory, options.env ?? process.env);
   validateDistTag(publication.version, options.tag);
   if (options.validateOnly) return { validated: publication.packages.length, version: publication.version, tag: options.tag };
-  assert(publication.skipped.length === 0 || options.approvedSkipsSha256 === publication.skipApprovalSha256,
-    'Skipped qualification requires a second user confirmation for this exact npm publication plan');
   verifyReleaseSourceTag(publicRepository, publication.source.tag, publication.source, options.runGithub);
-  return { ...await publishNpmPackages(publication, options), skippedUnqualified: publication.skipped };
+  return publishNpmPackages(publication, options);
 }
 
 if (isMain(import.meta.url)) {
-  const { values, positionals } = parseArgs({ options: { tag: { type: 'string' }, 'validate-only': { type: 'boolean' }, 'approved-skips-sha256': { type: 'string' } }, allowPositionals: true });
+  const { values, positionals } = parseArgs({ options: { tag: { type: 'string' }, 'validate-only': { type: 'boolean' } }, allowPositionals: true });
   assert(positionals.length === 2, 'Usage: node scripts/publish-npm-release.mjs <candidate-directory> <npm-directory> --tag latest|next [--validate-only]');
-  const result = await publishNpmRelease(resolve(positionals[0]), resolve(positionals[1]), { tag: values.tag, validateOnly: values['validate-only'], approvedSkipsSha256: values['approved-skips-sha256'] });
+  const result = await publishNpmRelease(resolve(positionals[0]), resolve(positionals[1]), { tag: values.tag, validateOnly: values['validate-only'] });
   console.log(JSON.stringify(result));
 }

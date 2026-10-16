@@ -11,10 +11,8 @@
 # Publication tools run from the dispatch checkout, matching
 # libreoffice-kit-publish-npm.yml; the candidate manifests and archives are data.
 #
-# npm publication stays a separate action in the public mirror: mirror this release there
-# and dispatch **LibreOffice Kit publish npm** with the same tag and the artifact manifest
-# SHA-256 this workflow prints. Missing or failed host receipts exclude that engine package
-# from publication and require the skip plan confirmation that workflow prints.
+# npm publication does not depend on this workflow: the public mirror publishes the
+# candidate's packages with the npm candidate SHA-256 the candidate workflow reports.
 name: LibreOffice Kit publish release
 
 on:
@@ -212,12 +210,6 @@ jobs:
             console.log('', 'Existing npm dependencies (not uploaded):');
             for (const record of publication.retained) console.log(`- ${record.name}@${record.version}`);
           }
-          if (publication.skipped.length) {
-            console.log('', 'Skipped packages:');
-            for (const record of publication.skipped) console.log(`- ${record.name}@${record.version}: ${record.reason}`);
-            console.log('', `Skip approval SHA-256: ${publication.skipApprovalSha256}`);
-            console.log('The publication dispatch needs this exact fingerprint after the user confirms the skips.');
-          }
           NODE
           {
             echo "### Published release $CANDIDATE_TAG"
@@ -227,7 +219,5 @@ jobs:
             echo
             cat .release/publication-plan.txt
             echo
-            echo "Artifact manifest SHA-256: \`$(sha256sum .release/candidate/artifact-manifest.json | cut -d' ' -f1)\`"
-            echo
-            echo "Next: mirror this release to deepseek-ai/dsh-libreoffice-kit, then dispatch **LibreOffice Kit publish npm** there from master with \`release_tag=$CANDIDATE_TAG\` and that \`artifact_manifest_sha256\`."
+            echo "These receipts are for manual review; npm publication from deepseek-ai/dsh-libreoffice-kit does not read them."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -13,8 +13,8 @@ import { prepareNpmRelease } from '../scripts/prepare-npm-release.mjs';
 import { engineVersion, enginePrefix, kitManifest, publicRepository, releaseTag, releaseTargets, tarballName } from '../scripts/platform-matrix.mjs';
 import { sha256 } from '../scripts/verify-artifacts.mjs';
 import { downloadRegistryArchive, npmRegistry, npmVersionState, publishNpmPackages, publishNpmRelease, validateDistTag, validateNpmPublication } from '../scripts/publish-npm-release.mjs';
-import { skipApprovalSha256 } from '../scripts/npm-publication-plan.mjs';
-import { publicationAssets, writePublicationIndex } from '../scripts/release-publish.mjs';
+import { npmCandidateFiles, npmCandidateSha256 } from '../scripts/npm-publication-plan.mjs';
+import { publicationAssets, validatePublication, writePublicationIndex } from '../scripts/release-publish.mjs';
 import { prepareRetainedEngines, retainedArchivePath, retainedInstallTar, verifyRegistryEngine } from '../scripts/retained-engines.mjs';
 
 // These small archives test the publication boundary, not real engine qualification.
@@ -56,7 +56,7 @@ function fixture(t, changeManifest = manifest => manifest, engineVersions = {}, 
   return { directory, destination, env, release, publication, savePublication };
 }
 
-test('npm validation binds every prepared archive to the qualified candidate and keeps engines before the adapter', async t => {
+test('npm validation binds every prepared archive to the candidate and keeps engines before the adapter', async t => {
   const { directory, destination, env, publication, release } = fixture(t);
   const validated = await validateNpmPublication(directory, destination, env);
   assert.deepEqual(validated.packages.map(record => record.name), publication.packages.map(record => record.name));
@@ -78,8 +78,8 @@ test('npm validation rejects the wrong source, candidate, inventory, order and a
   const original = structuredClone(publication);
   for (const [change, message] of [
     [() => { publication.sourceCommit = '2'.repeat(40); }, /different source commit/],
-    [() => { publication.releaseManifestSha256 = '2'.repeat(64); }, /different qualified candidate/],
-    [() => { publication.packages.pop(); }, /every qualified package/],
+    [() => { publication.releaseManifestSha256 = '2'.repeat(64); }, /different candidate/],
+    [() => { publication.packages.pop(); }, /every candidate package/],
     [() => { publication.packages.reverse(); }, /identity or canonical order/],
     [() => { publication.packages[0].file = '../wrong.tgz'; }, /identity or canonical order/],
     [() => { publication.packages[0].sha256 = '2'.repeat(64); }, /checksum mismatch/],
@@ -95,7 +95,7 @@ test('npm validation rejects the wrong source, candidate, inventory, order and a
   await assert.rejects(validateNpmPublication(directory, destination, env), /publish order/);
 });
 
-test('a rehashed replacement npm engine still fails the qualified inner-tar comparison', async t => {
+test('a rehashed replacement npm engine still fails the candidate inner-tar comparison', async t => {
   const { directory, destination, env, publication, savePublication } = fixture(t);
   const record = publication.packages[0];
   const file = join(destination, record.file);
@@ -103,10 +103,10 @@ test('a rehashed replacement npm engine still fails the qualified inner-tar comp
   record.bytes = statSync(file).size;
   record.sha256 = sha256(file);
   savePublication();
-  await assert.rejects(validateNpmPublication(directory, destination, env), /qualified installation tar|qualified engine tar size/);
+  await assert.rejects(validateNpmPublication(directory, destination, env), /candidate installation tar|candidate engine tar size/);
 });
 
-test('a rehashed replacement Node API still fails the qualified archive comparison', async t => {
+test('a rehashed replacement Node API still fails the candidate archive comparison', async t => {
   const { directory, destination, env, publication, savePublication } = fixture(t);
   const record = publication.packages.at(-1);
   const file = join(destination, record.file);
@@ -133,6 +133,25 @@ test('npm validation requires the family to name the public mirror that publishe
   const { directory, destination, env } = fixture(t, manifest => ({ ...manifest, repository: internal }), {}, manifest => ({ ...manifest, repository: internal }));
   await assert.rejects(validateNpmPublication(directory, destination, env), /name the public mirror/);
   assert.equal(kitManifest().repository.url, `https://github.com/${publicRepository}`);
+});
+
+test('the npm candidate digest binds the manifest, every attached engine and the Node API in order', t => {
+  const { directory, release } = fixture(t);
+  const adapter = tarballName(kitManifest());
+  const files = npmCandidateFiles(release);
+  assert.deepEqual(files, ['release.json', ...release.packages.map(record => record.file), adapter]);
+  const lines = files.map(file => `${sha256(join(directory, file))}  ${file}\n`).join('');
+  const digest = npmCandidateSha256(directory, release);
+  assert.equal(digest, createHash('sha256').update(lines).digest('hex'));
+  for (const file of ['release.json', release.packages[0].file, adapter]) {
+    const original = readFileSync(join(directory, file));
+    writeFileSync(join(directory, file), Buffer.concat([original, Buffer.from('\n')]));
+    assert.notEqual(npmCandidateSha256(directory, release), digest, file);
+    writeFileSync(join(directory, file), original);
+  }
+  assert.equal(npmCandidateSha256(directory, release), digest);
+  const retained = { ...release, packages: release.packages.map((record, index) => index === 0 ? { ...record, registry: {} } : record) };
+  assert.ok(!npmCandidateFiles(retained).includes(release.packages[0].file));
 });
 
 const integrity = `sha512-${Buffer.alloc(64, 1).toString('base64')}`;
@@ -324,7 +343,7 @@ function gzipVariant() {
   return { publication, record, inner, remote, integrityOf };
 }
 
-test('gzip-only engine differences are skipped after the registry digest and qualified tar match', async () => {
+test('gzip-only engine differences are skipped after the registry digest and candidate tar match', async () => {
   const { publication, record, remote, integrityOf } = gzipVariant();
   const calls = [];
   const logs = [];
@@ -345,7 +364,7 @@ test('gzip-only engine differences are skipped after the registry digest and qua
   assert.deepEqual(result, { published: 2, skippedPublished: 1, packages: [publication.packages[0], publication.packages[2]].map(publishRecord) });
   assert.equal(existsSync(temporary), false);
   assert.equal(calls.filter(args => args[0] === 'publish').length, 2);
-  assert.ok(logs.some(line => line.includes('identical qualified engine tar (gzip differs)')));
+  assert.ok(logs.some(line => line.includes('identical candidate engine tar (gzip differs)')));
 });
 
 test('registry digest and exact inner-tar conflicts are rejected before any write', async () => {
@@ -370,7 +389,7 @@ test('registry digest and exact inner-tar conflicts are rejected before any writ
       return args[2] === 'dist.tarball' ? { status: 0, stdout: JSON.stringify(`${npmRegistry}engine.tgz`) }
         : present(failureKind === 'registry' ? otherIntegrity : integrityOf(bytes));
     }, download: async (url, file) => { temporary = file; writeFileSync(file, bytes); } }),
-    /disagrees with registry integrity|different qualified installation bytes|qualified engine tar size|privacy check failed/);
+    /disagrees with registry integrity|different candidate installation bytes|candidate engine tar size|privacy check failed/);
     assert.equal(writes, 0);
     assert.equal(existsSync(temporary), false);
   }
@@ -412,51 +431,33 @@ test('the Node API never accepts a gzip-only equivalence exception', async () =>
     assert.equal(args[0], 'view');
     assert.equal(args[2], 'dist.integrity');
     return args[1].startsWith(`${record.name}@`) ? present(integrityOf(remote)) : absent();
-  }, download: async () => { assert.fail('only qualified engines may compare inner tar bytes'); } }), /already exists with different bytes/);
+  }, download: async () => { assert.fail('only engines may compare inner tar bytes'); } }), /already exists with different bytes/);
 });
 
-test('missing platform qualification skips its npm package and requires exact second confirmation', async t => {
+test('npm publication ignores host qualification and publishes the complete candidate family', async t => {
   const { directory, env, release } = fixture(t);
   const evidence = JSON.parse(readFileSync(join(directory, 'verification.json')));
-  evidence.platforms = evidence.platforms.filter(record => record.platform !== 'darwin-arm64');
+  evidence.platforms[0].passed = false;
+  evidence.platforms[0].sourceCommit = '9'.repeat(40);
+  evidence.platforms = evidence.platforms.filter(record => record.platform !== 'darwin-x64');
   writeFileSync(join(directory, 'verification.json'), JSON.stringify(evidence));
-  const destination = join(directory, 'qualified');
-  const publication = prepareNpmRelease(directory, destination, env);
-  assert.equal(publication.packages.length, release.packages.length);
-  assert.ok(!publication.packages.some(record => record.name.endsWith('-darwin-arm64')));
-  assert.deepEqual(publication.skipped, [{ name: `${enginePrefix}-darwin-arm64`, version: engineVersion('darwin-arm64'),
-    platform: 'darwin-arm64', reason: 'missing-qualification' }]);
-  const validated = await validateNpmPublication(directory, destination, env);
-  assert.equal(validated.packages[0].name, `${enginePrefix}-darwin-x64`);
-  assert.deepEqual(validated.packages[0].engineInstall, { bytes: release.packages[1].install.bytes, sha256: release.packages[1].install.sha256 });
-  for (const approvedSkipsSha256 of [undefined, '0'.repeat(64)])
-    await assert.rejects(publishNpmRelease(directory, destination, { env, tag: 'next', approvedSkipsSha256,
-      runGithub() { assert.fail('No publication access before second confirmation'); },
-      run() { assert.fail('No registry access before second confirmation'); } }), /second user confirmation/);
-  await assert.rejects(publishNpmRelease(directory, destination, { env, tag: 'next', approvedSkipsSha256: publication.skipApprovalSha256,
-    runGithub(args) { throw new Error(`approved plan reached ${args[1]}`); } }),
-  new RegExp(`approved plan reached repos/${publicRepository}/git/ref/tags/`));
-  assert.notEqual(skipApprovalSha256({ ...publication, source: { ...publication.source, commit: '2'.repeat(40) } }), publication.skipApprovalSha256);
-  const changed = structuredClone(publication);
-  changed.packages[0].sha256 = '3'.repeat(64);
-  assert.notEqual(skipApprovalSha256(changed), publication.skipApprovalSha256);
-  changed.skipped = [];
-  writeFileSync(join(destination, 'npm-publication.json'), JSON.stringify(changed));
-  await assert.rejects(validateNpmPublication(directory, destination, env), /skipped packages differ/);
-});
-
-test('a candidate without qualification prepares an empty publication plan including an explicit adapter skip', async t => {
-  const { directory, env, release } = fixture(t);
+  const expected = [...release.packages.map(record => record.name), kitManifest().name];
+  const withReceipts = prepareNpmRelease(directory, join(directory, 'with-receipts'), env);
+  assert.deepEqual(withReceipts.packages.map(record => record.name), expected);
   rmSync(join(directory, 'verification.json'));
-  const destination = join(directory, 'unqualified');
+  const destination = join(directory, 'without-receipts');
   const publication = prepareNpmRelease(directory, destination, env);
-  assert.deepEqual(publication.packages, []);
-  assert.equal(publication.skipped.length, release.packages.length + 1);
-  assert.equal(publication.skipped.at(-1).reason, 'no-qualified-engine');
-  assert.deepEqual((await validateNpmPublication(directory, destination, env)).packages, []);
+  assert.deepEqual(publication.packages, withReceipts.packages);
+  assert.deepEqual(Object.keys(publication).sort(), ['packages', 'releaseManifestSha256', 'retained', 'schemaVersion', 'source', 'sourceCommit']);
+  const validated = await validateNpmPublication(directory, destination, env);
+  assert.deepEqual(validated.packages.map(record => record.name), expected);
+  assert.deepEqual(validated.packages[0].engineInstall, { bytes: release.packages[0].install.bytes, sha256: release.packages[0].install.sha256 });
+  await assert.rejects(publishNpmRelease(directory, destination, { env, tag: 'next',
+    runGithub(args) { throw new Error(`publication reached ${args[1]}`); } }),
+  new RegExp(`publication reached repos/${publicRepository}/git/ref/tags/`));
 });
 
-test('skipped receipts cannot substitute another source or ambiguous platform inventory', t => {
+test('GitHub publication still rejects receipts for another source or an ambiguous platform inventory', t => {
   const { directory, env } = fixture(t);
   const original = JSON.parse(readFileSync(join(directory, 'verification.json')));
   for (const mutate of [
@@ -467,7 +468,7 @@ test('skipped receipts cannot substitute another source or ambiguous platform in
     const evidence = structuredClone(original);
     mutate(evidence);
     writeFileSync(join(directory, 'verification.json'), JSON.stringify(evidence));
-    assert.throws(() => prepareNpmRelease(directory, join(directory, 'invalid'), env), /different candidate bytes|Unknown or duplicate/);
+    assert.throws(() => validatePublication(directory, env), /different candidate bytes|Unknown or duplicate/);
   }
 });
 
@@ -491,7 +492,7 @@ function retainWasmEngine(candidate) {
   return { record, gzip };
 }
 
-test('retained npm engines qualify offline without a release attachment or another staging input', async t => {
+test('retained npm engines qualify offline without a release attachment or another publication input', async t => {
   const candidate = fixture(t, undefined, { wasm: '0.1.5' });
   const { directory, release, env } = candidate;
   const { record, gzip } = retainWasmEngine(candidate);
@@ -509,8 +510,6 @@ test('retained npm engines qualify offline without a release attachment or anoth
   assert.equal(publication.packages.length, 5);
   assert.ok(publication.packages.every(item => item.name !== record.name));
   assert.equal(publication.retained[0].name, record.name);
-  assert.deepEqual(publication.skipped, []);
-  assert.equal(publication.skipApprovalSha256, null);
   assert.equal((await validateNpmPublication(directory, destination, env)).packages.length, 5);
   assert.ok(publicationAssets(release).every(file => typeof file === 'string' && !file.includes('wasm')));
   writePublicationIndex(directory, release, release.source.repository);
