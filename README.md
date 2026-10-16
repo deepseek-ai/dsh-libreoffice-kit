@@ -10,7 +10,7 @@ English | [中文](README.zh.md)
 
 ## Current goal
 
-**Font-friendly Office conversion, rendering, and native editing in Node.js.** The `0.2.0` candidate provides persistent DOCX, XLSX, and PPTX editing with optional native Skia Graphite rendering alongside format conversion, spreadsheet recalculation, the CLI, direct PNG rendering, and shared converter-factory font caches.
+**Font-friendly Office conversion, rendering, and native editing in Node.js.** The `0.2.1` candidate provides persistent DOCX, XLSX, and PPTX editing with optional native Skia Graphite rendering alongside format conversion, spreadsheet recalculation, the CLI, direct PNG rendering, and shared converter-factory font caches.
 
 The priorities are document layout and readable text, explicit control over available fonts and substitutions, and an engine that applications can bundle and run offline. Size reduction serves that goal: retain the import, layout, drawing, and PDF-export machinery these documents need while removing unrelated desktop features and resources.
 
@@ -20,10 +20,10 @@ Binary `.doc`, `.xls`, and `.ppt` support covers OLE compound documents such as 
 
 ## Quick start
 
-Requires Node.js **22.19.0 or newer**. Once the candidate is published, install `0.2.0` with its optional engines. Before publication, prepare and qualify local packages using the [build guide](docs/building.md):
+Requires Node.js **22.19.0 or newer**. Once the candidate is published, install `0.2.1` with its optional engines. Before publication, prepare and qualify local packages using the [build guide](docs/building.md):
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0
+npm install @deepseek-ai/libreoffice-kit@0.2.1
 ```
 
 The package installs the `dsoffice` command. From a local installation:
@@ -61,7 +61,7 @@ The `@deepseek-ai/libreoffice-kit/editor` entry opens one native process per DOC
 
 Native Word, Excel and PowerPoint views hide comment bodies, anchors, tags, cell indicators and hover popups in both read-only and editing modes. Original-format snapshots retain comment text, authors and reply links; the editor provides no comment viewer.
 
-On macOS and Windows, `renderBackend` selects how the native editor draws. The default `"auto"` uses LibreOffice's existing Skia Ganesh GPU backend (Vulkan on Windows, Metal on macOS) and keeps CPU drawing when the driver is denylisted or the GPU context cannot start; the resolved backend is reported so callers can surface that fallback. `"ganesh"` requires the GPU backend and rejects the open when it is unavailable, `"graphite"` opts into the experimental Dawn/WebGPU recorder, and `"raster"` forces CPU drawing for diagnostics. Failures never select another backend silently. The 0.2.0 candidate pins 0.2.0 native preview engines for macOS and Windows on ARM64 and x64; WASM uses the rebuilt 0.2.0 engine. Shared-image receivers still release frames after display completion, and switching backends requires explicitly opening a new document process.
+On macOS and Windows, `renderBackend` selects how the native editor draws. The default `"auto"` uses LibreOffice's existing Skia Ganesh GPU backend (Vulkan on Windows, Metal on macOS) and keeps CPU drawing when the driver is denylisted or the GPU context cannot start; the resolved backend is reported so callers can surface that fallback. `"ganesh"` requires the GPU backend and rejects the open when it is unavailable, `"graphite"` opts into the experimental Dawn/WebGPU recorder, and `"raster"` forces CPU drawing for diagnostics. Failures never select another backend silently. The 0.2.1 candidate pins 0.2.1 native preview engines for macOS and Windows on ARM64 and x64; WASM uses the rebuilt 0.2.1 engine. Shared-image receivers still release frames after display completion, and switching backends requires explicitly opening a new document process.
 
 ## Font control
 

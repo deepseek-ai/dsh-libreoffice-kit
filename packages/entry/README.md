@@ -8,14 +8,14 @@ The conversion and native preview entry points can run together in one process, 
 
 Binary `.doc`, `.xls`, and `.ppt` inputs must be OLE compound documents, such as Office 97–2003 files. Renamed RTF/HTML and `.wps` inputs are unsupported. `missingFonts` is empty for binary inputs because their font tables are interpreted by LibreOffice rather than the OOXML inspector.
 
-The Node API version is independent of its platform engine versions. The 0.2.0 candidate selects 0.2.0 macOS and Windows ARM64/x64 engines and a rebuilt portable 0.2.0 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion. Missing native packages select WASM; malformed installed packages reject.
+The Node API version is independent of its platform engine versions. The 0.2.1 candidate selects 0.2.1 macOS and Windows ARM64/x64 engines and a rebuilt portable 0.2.1 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion. Missing native packages select WASM; malformed installed packages reject.
 
 ## Installation and usage
 
-Use Node.js 22.19.0 or newer. This command applies after 0.2.0 is published; unpublished candidates must be built and qualified from source first:
+Use Node.js 22.19.0 or newer. This command applies after 0.2.1 is published; unpublished candidates must be built and qualified from source first:
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.0
+npm install @deepseek-ai/libreoffice-kit@0.2.1
 ```
 
 npm installs the shared WASM engine and any matching native engine. The adapter prefers a compatible installed native engine, then selects WASM when no native package supports the host or the optional native package is absent. A corrupt installed package rejects with `unavailable`. Conversion failures never switch engines.
