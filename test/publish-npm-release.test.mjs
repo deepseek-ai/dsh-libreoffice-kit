@@ -10,7 +10,7 @@ import test from 'node:test';
 import { npmFixture } from './archive-fixture.mjs';
 import { materializeEngineArchive, packEngineArchive } from '../scripts/engine-archive.mjs';
 import { prepareNpmRelease } from '../scripts/prepare-npm-release.mjs';
-import { engineVersion, enginePrefix, kitManifest, releaseTag, releaseTargets, tarballName } from '../scripts/platform-matrix.mjs';
+import { engineVersion, enginePrefix, kitManifest, publicRepository, releaseTag, releaseTargets, tarballName } from '../scripts/platform-matrix.mjs';
 import { sha256 } from '../scripts/verify-artifacts.mjs';
 import { downloadRegistryArchive, npmRegistry, npmVersionState, publishNpmPackages, publishNpmRelease, validateDistTag, validateNpmPublication } from '../scripts/publish-npm-release.mjs';
 import { skipApprovalSha256 } from '../scripts/npm-publication-plan.mjs';
@@ -18,11 +18,11 @@ import { publicationAssets, writePublicationIndex } from '../scripts/release-pub
 import { prepareRetainedEngines, retainedArchivePath, retainedInstallTar, verifyRegistryEngine } from '../scripts/retained-engines.mjs';
 
 // These small archives test the publication boundary, not real engine qualification.
-function fixture(t, changeManifest = manifest => manifest, engineVersions = {}) {
+function fixture(t, changeManifest = manifest => manifest, engineVersions = {}, changeAdapter = manifest => manifest) {
   const directory = mkdtempSync(join(tmpdir(), 'kit-npm-publisher-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
   const destination = join(directory, 'npm');
-  const adapterManifest = { ...kitManifest(), optionalDependencies: { ...Object.fromEntries(releaseTargets([]).map(platform => [`${enginePrefix}-${platform}`, engineVersions[platform] ?? engineVersion(platform)])), koffi: '3.1.1' } };
+  const adapterManifest = changeAdapter({ ...kitManifest(), optionalDependencies: { ...Object.fromEntries(releaseTargets([]).map(platform => [`${enginePrefix}-${platform}`, engineVersions[platform] ?? engineVersion(platform)])), koffi: '3.1.1' } });
   const version = adapterManifest.version;
   const env = { GITHUB_REF: `refs/tags/${releaseTag(version)}`, GITHUB_SHA: '1'.repeat(40) };
   const platforms = releaseTargets([]);
@@ -128,6 +128,13 @@ test('npm validation rejects private archives, alternate registries and an unrel
   }
 });
 
+test('npm validation requires the family to name the public mirror that publishes it', async t => {
+  const internal = { type: 'git', url: 'https://github.com/deepseek-harness/libreoffice-kit' };
+  const { directory, destination, env } = fixture(t, manifest => ({ ...manifest, repository: internal }), {}, manifest => ({ ...manifest, repository: internal }));
+  await assert.rejects(validateNpmPublication(directory, destination, env), /name the public mirror/);
+  assert.equal(kitManifest().repository.url, `https://github.com/${publicRepository}`);
+});
+
 const integrity = `sha512-${Buffer.alloc(64, 1).toString('base64')}`;
 const otherIntegrity = `sha512-${Buffer.alloc(64, 2).toString('base64')}`;
 const family = () => ({ version: '1.0.0', packages: ['engine-a', 'engine-b', 'entry'].map(name => ({ name: `@deepseek-ai/${name}`,
@@ -136,32 +143,31 @@ const absent = () => ({ status: 1, stdout: JSON.stringify({ error: { code: 'E404
 const present = (value = integrity) => ({ status: 0, stdout: JSON.stringify(value), stderr: '' });
 const failure = code => ({ status: 1, stdout: JSON.stringify({ error: { code, summary: 'diagnostic-redacted-value' } }), stderr: '' });
 const quiet = { sleep: async () => {}, log() {} };
-const stageRecord = record => ({ name: record.name, version: record.version,
-  stageId: `00000000-0000-4000-8000-${createHash('sha256').update(record.name).digest('hex').slice(0, 12)}` });
-function stageSuccess(args, publication = family()) {
-  assert.deepEqual(args.slice(0, 2), ['stage', 'publish']);
-  const record = publication.packages.find(record => record.path === args[2]);
+const publishRecord = record => ({ name: record.name, version: record.version, integrity: record.integrity });
+function publishSuccess(args, publication = family()) {
+  assert.equal(args[0], 'publish');
+  const record = publication.packages.find(record => record.path === args[1]);
   assert.ok(record);
-  return { status: 0, stdout: JSON.stringify({ [record.name]: stageRecord(record) }) };
+  return { status: 0, stdout: JSON.stringify({ [record.name]: { id: `${record.name}@${record.version}`, ...publishRecord(record), shasum: '0'.repeat(40) } }) };
 }
 
-test('the complete family is preflighted, then staged once in engine-first order with approval receipts', async () => {
+test('the complete family is preflighted, then published once in engine-first order with provenance', async () => {
   const calls = [];
   const publication = family();
   const result = await publishNpmPackages(publication, { ...quiet, tag: 'latest', run(args) {
     calls.push(args);
-    return args[0] === 'view' ? absent() : stageSuccess(args, publication);
+    return args[0] === 'view' ? absent() : publishSuccess(args, publication);
   } });
   assert.deepEqual(calls.slice(0, 3).map(args => args[0]), ['view', 'view', 'view']);
-  assert.deepEqual(calls.slice(3), publication.packages.map(record => ['stage', 'publish', record.path, '--ignore-scripts', '--access', 'public',
-    '--tag', 'latest', '--registry', npmRegistry, '--provenance=false', '--json']));
-  assert.deepEqual(result, { staged: 3, skippedPublished: 0, stages: publication.packages.map(stageRecord) });
+  assert.deepEqual(calls.slice(3), publication.packages.map(record => ['publish', record.path, '--ignore-scripts', '--access', 'public',
+    '--tag', 'latest', '--registry', npmRegistry, '--provenance', '--json']));
+  assert.deepEqual(result, { published: 3, skippedPublished: 0, packages: publication.packages.map(publishRecord) });
 });
 
 test('a conflict on the last version rejects before writing any package', async () => {
   let writes = 0;
   await assert.rejects(publishNpmPackages(family(), { ...quiet, tag: 'latest', run(args) {
-    if (args[0] === 'stage') writes++;
+    if (args[0] === 'publish') writes++;
     return args[1].startsWith('@deepseek-ai/entry@') ? present(otherIntegrity) : absent();
   } }), /already exists with different bytes/);
   assert.equal(writes, 0);
@@ -171,49 +177,49 @@ test('already published identical versions are skipped without modifying their d
   const calls = [];
   const result = await publishNpmPackages(family(), { ...quiet, tag: 'latest', run(args) {
     calls.push(args);
-    return args[0] === 'view' ? (args[1].includes('engine-a@') ? present() : absent()) : stageSuccess(args);
+    return args[0] === 'view' ? (args[1].includes('engine-a@') ? present() : absent()) : publishSuccess(args);
   } });
-  assert.deepEqual(result, { staged: 2, skippedPublished: 1, stages: family().packages.slice(1).map(stageRecord) });
-  assert.deepEqual(calls.filter(args => args[0] === 'stage').map(args => args[2]), ['/temporary/engine-b.tgz', '/temporary/entry.tgz']);
-  assert.ok(calls.every(args => ['view', 'stage'].includes(args[0])));
+  assert.deepEqual(result, { published: 2, skippedPublished: 1, packages: family().packages.slice(1).map(publishRecord) });
+  assert.deepEqual(calls.filter(args => args[0] === 'publish').map(args => args[1]), ['/temporary/engine-b.tgz', '/temporary/entry.tgz']);
+  assert.ok(calls.every(args => ['view', 'publish'].includes(args[0])));
 });
 
-test('a fully published family produces zero pending stages and no registry writes', async () => {
+test('a fully published family produces no registry writes', async () => {
   const result = await publishNpmPackages(family(), { ...quiet, tag: 'next', run(args) {
     assert.equal(args[0], 'view');
     assert.equal(args[2], 'dist.integrity');
     return present();
   } });
-  assert.deepEqual(result, { staged: 0, skippedPublished: 3, stages: [] });
+  assert.deepEqual(result, { published: 0, skippedPublished: 3, packages: [] });
 });
 
-test('preview releases skip identical published macOS packages and stage the remaining family', async () => {
+test('preview releases skip identical published macOS packages and publish the remaining family', async () => {
   const publication = { version: kitManifest().version, packages: [...releaseTargets([]).map(platform => ({
     name: `${enginePrefix}-${platform}`, version: engineVersion(platform), path: `/temporary/${platform}.tgz`, integrity,
   })), { name: kitManifest().name, version: kitManifest().version, path: '/temporary/entry.tgz', integrity }] };
   const writes = [];
   const result = await publishNpmPackages(publication, { ...quiet, tag: 'next', run(args) {
     if (args[0] === 'view') return args[1].includes('-darwin-') ? present() : absent();
-    writes.push(args[2]);
-    return stageSuccess(args, publication);
+    writes.push(args[1]);
+    return publishSuccess(args, publication);
   } });
   assert.deepEqual(writes, ['/temporary/win32-arm64.tgz', '/temporary/win32-x64.tgz', '/temporary/wasm.tgz', '/temporary/entry.tgz']);
-  assert.equal(result.staged, 4);
+  assert.equal(result.published, 4);
   assert.equal(result.skippedPublished, 2);
 });
 
-test('already published WASM is retained while new native engines and the adapter are staged', async () => {
+test('already published WASM is retained while new native engines and the adapter are published', async () => {
   const publication = { version: kitManifest().version, packages: [...releaseTargets([]).map(platform => ({
     name: `${enginePrefix}-${platform}`, version: platform === 'wasm' ? '0.0.0-retained' : engineVersion(platform), path: `/temporary/${platform}.tgz`, integrity,
   })), { name: kitManifest().name, version: kitManifest().version, path: '/temporary/entry.tgz', integrity }] };
   const writes = [];
   const result = await publishNpmPackages(publication, { ...quiet, tag: 'next', run(args) {
     if (args[0] === 'view') return args[1] === `${enginePrefix}-wasm@0.0.0-retained` ? present() : absent();
-    writes.push(args[2]);
-    return stageSuccess(args, publication);
+    writes.push(args[1]);
+    return publishSuccess(args, publication);
   } });
   assert.deepEqual(writes, [...releaseTargets([]).filter(platform => platform !== 'wasm').map(platform => `/temporary/${platform}.tgz`), '/temporary/entry.tgz']);
-  assert.equal(result.staged, 5);
+  assert.equal(result.published, 5);
   assert.equal(result.skippedPublished, 1);
 });
 
@@ -227,7 +233,7 @@ test('only an explicit npm 404 establishes absence; authentication and transport
   assert.throws(() => npmVersionState(record, () => ({ status: 0, stdout: '""' })), /invalid integrity/);
 });
 
-test('successful staging is pending approval and never inferred from a public registry read', async () => {
+test('uploads are spaced and never inferred from a public registry read', async () => {
   const publication = family();
   const sleeps = [];
   const logs = [];
@@ -236,61 +242,66 @@ test('successful staging is pending approval and never inferred from a public re
   const result = await publishNpmPackages(publication, { log: line => logs.push(line), tag: 'next', sleep: async ms => { sleeps.push(ms); }, run(args) {
     if (args[0] === 'view') { assert.equal(writes, 0); reads++; return absent(); }
     writes++;
-    return stageSuccess(args, publication);
+    return publishSuccess(args, publication);
   } });
   assert.equal(writes, 3);
   assert.equal(reads, 3);
   assert.deepEqual(sleeps, [2_000, 2_000]);
-  assert.deepEqual(result, { staged: 3, skippedPublished: 0, stages: publication.packages.map(stageRecord) });
-  assert.ok(logs.every(line => line.includes('awaiting maintainer review and approval')));
+  assert.deepEqual(result, { published: 3, skippedPublished: 0, packages: publication.packages.map(publishRecord) });
+  assert.ok(logs.every(line => line.includes('published with provenance under the next dist-tag')));
 });
 
-test('stage failures never retry or use public absence as evidence that the upload did not land', async () => {
+test('publish failures never retry within a run and report a redacted error code', async () => {
   for (const code of ['E403', 'E409', 'E503', 'ETIMEDOUT', 'ECONNRESET']) {
     const publication = family();
     publication.packages = publication.packages.slice(0, 1);
     let writes = 0;
     await assert.rejects(publishNpmPackages(publication, { ...quiet, tag: 'latest', run(args) {
       if (args[0] === 'view') { assert.equal(writes, 0); return absent(); }
-      assert.deepEqual(args.slice(0, 2), ['stage', 'publish']);
+      assert.equal(args[0], 'publish');
       writes++;
       return failure(code);
-    } }), error => error.message.includes(code) && error.message.includes('inspect npm staged packages before retrying')
+    } }), error => error.message.includes(code) && error.message.includes('rerunning the workflow skips versions that already carry these bytes')
       && !error.message.includes('diagnostic-redacted-value'));
     assert.equal(writes, 1);
   }
 });
 
-test('a successful stage response requires a package-specific UUID receipt and never prints raw diagnostics', async () => {
+test('a successful publish response requires a package-specific receipt for the validated bytes and never prints raw diagnostics', async () => {
   const publication = family();
   publication.packages = publication.packages.slice(0, 1);
   const record = publication.packages[0];
-  for (const stdout of ['diagnostic-redacted-value', JSON.stringify({ stageId: stageRecord(record).stageId }),
-    JSON.stringify({ [record.name]: { ...stageRecord(record), stageId: 'diagnostic-redacted-value' } }),
-    JSON.stringify({ [record.name]: { ...stageRecord(record), version: '2.0.0' } })]) {
+  for (const stdout of ['diagnostic-redacted-value', JSON.stringify(publishRecord(record)),
+    JSON.stringify({ [record.name]: { ...publishRecord(record), integrity: otherIntegrity } }),
+    JSON.stringify({ [record.name]: { ...publishRecord(record), version: '2.0.0' } })]) {
     let writes = 0;
     await assert.rejects(publishNpmPackages(publication, { ...quiet, tag: 'latest', run(args) {
       if (args[0] === 'view') { assert.equal(writes, 0); return absent(); }
       writes++;
       return { status: 0, stdout };
-    } }), error => error.message.includes('without a valid stage receipt') && !error.message.includes('diagnostic-redacted-value'));
+    } }), error => error.message.includes('without a receipt for the validated bytes') && !error.message.includes('diagnostic-redacted-value'));
     assert.equal(writes, 1);
   }
 });
 
-test('a partial staging failure preserves earlier stage IDs in logs and stops before the remaining packages', async () => {
+test('a partial publication stops before the remaining packages and a rerun skips what landed', async () => {
   const publication = family();
   const logs = [];
+  const registry = new Map();
   let writes = 0;
-  await assert.rejects(publishNpmPackages(publication, { ...quiet, log: line => logs.push(line), tag: 'latest', run(args) {
-    if (args[0] === 'view') { assert.equal(writes, 0); return absent(); }
+  const run = args => {
+    if (args[0] === 'view') return registry.has(args[1]) ? present(registry.get(args[1])) : absent();
     writes++;
-    return writes === 1 ? stageSuccess(args, publication) : failure('E409');
-  } }), /inspect npm staged packages before retrying/);
+    if (writes === 2) return failure('E503');
+    const record = publication.packages.find(record => record.path === args[1]);
+    registry.set(`${record.name}@${record.version}`, record.integrity);
+    return publishSuccess(args, publication);
+  };
+  await assert.rejects(publishNpmPackages(publication, { ...quiet, log: line => logs.push(line), tag: 'latest', run }), /E503/);
   assert.equal(writes, 2);
   assert.equal(logs.length, 1);
-  assert.ok(logs[0].includes(stageRecord(publication.packages[0]).stageId));
-  assert.ok(logs[0].includes('awaiting maintainer review and approval'));
+  const result = await publishNpmPackages(publication, { ...quiet, tag: 'latest', run });
+  assert.deepEqual(result, { published: 2, skippedPublished: 1, packages: publication.packages.slice(1).map(publishRecord) });
 });
 
 test('dist-tags are explicit and prereleases never advance latest', () => {
@@ -321,7 +332,7 @@ test('gzip-only engine differences are skipped after the registry digest and qua
   let downloaded = false;
   const result = await publishNpmPackages(publication, { ...quiet, tag: 'latest', log: line => logs.push(line), run(args) {
     calls.push(args);
-    if (args[0] === 'stage') { assert.equal(downloaded, true); return stageSuccess(args, publication); }
+    if (args[0] === 'publish') { assert.equal(downloaded, true); return publishSuccess(args, publication); }
     if (!args[1].startsWith(`${record.name}@`)) return absent();
     return args[2] === 'dist.tarball' ? { status: 0, stdout: JSON.stringify(`${npmRegistry}engine.tgz`) } : present(integrityOf(remote));
   }, download: async (url, file, maximumBytes) => {
@@ -331,9 +342,9 @@ test('gzip-only engine differences are skipped after the registry digest and qua
     writeFileSync(file, remote);
     downloaded = true;
   } });
-  assert.deepEqual(result, { staged: 2, skippedPublished: 1, stages: [publication.packages[0], publication.packages[2]].map(stageRecord) });
+  assert.deepEqual(result, { published: 2, skippedPublished: 1, packages: [publication.packages[0], publication.packages[2]].map(publishRecord) });
   assert.equal(existsSync(temporary), false);
-  assert.equal(calls.filter(args => args[0] === 'stage').length, 2);
+  assert.equal(calls.filter(args => args[0] === 'publish').length, 2);
   assert.ok(logs.some(line => line.includes('identical qualified engine tar (gzip differs)')));
 });
 
@@ -354,7 +365,7 @@ test('registry digest and exact inner-tar conflicts are rejected before any writ
     let writes = 0;
     let temporary;
     await assert.rejects(publishNpmPackages(publication, { ...quiet, tag: 'latest', run(args) {
-      if (args[0] === 'stage') { writes++; return stageSuccess(args, publication); }
+      if (args[0] === 'publish') { writes++; return publishSuccess(args, publication); }
       if (!args[1].startsWith(`${record.name}@`)) return absent();
       return args[2] === 'dist.tarball' ? { status: 0, stdout: JSON.stringify(`${npmRegistry}engine.tgz`) }
         : present(failureKind === 'registry' ? otherIntegrity : integrityOf(bytes));
@@ -423,7 +434,8 @@ test('missing platform qualification skips its npm package and requires exact se
       runGithub() { assert.fail('No publication access before second confirmation'); },
       run() { assert.fail('No registry access before second confirmation'); } }), /second user confirmation/);
   await assert.rejects(publishNpmRelease(directory, destination, { env, tag: 'next', approvedSkipsSha256: publication.skipApprovalSha256,
-    runGithub() { throw new Error('approved plan reached source verification'); } }), /approved plan reached source verification/);
+    runGithub(args) { throw new Error(`approved plan reached ${args[1]}`); } }),
+  new RegExp(`approved plan reached repos/${publicRepository}/git/ref/tags/`));
   assert.notEqual(skipApprovalSha256({ ...publication, source: { ...publication.source, commit: '2'.repeat(40) } }), publication.skipApprovalSha256);
   const changed = structuredClone(publication);
   changed.packages[0].sha256 = '3'.repeat(64);
@@ -433,7 +445,7 @@ test('missing platform qualification skips its npm package and requires exact se
   await assert.rejects(validateNpmPublication(directory, destination, env), /skipped packages differ/);
 });
 
-test('a candidate without qualification prepares an empty staging plan including an explicit adapter skip', async t => {
+test('a candidate without qualification prepares an empty publication plan including an explicit adapter skip', async t => {
   const { directory, env, release } = fixture(t);
   rmSync(join(directory, 'verification.json'));
   const destination = join(directory, 'unqualified');

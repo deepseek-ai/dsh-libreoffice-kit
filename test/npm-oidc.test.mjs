@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyNpmOidc } from '../scripts/verify-npm-oidc.mjs';
-import { sourceRepository, kitManifest, releaseTargets, enginePrefix } from '../scripts/platform-matrix.mjs';
+import { publicRepository, sourceRepository, kitManifest, releaseTargets, enginePrefix } from '../scripts/platform-matrix.mjs';
 
 function fixture() {
-  const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: sourceRepository,
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: publicRepository,
     ACTIONS_ID_TOKEN_REQUEST_URL: 'https://pipelines.actions.githubusercontent.com/example/idtoken?api-version=2.0',
     ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'runner-request-secret' };
   const calls = [];
@@ -44,8 +44,8 @@ test('OIDC verification exchanges tokens for exactly the declared release packag
   assert.doesNotMatch(JSON.stringify(result), /secret/);
 });
 
-test('OIDC verification rejects non-CI, wrong repository and missing permissions before network access', async () => {
-  for (const changes of [{ GITHUB_ACTIONS: 'false' }, { GITHUB_REPOSITORY: 'another/repo' },
+test('OIDC verification rejects non-CI, the internal source repository and missing permissions before network access', async () => {
+  for (const changes of [{ GITHUB_ACTIONS: 'false' }, { GITHUB_REPOSITORY: 'another/repo' }, { GITHUB_REPOSITORY: sourceRepository },
     { ACTIONS_ID_TOKEN_REQUEST_URL: '' }, { ACTIONS_ID_TOKEN_REQUEST_TOKEN: '' }]) {
     const f = fixture();
     Object.assign(f.env, changes);

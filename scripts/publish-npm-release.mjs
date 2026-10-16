@@ -1,4 +1,4 @@
-/** Stage qualified npm archives for a maintainer to review and approve on npm. */
+/** Publish qualified npm archives from the public mirror through trusted publishing with provenance. */
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 import { candidateAdapter, validatePublication } from './release-publish.mjs';
 import { validateReleaseSource, verifyReleaseSourceTag } from './release-source-tag.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
-import { isMain, readJson, tarballName } from './platform-matrix.mjs';
+import { isMain, publicRepository, readJson, tarballName } from './platform-matrix.mjs';
 import { assert, sha256 } from './verify-artifacts.mjs';
 import { npmPublicationPlan, skipApprovalSha256 } from './npm-publication-plan.mjs';
 
@@ -53,6 +53,8 @@ export async function validateNpmPublication(candidateDirectory, npmDirectory, e
   assert(publication.source.pullRequest === release.source.pullRequest, 'npm publication belongs to a different release PR');
   const adapter = candidateAdapter(candidateDirectory, release);
   assert(adapter.version === release.version, 'npm Node API version differs from the qualified engine family');
+  assert(repositoryUrl(adapter.repository) === `https://github.com/${publicRepository}`,
+    'npm provenance requires the package repository to name the public mirror');
   const plan = npmPublicationPlan(candidateDirectory, release);
   assert(JSON.stringify(publication.skipped) === JSON.stringify(plan.skipped), 'npm skipped packages differ from qualification');
   assert(JSON.stringify(publication.retained) === JSON.stringify(plan.retained), 'npm retained dependencies differ from the candidate');
@@ -190,45 +192,41 @@ export function validateDistTag(version, tag) {
 }
 
 /**
- * Stage a fully validated family. Staging does not publish a version or change
- * registry dist-tags; a maintainer must review and approve each returned stage.
- * A public-registry lookup cannot tell whether an earlier staging POST landed,
- * so each package is attempted once and uncertain failures require inspection.
+ * Publish a fully validated family through npm trusted publishing. Every
+ * version is preflighted before the first upload, so a conflict late in the
+ * sequence writes nothing; a rerun after a partial failure skips the versions
+ * that already carry the validated bytes. npm attaches provenance to each upload.
  */
 export async function publishNpmPackages(publication, { tag, run = npm, download = downloadRegistryArchive, sleep = delay, log = console.log } = {}) {
   validateDistTag(publication.version, tag);
-  // Preflight the complete family before the first staging POST, so a conflict
-  // late in the sequence does not leave unnecessary pending stages behind.
   const states = [];
   for (const record of publication.packages) {
     const state = npmVersionState(record, run);
     await assertMatching(record, state, { run, download });
     states.push(state);
   }
-  const stages = [];
+  const published = [];
   let skippedPublished = 0;
   for (const [index, record] of publication.packages.entries()) {
     if (states[index].kind === 'present') {
-      log(`npm stage: ${record.name}@${record.version} is already published with ${states[index].equivalentEngineTar ? 'the identical qualified engine tar (gzip differs)' : 'identical bytes'}; skipped`);
+      log(`npm publish: ${record.name}@${record.version} is already published with ${states[index].equivalentEngineTar ? 'the identical qualified engine tar (gzip differs)' : 'identical bytes'}; skipped`);
       skippedPublished++;
       continue;
     }
-    if (stages.length > 0) await sleep(spacingMs);
-    const result = run(['stage', 'publish', record.path, '--ignore-scripts', '--access', 'public', '--tag', tag,
-      '--registry', npmRegistry, '--provenance=false', '--json']);
+    if (published.length > 0) await sleep(spacingMs);
+    const result = run(['publish', record.path, '--ignore-scripts', '--access', 'public', '--tag', tag,
+      '--registry', npmRegistry, '--provenance', '--json']);
     assert(result.status === 0,
-      `npm stage publish did not confirm success for ${record.name}@${record.version} (${errorCode(result)}); `
-      + 'inspect npm staged packages before retrying because the upload may have landed; registry details redacted');
+      `npm publish did not confirm success for ${record.name}@${record.version} (${errorCode(result)}); `
+      + 'rerunning the workflow skips versions that already carry these bytes; registry details redacted');
     let receipt;
     try { receipt = JSON.parse(result.stdout)?.[record.name]; } catch { /* Never echo npm output containing untrusted metadata. */ }
-    assert(receipt?.name === record.name && receipt?.version === record.version
-      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(receipt?.stageId ?? ''),
-    `npm stage publish reported success for ${record.name}@${record.version} without a valid stage receipt; inspect npm staged packages before retrying`);
-    const stage = { name: record.name, version: record.version, stageId: receipt.stageId };
-    stages.push(stage);
-    log(`npm stage: ${record.name}@${record.version} staged as ${stage.stageId}; awaiting maintainer review and approval on npm`);
+    assert(receipt?.name === record.name && receipt?.version === record.version && receipt?.integrity === record.integrity,
+      `npm publish reported success for ${record.name}@${record.version} without a receipt for the validated bytes; inspect the registry before retrying`);
+    published.push({ name: record.name, version: record.version, integrity: record.integrity });
+    log(`npm publish: ${record.name}@${record.version} published with provenance under the ${tag} dist-tag`);
   }
-  return { staged: stages.length, skippedPublished, stages };
+  return { published: published.length, skippedPublished, packages: published };
 }
 
 export async function publishNpmRelease(candidateDirectory, npmDirectory, options = {}) {
@@ -237,7 +235,7 @@ export async function publishNpmRelease(candidateDirectory, npmDirectory, option
   if (options.validateOnly) return { validated: publication.packages.length, version: publication.version, tag: options.tag };
   assert(publication.skipped.length === 0 || options.approvedSkipsSha256 === publication.skipApprovalSha256,
     'Skipped qualification requires a second user confirmation for this exact npm publication plan');
-  verifyReleaseSourceTag(publication.source.repository, publication.source.tag, publication.source, options.runGithub);
+  verifyReleaseSourceTag(publicRepository, publication.source.tag, publication.source, options.runGithub);
   return { ...await publishNpmPackages(publication, options), skippedUnqualified: publication.skipped };
 }
 

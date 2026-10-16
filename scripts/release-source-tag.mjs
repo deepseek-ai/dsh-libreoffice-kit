@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { assert } from './verify-artifacts.mjs';
-import { isMain, matchesReleaseTag, releaseTag, sourceRepository } from './platform-matrix.mjs';
+import { isMain, matchesReleaseTag, publicRepository, releaseTag, sourceRepository } from './platform-matrix.mjs';
 import { npmVersionState } from './publish-npm-release.mjs';
 
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -36,14 +36,16 @@ export function githubReleaseRead(args, capture = true) {
  * Resolve a tag without executing files from the tagged commit. Prereleases may
  * use an open PR, including a draft. A recorded merged PR remains valid when
  * its exact head belongs to master; stable versions must belong to master.
- * @param repository - Repository owning both the PR and release.
+ * The public mirror carries master commits only, so its tag must identify a
+ * master commit and the returned identity still names the source repository.
+ * @param repository - Source repository or its public mirror, owning both the tag and release.
  * @param tag - Exact Kit release tag.
  * @param run - Read-only GitHub CLI runner.
  * @param options - Optional recorded PR and workflow dispatch identity.
  * @returns The verified release identity and, for uploaded candidates, release ID.
  */
 export function resolveReleaseSource(repository, tag, run = githubReleaseRead, { pullRequest, dispatchRef, dispatchCommit, uploaded = false } = {}) {
-  assert(repository === sourceRepository, 'Release source and destination repositories differ');
+  assert(repository === sourceRepository || repository === publicRepository, 'Release source must be the source repository or its public mirror');
   const version = tag?.startsWith('libreoffice-kit-v') ? tag.slice('libreoffice-kit-v'.length).split('+')[0] : '';
   assert(versionPattern.test(version) && matchesReleaseTag(tag, version), 'An exact Kit release tag is required');
   assert(pullRequest === undefined || (Number.isSafeInteger(pullRequest) && pullRequest > 0), 'Invalid release pull request');
@@ -62,8 +64,10 @@ export function resolveReleaseSource(repository, tag, run = githubReleaseRead, {
   assert(manifest.name === '@deepseek-ai/libreoffice-kit' && manifest.version === version, 'Source tag and package version differ');
   const comparison = read(`compare/${commit}...master`);
   const onMaster = ['ahead', 'identical'].includes(comparison.status);
+  const mirror = repository === publicRepository;
+  assert(!mirror || onMaster, 'Public mirror release source must belong to its master');
   let selected;
-  if (pullRequest !== undefined || !onMaster) {
+  if (!mirror && (pullRequest !== undefined || !onMaster)) {
     assert(version.includes('-'), 'Stable release source must belong to master');
     const candidates = pullRequest === undefined ? read(`commits/${commit}/pulls?per_page=100`) : [read(`pulls/${pullRequest}`)];
     const matches = candidates.filter(pr => (pr.state === 'open'
@@ -77,7 +81,8 @@ export function resolveReleaseSource(repository, tag, run = githubReleaseRead, {
     assert(selected?.state === 'open' && dispatchRef === `refs/heads/${selected.head.ref}` && dispatchCommit === commit,
       'Candidate workflow must run from master or the exact candidate PR head');
   }
-  const source = releaseSource(version, commit, selected?.number, tag);
+  // The mirror has no pull requests; it retains the PR identity the source repository verified.
+  const source = releaseSource(version, commit, mirror ? pullRequest : selected?.number, tag);
   if (!uploaded) return source;
   const release = read(`releases/tags/${tag}`);
   assert(release.tag_name === tag && release.draft === false && release.prerelease === version.includes('-'),
@@ -94,7 +99,7 @@ export function verifyReleaseSourceTag(repository, tag, source, run = githubRele
   return actual;
 }
 
-/** Require new versions to be absent and retained engine versions to exist; staging verifies retained bytes. */
+/** Require new versions to be absent and retained engine versions to exist; publication verifies retained bytes. */
 export function requireUnpublishedSource(source, inspect, run = githubReleaseRead) {
   const packages = ['entry', 'darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm'];
   for (const platform of packages) {
@@ -113,9 +118,9 @@ export function requireUnpublishedSource(source, inspect, run = githubReleaseRea
 }
 
 if (isMain(import.meta.url)) {
-  const { values, positionals } = parseArgs({ options: { 'pull-request': { type: 'string' }, uploaded: { type: 'boolean' }, 'require-unpublished': { type: 'boolean' } }, allowPositionals: true });
-  assert(positionals.length === 1, 'Usage: node scripts/release-source-tag.mjs <tag> [--pull-request <number>] [--uploaded] [--require-unpublished]');
-  const source = resolveReleaseSource(sourceRepository, positionals[0], githubReleaseRead, {
+  const { values, positionals } = parseArgs({ options: { 'pull-request': { type: 'string' }, uploaded: { type: 'boolean' }, 'require-unpublished': { type: 'boolean' }, public: { type: 'boolean' } }, allowPositionals: true });
+  assert(positionals.length === 1, 'Usage: node scripts/release-source-tag.mjs <tag> [--pull-request <number>] [--uploaded] [--require-unpublished] [--public]');
+  const source = resolveReleaseSource(values.public ? publicRepository : sourceRepository, positionals[0], githubReleaseRead, {
     ...(values['pull-request'] === undefined ? {} : { pullRequest: Number(values['pull-request']) }),
     ...(process.env.GITHUB_ACTIONS === 'true' ? { dispatchRef: process.env.GITHUB_REF, dispatchCommit: process.env.GITHUB_SHA } : {}),
     uploaded: values.uploaded,

@@ -9,6 +9,11 @@ export const enginePrefix = '@deepseek-ai/libreoffice-kit';
 export const releaseRepository = 'deepseek-harness/libreoffice-kit';
 /** Repository maintaining the source and Actions builds referenced by release evidence. */
 export const sourceRepository = releaseRepository;
+/**
+ * Public mirror whose master fast-forwards from the source repository's `public` branch.
+ * npm trusted publishing runs there, so package provenance names a public repository.
+ */
+export const publicRepository = 'deepseek-ai/dsh-libreoffice-kit';
 export const wasmName = `${enginePrefix}-wasm`;
 export const kitPackageName = '@deepseek-ai/libreoffice-kit';
 export const nodeRange = '>=22.19.0';

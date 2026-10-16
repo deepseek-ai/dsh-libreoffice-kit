@@ -268,7 +268,7 @@ jobs:
             `Source: \`${source.commit}\` on ${origin}.`,
             '',
             `The engine archives and the Node adapter are attached exactly as compiled by [build run ${process.env.BUILD_RUN}](${process.env.BUILD_RUN_URL}).`,
-            `Uploaded candidate qualification is pending; npm staging has not been dispatched. Dispatch **LibreOffice Kit checks** with \`candidate_tag=${process.env.CANDIDATE_TAG}\` on the matching hosts before publication.`,
+            `Uploaded candidate qualification is pending; npm publication has not been dispatched. Dispatch **LibreOffice Kit checks** with \`candidate_tag=${process.env.CANDIDATE_TAG}\` on the matching hosts before publication.`,
             '',
           ].join('\n'));
           NODE
