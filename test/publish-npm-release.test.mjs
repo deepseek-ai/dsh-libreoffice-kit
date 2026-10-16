@@ -10,7 +10,7 @@ import test from 'node:test';
 import { npmFixture } from './archive-fixture.mjs';
 import { materializeEngineArchive, packEngineArchive } from '../scripts/engine-archive.mjs';
 import { prepareNpmRelease } from '../scripts/prepare-npm-release.mjs';
-import { engineVersion, enginePrefix, kitManifest, publicRepository, releaseTag, releaseTargets, tarballName } from '../scripts/platform-matrix.mjs';
+import { engineVersion, enginePrefix, kitManifest, publicRepository, releaseTag, releaseTargets, sourceRepository, tarballName } from '../scripts/platform-matrix.mjs';
 import { sha256 } from '../scripts/verify-artifacts.mjs';
 import { downloadRegistryArchive, npmRegistry, npmVersionState, publishNpmPackages, publishNpmRelease, validateDistTag, validateNpmPublication } from '../scripts/publish-npm-release.mjs';
 import { npmCandidateFiles, npmCandidateSha256 } from '../scripts/npm-publication-plan.mjs';
@@ -67,7 +67,7 @@ test('npm validation binds every prepared archive to the candidate and keeps eng
     assert.equal(record.integrity, `sha512-${createHash('sha512').update(readFileSync(record.path)).digest('base64')}`);
   }
   const tag = kitManifest().version.includes('-') ? 'next' : 'latest';
-  const result = await publishNpmRelease(directory, destination, { env, tag, validateOnly: true,
+  const result = await publishNpmRelease(directory, destination, { env, tag, validateOnly: true, repository: publicRepository,
     run() { assert.fail('validation must not contact npm'); } });
   assert.deepEqual(result, { validated: publication.packages.length, version: kitManifest().version, tag });
 });
@@ -161,7 +161,7 @@ const family = () => ({ version: '1.0.0', packages: ['engine-a', 'engine-b', 'en
 const absent = () => ({ status: 1, stdout: JSON.stringify({ error: { code: 'E404' } }), stderr: '' });
 const present = (value = integrity) => ({ status: 0, stdout: JSON.stringify(value), stderr: '' });
 const failure = code => ({ status: 1, stdout: JSON.stringify({ error: { code, summary: 'diagnostic-redacted-value' } }), stderr: '' });
-const quiet = { sleep: async () => {}, log() {} };
+const quiet = { sleep: async () => {}, log() {}, provenance: true };
 const publishRecord = record => ({ name: record.name, version: record.version, integrity: record.integrity });
 function publishSuccess(args, publication = family()) {
   assert.equal(args[0], 'publish');
@@ -179,8 +179,21 @@ test('the complete family is preflighted, then published once in engine-first or
   } });
   assert.deepEqual(calls.slice(0, 3).map(args => args[0]), ['view', 'view', 'view']);
   assert.deepEqual(calls.slice(3), publication.packages.map(record => ['publish', record.path, '--ignore-scripts', '--access', 'public',
-    '--tag', 'latest', '--registry', npmRegistry, '--provenance', '--json']));
-  assert.deepEqual(result, { published: 3, skippedPublished: 0, packages: publication.packages.map(publishRecord) });
+    '--tag', 'latest', '--registry', npmRegistry, '--provenance=true', '--json']));
+  assert.deepEqual(result, { published: 3, skippedPublished: 0, provenance: true, packages: publication.packages.map(publishRecord) });
+});
+
+test('the internal repository publishes without provenance and the choice is never implicit', async () => {
+  const calls = [];
+  const publication = family();
+  const result = await publishNpmPackages(publication, { ...quiet, provenance: false, tag: 'latest', run(args) {
+    calls.push(args);
+    return args[0] === 'view' ? absent() : publishSuccess(args, publication);
+  } });
+  assert.ok(calls.filter(args => args[0] === 'publish').every(args => args.includes('--provenance=false')));
+  assert.deepEqual(result, { published: 3, skippedPublished: 0, provenance: false, packages: publication.packages.map(publishRecord) });
+  await assert.rejects(publishNpmPackages(publication, { ...quiet, provenance: undefined, tag: 'latest',
+    run() { assert.fail('no registry access without a provenance choice'); } }), /explicit provenance choice/);
 });
 
 test('a conflict on the last version rejects before writing any package', async () => {
@@ -198,7 +211,7 @@ test('already published identical versions are skipped without modifying their d
     calls.push(args);
     return args[0] === 'view' ? (args[1].includes('engine-a@') ? present() : absent()) : publishSuccess(args);
   } });
-  assert.deepEqual(result, { published: 2, skippedPublished: 1, packages: family().packages.slice(1).map(publishRecord) });
+  assert.deepEqual(result, { published: 2, skippedPublished: 1, provenance: true, packages: family().packages.slice(1).map(publishRecord) });
   assert.deepEqual(calls.filter(args => args[0] === 'publish').map(args => args[1]), ['/temporary/engine-b.tgz', '/temporary/entry.tgz']);
   assert.ok(calls.every(args => ['view', 'publish'].includes(args[0])));
 });
@@ -209,7 +222,7 @@ test('a fully published family produces no registry writes', async () => {
     assert.equal(args[2], 'dist.integrity');
     return present();
   } });
-  assert.deepEqual(result, { published: 0, skippedPublished: 3, packages: [] });
+  assert.deepEqual(result, { published: 0, skippedPublished: 3, provenance: true, packages: [] });
 });
 
 test('preview releases skip identical published macOS packages and publish the remaining family', async () => {
@@ -258,7 +271,7 @@ test('uploads are spaced and never inferred from a public registry read', async 
   const logs = [];
   let writes = 0;
   let reads = 0;
-  const result = await publishNpmPackages(publication, { log: line => logs.push(line), tag: 'next', sleep: async ms => { sleeps.push(ms); }, run(args) {
+  const result = await publishNpmPackages(publication, { log: line => logs.push(line), tag: 'next', provenance: true, sleep: async ms => { sleeps.push(ms); }, run(args) {
     if (args[0] === 'view') { assert.equal(writes, 0); reads++; return absent(); }
     writes++;
     return publishSuccess(args, publication);
@@ -266,7 +279,7 @@ test('uploads are spaced and never inferred from a public registry read', async 
   assert.equal(writes, 3);
   assert.equal(reads, 3);
   assert.deepEqual(sleeps, [2_000, 2_000]);
-  assert.deepEqual(result, { published: 3, skippedPublished: 0, packages: publication.packages.map(publishRecord) });
+  assert.deepEqual(result, { published: 3, skippedPublished: 0, provenance: true, packages: publication.packages.map(publishRecord) });
   assert.ok(logs.every(line => line.includes('published with provenance under the next dist-tag')));
 });
 
@@ -320,7 +333,7 @@ test('a partial publication stops before the remaining packages and a rerun skip
   assert.equal(writes, 2);
   assert.equal(logs.length, 1);
   const result = await publishNpmPackages(publication, { ...quiet, tag: 'latest', run });
-  assert.deepEqual(result, { published: 2, skippedPublished: 1, packages: publication.packages.slice(1).map(publishRecord) });
+  assert.deepEqual(result, { published: 2, skippedPublished: 1, provenance: true, packages: publication.packages.slice(1).map(publishRecord) });
 });
 
 test('dist-tags are explicit and prereleases never advance latest', () => {
@@ -361,7 +374,7 @@ test('gzip-only engine differences are skipped after the registry digest and can
     writeFileSync(file, remote);
     downloaded = true;
   } });
-  assert.deepEqual(result, { published: 2, skippedPublished: 1, packages: [publication.packages[0], publication.packages[2]].map(publishRecord) });
+  assert.deepEqual(result, { published: 2, skippedPublished: 1, provenance: true, packages: [publication.packages[0], publication.packages[2]].map(publishRecord) });
   assert.equal(existsSync(temporary), false);
   assert.equal(calls.filter(args => args[0] === 'publish').length, 2);
   assert.ok(logs.some(line => line.includes('identical candidate engine tar (gzip differs)')));
@@ -452,9 +465,12 @@ test('npm publication ignores host qualification and publishes the complete cand
   const validated = await validateNpmPublication(directory, destination, env);
   assert.deepEqual(validated.packages.map(record => record.name), expected);
   assert.deepEqual(validated.packages[0].engineInstall, { bytes: release.packages[0].install.bytes, sha256: release.packages[0].install.sha256 });
-  await assert.rejects(publishNpmRelease(directory, destination, { env, tag: 'next',
-    runGithub(args) { throw new Error(`publication reached ${args[1]}`); } }),
-  new RegExp(`publication reached repos/${publicRepository}/git/ref/tags/`));
+  for (const repository of [publicRepository, sourceRepository])
+    await assert.rejects(publishNpmRelease(directory, destination, { env, tag: 'next', repository,
+      runGithub(args) { throw new Error(`publication reached ${args[1]}`); } }),
+    new RegExp(`publication reached repos/${repository}/git/ref/tags/`));
+  await assert.rejects(publishNpmRelease(directory, destination, { env, tag: 'next', repository: 'someone/else',
+    runGithub() { assert.fail('an unknown repository must not reach GitHub'); } }), /source repository or its public mirror/);
 });
 
 test('GitHub publication still rejects receipts for another source or an ambiguous platform inventory', t => {

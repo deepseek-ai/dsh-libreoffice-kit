@@ -112,17 +112,29 @@ publishing a subset when a declared platform has no receipt. Because loaded byte
 never replaced, collect every host receipt before dispatching it: a later receipt changes
 `verification.json`, which requires a new candidate revision rather than another upload.
 
-### Publishing to npm from the public mirror
+### Publishing to npm
 
-npm packages are published only from the public mirror
+`libreoffice-kit-publish-npm.yml` publishes from this repository or from the public mirror
 [`deepseek-ai/dsh-libreoffice-kit`](https://github.com/deepseek-ai/dsh-libreoffice-kit).
 npm records provenance only for a public repository built on a GitHub-hosted runner, and
-it rejects a package whose `repository.url` names a different repository; every package
-manifest names the mirror. The mirror's `master` fast-forwards from this repository's
-`public` branch, so a released commit has the same SHA in both repositories. Each Kit
-package on npm has one trusted publisher: the mirror, workflow
-`libreoffice-kit-publish-npm.yml`, environment `npm-publish`, permitted to publish
-directly. The workflow's job is skipped in this repository.
+only when `repository.url` names that repository; every package manifest names the mirror.
+A mirror publication therefore carries provenance, and a publication from this internal
+repository runs with `--provenance=false`. Each Kit package on npm has two trusted
+publishers, one per repository, both naming workflow `libreoffice-kit-publish-npm.yml` and
+environment `npm-publish` and both permitted to publish directly. A newly added trusted
+publisher expires unless its first publication succeeds within two days.
+
+To publish from this repository, dispatch the workflow on `master` with the candidate's
+tag and the npm candidate SHA-256; no asset copying is needed:
+
+```sh
+gh workflow run libreoffice-kit-publish-npm.yml --repo deepseek-harness/libreoffice-kit \
+  --ref master -f release_tag=libreoffice-kit-v0.2.1 -f npm_candidate_sha256=<sha256>
+```
+
+The rest of this section publishes from the mirror. The mirror's `master` fast-forwards
+from this repository's `public` branch, so a released commit has the same SHA in both
+repositories.
 
 npm publication depends only on the candidate that `libreoffice-kit-candidate.yml`
 uploads. Host qualification (**LibreOffice Kit checks** and
@@ -155,8 +167,8 @@ gh release create libreoffice-kit-v0.2.1 --repo deepseek-ai/dsh-libreoffice-kit 
   --title 'LibreOffice Kit 0.2.1' --notes 'LibreOffice Kit 0.2.1 engines and Node API.' mirror/*
 ```
 
-Dispatch the publication with the npm candidate SHA-256 that the candidate workflow
-prints in its summary and release notes:
+Dispatch the publication in the mirror with the npm candidate SHA-256 that the candidate
+workflow prints in its summary and release notes:
 
 ```sh
 gh workflow run libreoffice-kit-publish-npm.yml --repo deepseek-ai/dsh-libreoffice-kit \
@@ -164,11 +176,11 @@ gh workflow run libreoffice-kit-publish-npm.yml --repo deepseek-ai/dsh-libreoffi
 ```
 
 The digest covers the `<sha256>  <file>` lines of `release.json`, every attached engine
-archive and the Node API archive, in that order. The workflow requires the tag to
-identify a commit on the mirror's `master`, checks every downloaded asset against the
-mirror release's digests, requires exactly those assets and the dispatched digest, then
+archive and the Node API archive, in that order. In either repository the workflow
+verifies the tag there (in the mirror it must identify a commit on `master`), checks
+every downloaded asset against that release's digests, requires exactly those assets and the dispatched digest, then
 audits and derives the npm archives, verifies that each package can obtain an npm OIDC
-token, and runs `npm publish --provenance` in engine-first order. Before the first upload
+token, and runs `npm publish` in engine-first order with an explicit `--provenance` value. Before the first upload
 it checks every version against the registry, so a conflict publishes nothing; a version
 that already carries the validated bytes is skipped, so a rerun after a partial failure
 completes the family without uploading a package twice.
@@ -286,7 +298,7 @@ Run `scripts/verify-release-host.mjs` on matching local hosts as well (`--wasm-o
 
 With `GITHUB_REF=refs/tags/libreoffice-kit-v<version>` and the candidate `GITHUB_SHA`, run `pnpm release:publish <candidate-directory> --validate-only`, then `--publish` to attach checksums and qualification records. `pnpm release:prepare-npm <candidate-directory> <new-output-directory>` derives the standard engine `.tgz` files from that qualified candidate and copies the unchanged adapter archive. Upload those tarballs and `npm-publication.json` to the same Release without replacing existing assets. Application tests download these exact assets, verify the external manifest digest, source identity, `releaseManifestSha256`, and every package size/hash, then install from their local cache. Qualification of a different source, archive or package version does not cover them.
 
-npm publication is a separate action. When requested, follow [Publishing to npm from the public mirror](#publishing-to-npm-from-the-public-mirror) and dispatch **LibreOffice Kit publish npm** on the mirror's `master` with `release_tag`, `npm_candidate_sha256` and the intended `dist_tag`. The workflow runs publication tools from its trusted master commit; it reads candidate manifests and archives as data and never executes an unmerged PR's scripts with OIDC credentials. The mirror carries master commits only, so a prerelease built from an open PR is published only after its commit reaches `public`. It rechecks the tag on the mirror before publishing the complete candidate family through npm OIDC with provenance; host qualification receipts are not inputs. A request limited to GitHub candidates or application testing stops before this npm action.
+npm publication is a separate action. When requested, follow [Publishing to npm](#publishing-to-npm) and dispatch **LibreOffice Kit publish npm** on `master`, in this repository or in the public mirror, with `release_tag`, `npm_candidate_sha256` and the intended `dist_tag`. The workflow runs publication tools from its trusted master commit; it reads candidate manifests and archives as data and never executes an unmerged PR's scripts with OIDC credentials. The mirror carries master commits only, so a prerelease built from an open PR can be published from the mirror only after its commit reaches `public`. The workflow rechecks the tag in the dispatching repository before publishing the complete candidate family through npm OIDC; only the mirror's publication carries provenance, and host qualification receipts are not inputs. A request limited to GitHub candidates or application testing stops before this npm action.
 
 An unpublished prerelease may use an immutable candidate revision tag, for example `libreoffice-kit-v0.2.0-alpha6+candidate.2`. Set `LIBREOFFICE_KIT_RELEASE_TAG` to that exact tag while packing. The source, receipts, publication inventory and workflow dispatch retain it; the npm package version remains `0.2.0-alpha6`. Never move an earlier tag or replace its assets. Retained engine versions must exist on npm and publication verifies their identical bytes before skipping them.
 

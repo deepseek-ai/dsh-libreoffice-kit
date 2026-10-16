@@ -1,4 +1,4 @@
-/** Publish candidate npm archives from the public mirror through trusted publishing with provenance. */
+/** Publish candidate npm archives through trusted publishing; the public mirror adds provenance. */
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 import { candidateAdapter, validatePublication } from './release-publish.mjs';
 import { validateReleaseSource, verifyReleaseSourceTag } from './release-source-tag.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
-import { isMain, publicRepository, readJson, tarballName } from './platform-matrix.mjs';
+import { isMain, npmPublishingRepositories, publicRepository, readJson, tarballName } from './platform-matrix.mjs';
 import { assert, sha256 } from './verify-artifacts.mjs';
 import { npmPublicationPlan } from './npm-publication-plan.mjs';
 
@@ -193,9 +193,11 @@ export function validateDistTag(version, tag) {
  * Publish a fully validated family through npm trusted publishing. Every
  * version is preflighted before the first upload, so a conflict late in the
  * sequence writes nothing; a rerun after a partial failure skips the versions
- * that already carry the validated bytes. npm attaches provenance to each upload.
+ * that already carry the validated bytes. With `provenance`, npm must attach a
+ * provenance attestation to each upload or reject it.
  */
-export async function publishNpmPackages(publication, { tag, run = npm, download = downloadRegistryArchive, sleep = delay, log = console.log } = {}) {
+export async function publishNpmPackages(publication, { tag, provenance, run = npm, download = downloadRegistryArchive, sleep = delay, log = console.log } = {}) {
+  assert(typeof provenance === 'boolean', 'npm publication requires an explicit provenance choice');
   validateDistTag(publication.version, tag);
   const states = [];
   for (const record of publication.packages) {
@@ -213,7 +215,7 @@ export async function publishNpmPackages(publication, { tag, run = npm, download
     }
     if (published.length > 0) await sleep(spacingMs);
     const result = run(['publish', record.path, '--ignore-scripts', '--access', 'public', '--tag', tag,
-      '--registry', npmRegistry, '--provenance', '--json']);
+      '--registry', npmRegistry, `--provenance=${provenance}`, '--json']);
     assert(result.status === 0,
       `npm publish did not confirm success for ${record.name}@${record.version} (${errorCode(result)}); `
       + 'rerunning the workflow skips versions that already carry these bytes; registry details redacted');
@@ -222,22 +224,31 @@ export async function publishNpmPackages(publication, { tag, run = npm, download
     assert(receipt?.name === record.name && receipt?.version === record.version && receipt?.integrity === record.integrity,
       `npm publish reported success for ${record.name}@${record.version} without a receipt for the validated bytes; inspect the registry before retrying`);
     published.push({ name: record.name, version: record.version, integrity: record.integrity });
-    log(`npm publish: ${record.name}@${record.version} published with provenance under the ${tag} dist-tag`);
+    log(`npm publish: ${record.name}@${record.version} published ${provenance ? 'with' : 'without'} provenance under the ${tag} dist-tag`);
   }
-  return { published: published.length, skippedPublished, packages: published };
+  return { published: published.length, skippedPublished, provenance, packages: published };
 }
 
+/**
+ * Validate the prepared family, recheck its tag in the publishing repository, then publish it.
+ * @param candidateDirectory - Candidate assets the npm archives derive from.
+ * @param npmDirectory - Output of `prepareNpmRelease`.
+ * @param options - `repository` runs the publication: the public mirror publishes with provenance,
+ * the source repository without it. Also dist-tag, workflow environment and injectable runners.
+ * @returns published and already-present package counts, or the validated count for `validateOnly`.
+ */
 export async function publishNpmRelease(candidateDirectory, npmDirectory, options = {}) {
+  assert(npmPublishingRepositories.includes(options.repository), 'npm publication requires the source repository or its public mirror');
   const publication = await validateNpmPublication(candidateDirectory, npmDirectory, options.env ?? process.env);
   validateDistTag(publication.version, options.tag);
   if (options.validateOnly) return { validated: publication.packages.length, version: publication.version, tag: options.tag };
-  verifyReleaseSourceTag(publicRepository, publication.source.tag, publication.source, options.runGithub);
-  return publishNpmPackages(publication, options);
+  verifyReleaseSourceTag(options.repository, publication.source.tag, publication.source, options.runGithub);
+  return publishNpmPackages(publication, { ...options, provenance: options.repository === publicRepository });
 }
 
 if (isMain(import.meta.url)) {
-  const { values, positionals } = parseArgs({ options: { tag: { type: 'string' }, 'validate-only': { type: 'boolean' } }, allowPositionals: true });
-  assert(positionals.length === 2, 'Usage: node scripts/publish-npm-release.mjs <candidate-directory> <npm-directory> --tag latest|next [--validate-only]');
-  const result = await publishNpmRelease(resolve(positionals[0]), resolve(positionals[1]), { tag: values.tag, validateOnly: values['validate-only'] });
+  const { values, positionals } = parseArgs({ options: { tag: { type: 'string' }, 'validate-only': { type: 'boolean' }, repository: { type: 'string' } }, allowPositionals: true });
+  assert(positionals.length === 2, 'Usage: node scripts/publish-npm-release.mjs <candidate-directory> <npm-directory> --tag latest|next --repository <owner/name> [--validate-only]');
+  const result = await publishNpmRelease(resolve(positionals[0]), resolve(positionals[1]), { tag: values.tag, validateOnly: values['validate-only'], repository: values.repository });
   console.log(JSON.stringify(result));
 }

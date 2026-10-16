@@ -44,8 +44,16 @@ test('OIDC verification exchanges tokens for exactly the declared release packag
   assert.doesNotMatch(JSON.stringify(result), /secret/);
 });
 
-test('OIDC verification rejects non-CI, the internal source repository and missing permissions before network access', async () => {
-  for (const changes of [{ GITHUB_ACTIONS: 'false' }, { GITHUB_REPOSITORY: 'another/repo' }, { GITHUB_REPOSITORY: sourceRepository },
+test('OIDC verification accepts both the source repository and its public mirror', async () => {
+  for (const repository of [sourceRepository, publicRepository]) {
+    const f = fixture();
+    f.env.GITHUB_REPOSITORY = repository;
+    assert.deepEqual(await verifyNpmOidc(f), { verifiedPackages: releaseTargets([]).length + 1 });
+  }
+});
+
+test('OIDC verification rejects non-CI, another repository and missing permissions before network access', async () => {
+  for (const changes of [{ GITHUB_ACTIONS: 'false' }, { GITHUB_REPOSITORY: 'another/repo' },
     { ACTIONS_ID_TOKEN_REQUEST_URL: '' }, { ACTIONS_ID_TOKEN_REQUEST_TOKEN: '' }]) {
     const f = fixture();
     Object.assign(f.env, changes);

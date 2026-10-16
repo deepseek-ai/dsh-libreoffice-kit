@@ -11,8 +11,8 @@
 # Publication tools run from the dispatch checkout, matching
 # libreoffice-kit-publish-npm.yml; the candidate manifests and archives are data.
 #
-# npm publication does not depend on this workflow: the public mirror publishes the
-# candidate's packages with the npm candidate SHA-256 the candidate workflow reports.
+# npm publication does not depend on this workflow: libreoffice-kit-publish-npm.yml
+# publishes the candidate's packages with the npm candidate SHA-256 the candidate workflow reports.
 name: LibreOffice Kit publish release
 
 on:
@@ -219,5 +219,5 @@ jobs:
             echo
             cat .release/publication-plan.txt
             echo
-            echo "These receipts are for manual review; npm publication from deepseek-ai/dsh-libreoffice-kit does not read them."
+            echo "These receipts are for manual review; npm publication does not read them."
           } >> "$GITHUB_STEP_SUMMARY"

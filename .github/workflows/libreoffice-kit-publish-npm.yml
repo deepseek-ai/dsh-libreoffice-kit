@@ -1,9 +1,10 @@
-# Publish an internal candidate's engine family and Node API from the public mirror with npm provenance.
-# npm trusted publishing names this workflow in deepseek-ai/dsh-libreoffice-kit; the
-# internal source repository skips the job. The mirror's release carries copies of the
-# internal candidate assets, bound to them by the npm candidate SHA-256 the candidate
-# workflow reports. Host qualification is a separate manual process and never selects
-# or blocks a package here.
+# Publish a candidate's engine family and Node API to npm through trusted publishing.
+# Both deepseek-harness/libreoffice-kit and its public mirror deepseek-ai/dsh-libreoffice-kit
+# run this workflow; npm records provenance only for the public mirror, so the internal
+# repository publishes with --provenance=false. The release in the dispatching repository
+# carries the candidate assets (copies in the mirror), bound to the internal candidate by
+# the npm candidate SHA-256 the candidate workflow reports. Host qualification is a
+# separate manual process and never selects or blocks a package here.
 name: LibreOffice Kit publish npm
 on:
   workflow_dispatch:
@@ -28,8 +29,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.ref == 'refs/heads/master' && github.repository == 'deepseek-ai/dsh-libreoffice-kit'
-    name: Publish the mirrored engine family to npm
+    if: github.ref == 'refs/heads/master'
+    name: Publish the candidate engine family to npm
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: npm-publish
@@ -46,18 +47,18 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Verify the tag on the public mirror's master
+      - name: Verify the tagged source in this repository
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: node scripts/release-source-tag.mjs "$RELEASE_TAG" --uploaded --public
+        run: node scripts/release-source-tag.mjs "$RELEASE_TAG" --uploaded --repository "$GITHUB_REPOSITORY"
       - uses: actions/setup-node@v6
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Download the mirrored candidate archives
+      - name: Download the candidate archives
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -68,7 +69,7 @@ jobs:
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir .release/candidate \
             --pattern 'deepseek-ai-libreoffice-kit*.tar.xz' --pattern 'deepseek-ai-libreoffice-kit*.tgz' \
             --pattern release.json
-      - name: Bind the mirrored assets to the internal candidate and prepare the npm archives
+      - name: Bind the downloaded assets to the internal candidate and prepare the npm archives
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -82,7 +83,6 @@ jobs:
           import { createHash } from 'node:crypto';
           import { appendFileSync, createReadStream, readdirSync, readFileSync, statSync } from 'node:fs';
           import { npmCandidateFiles, npmCandidateSha256 } from './scripts/npm-publication-plan.mjs';
-          import { publicRepository } from './scripts/platform-matrix.mjs';
           import { prepareNpmRelease } from './scripts/prepare-npm-release.mjs';
           import { prepareRetainedEngines } from './scripts/retained-engines.mjs';
           import { validateReleaseSource, verifyReleaseSourceTag } from './scripts/release-source-tag.mjs';
@@ -99,14 +99,14 @@ jobs:
             assert(matches[0].digest === `sha256:${hash.digest('hex')}`, 'GitHub asset digest mismatch');
           }
           const candidate = JSON.parse(readFileSync('.release/candidate/release.json', 'utf8'));
-          // The internal candidate's digest binds every mirrored byte this job reads.
+          // The internal candidate's digest binds every downloaded byte this job reads.
           assert(JSON.stringify(readdirSync('.release/candidate').sort()) === JSON.stringify(npmCandidateFiles(candidate).sort()),
-            'Mirrored release assets differ from the npm candidate inventory');
+            'Release assets differ from the npm candidate inventory');
           assert(/^[a-f0-9]{64}$/.test(process.env.NPM_CANDIDATE_SHA256)
-            && npmCandidateSha256('.release/candidate', candidate) === process.env.NPM_CANDIDATE_SHA256, 'Mirrored assets differ from the internal candidate');
+            && npmCandidateSha256('.release/candidate', candidate) === process.env.NPM_CANDIDATE_SHA256, 'Release assets differ from the internal candidate');
           const source = JSON.parse(process.env.CANDIDATE_SOURCE);
           validateReleaseSource(candidate.source, source.version, source.commit);
-          verifyReleaseSourceTag(publicRepository, process.env.RELEASE_TAG, candidate.source);
+          verifyReleaseSourceTag(process.env.GITHUB_REPOSITORY, process.env.RELEASE_TAG, candidate.source);
           const env = { ...process.env, GITHUB_REF: `refs/tags/${process.env.RELEASE_TAG}`, GITHUB_SHA: process.env.QUALIFIED_SOURCE_COMMIT };
           await prepareRetainedEngines('.release/candidate');
           const plan = prepareNpmRelease('.release/candidate', '.release/npm-public', env);
@@ -119,7 +119,7 @@ jobs:
           NODE
       - name: Install an npm CLI with trusted publishing
         run: npm install --global npm@11.19.0 --ignore-scripts
-      - name: Verify OIDC and publish the mirrored family with provenance
+      - name: Verify OIDC and publish the family
         env:
           GH_TOKEN: ${{ github.token }}
           NPM_DIST_TAG: ${{ inputs.dist_tag }}
@@ -135,10 +135,10 @@ jobs:
           const version = JSON.parse(readFileSync('.release/candidate/release.json', 'utf8')).version;
           const tag = process.env.NPM_DIST_TAG === 'auto' ? (version.includes('-') ? 'next' : 'latest') : process.env.NPM_DIST_TAG;
           const env = { ...process.env, GITHUB_REF: `refs/tags/${process.env.RELEASE_TAG}`, GITHUB_SHA: process.env.QUALIFIED_SOURCE_COMMIT };
-          const result = await publishNpmRelease('.release/candidate', '.release/npm-public', { tag, env });
+          const result = await publishNpmRelease('.release/candidate', '.release/npm-public', { tag, env, repository: process.env.GITHUB_REPOSITORY });
           writeFileSync('.release/npm-publish.json', JSON.stringify(result, null, 2));
           console.log(JSON.stringify(result));
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Published ${result.published} package(s) with provenance under the ${tag} dist-tag; skipped ${result.skippedPublished} identical published package(s).\n`);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Published ${result.published} package(s) ${result.provenance ? 'with' : 'without'} provenance under the ${tag} dist-tag; skipped ${result.skippedPublished} identical published package(s).\n`);
           NODE
       - uses: actions/upload-artifact@v4
         with:

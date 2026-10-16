@@ -308,5 +308,5 @@ jobs:
             echo
             echo "npm candidate SHA-256: \`$NPM_CANDIDATE_SHA256\`"
             echo
-            echo "Next: mirror the release.json, engine .tar.xz and Node API .tgz assets to deepseek-ai/dsh-libreoffice-kit and dispatch **LibreOffice Kit publish npm** there from master with \`release_tag=$CANDIDATE_TAG\` and \`npm_candidate_sha256=$NPM_CANDIDATE_SHA256\`. Manual qualification (**LibreOffice Kit checks** with \`candidate_tag\`) does not gate it."
+            echo "Next: dispatch **LibreOffice Kit publish npm** from master with \`release_tag=$CANDIDATE_TAG\` and \`npm_candidate_sha256=$NPM_CANDIDATE_SHA256\`, here (no provenance) or in deepseek-ai/dsh-libreoffice-kit after mirroring the release.json, engine .tar.xz and Node API .tgz assets (with provenance). Manual qualification (**LibreOffice Kit checks** with \`candidate_tag\`) does not gate it."
           } >> "$GITHUB_STEP_SUMMARY"

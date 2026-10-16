@@ -118,9 +118,9 @@ export function requireUnpublishedSource(source, inspect, run = githubReleaseRea
 }
 
 if (isMain(import.meta.url)) {
-  const { values, positionals } = parseArgs({ options: { 'pull-request': { type: 'string' }, uploaded: { type: 'boolean' }, 'require-unpublished': { type: 'boolean' }, public: { type: 'boolean' } }, allowPositionals: true });
-  assert(positionals.length === 1, 'Usage: node scripts/release-source-tag.mjs <tag> [--pull-request <number>] [--uploaded] [--require-unpublished] [--public]');
-  const source = resolveReleaseSource(values.public ? publicRepository : sourceRepository, positionals[0], githubReleaseRead, {
+  const { values, positionals } = parseArgs({ options: { 'pull-request': { type: 'string' }, uploaded: { type: 'boolean' }, 'require-unpublished': { type: 'boolean' }, repository: { type: 'string', default: sourceRepository } }, allowPositionals: true });
+  assert(positionals.length === 1, 'Usage: node scripts/release-source-tag.mjs <tag> [--pull-request <number>] [--uploaded] [--require-unpublished] [--repository <owner/name>]');
+  const source = resolveReleaseSource(values.repository, positionals[0], githubReleaseRead, {
     ...(values['pull-request'] === undefined ? {} : { pullRequest: Number(values['pull-request']) }),
     ...(process.env.GITHUB_ACTIONS === 'true' ? { dispatchRef: process.env.GITHUB_REF, dispatchCommit: process.env.GITHUB_SHA } : {}),
     uploaded: values.uploaded,

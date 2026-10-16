@@ -11,9 +11,11 @@ export const releaseRepository = 'deepseek-harness/libreoffice-kit';
 export const sourceRepository = releaseRepository;
 /**
  * Public mirror whose master fast-forwards from the source repository's `public` branch.
- * npm trusted publishing runs there, so package provenance names a public repository.
+ * Package manifests name it, and npm records provenance only for its publications.
  */
 export const publicRepository = 'deepseek-ai/dsh-libreoffice-kit';
+/** Repositories whose publish workflow may hold an npm trusted publisher. */
+export const npmPublishingRepositories = Object.freeze([sourceRepository, publicRepository]);
 export const wasmName = `${enginePrefix}-wasm`;
 export const kitPackageName = '@deepseek-ai/libreoffice-kit';
 export const nodeRange = '>=22.19.0';
