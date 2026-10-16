@@ -234,3 +234,17 @@ test('native engines reject a different shared-image implementation even with ma
   writeFileSync(join(f.directory, 'prebuilds.json'), JSON.stringify(prebuild));
   assert.throws(() => verifyPreparedEngine('darwin-arm64', f.directory, f.repo), /source differs: engine\/native\/ganesh-vulkan\.cxx/);
 });
+
+test('engine recipe sources keep their hashed bytes in a checkout with Windows newline conversion', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'kit-recipe-checkout-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
+  const git = args => spawnSync('git', args, { cwd: directory, encoding: 'utf8' });
+  assert.equal(git(['init', '-q']).status, 0);
+  cpSync(join(root, '.gitattributes'), join(directory, '.gitattributes'));
+  const files = ['engine/build-identity.mjs', 'engine/native/worker.cxx', 'engine/wasm-source/lok.cxx', 'scripts/build-native.mjs'];
+  for (const file of files) { mkdirSync(dirname(join(directory, file)), { recursive: true }); cpSync(join(root, file), join(directory, file)); }
+  assert.equal(git(['-c', 'core.autocrlf=false', 'add', '.']).status, 0);
+  for (const file of files) writeFileSync(join(directory, file), 'replace on checkout');
+  assert.equal(git(['-c', 'core.autocrlf=true', 'checkout-index', '--force', '--all']).status, 0);
+  for (const file of files) assert.equal(sha256(join(directory, file)), sha256(join(root, file)), file);
+});

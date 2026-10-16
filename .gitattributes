@@ -1,3 +1,6 @@
+# Engine payloads record recipe sources by hash; Windows hosts must check out the same bytes.
+engine/** -text
+scripts/** -text
 # Unified patches retain upstream whitespace in context and nested patch data.
 engine/**/*.patch -whitespace -text
 # The printer fixture is an exact upstream patch target on every host.
