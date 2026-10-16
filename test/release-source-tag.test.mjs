@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { releaseSource, requireUnpublishedSource, resolveReleaseSource, validateReleaseSource, verifyReleaseSourceTag } from '../scripts/release-source-tag.mjs';
-import { sourceRepository } from '../scripts/platform-matrix.mjs';
+import { publicRepository, sourceRepository } from '../scripts/platform-matrix.mjs';
 
-function fixture({ version = '0.2.0-alpha4', onMaster = false, annotated = false, draft = true, tag } = {}) {
+function fixture({ version = '0.2.0-alpha4', onMaster = false, annotated = false, draft = true, tag, repository = sourceRepository } = {}) {
   const source = releaseSource(version, '1'.repeat(40), onMaster ? undefined : 72, tag);
   const pr = { number: 72, state: 'open', draft, head: { sha: source.commit, ref: 'codex/candidate', repo: { full_name: sourceRepository } }, base: { repo: { full_name: sourceRepository } } };
   const manifest = { name: '@deepseek-ai/libreoffice-kit', version };
@@ -17,7 +17,8 @@ function fixture({ version = '0.2.0-alpha4', onMaster = false, annotated = false
   const read = args => {
     calls.push(args);
     assert.equal(args[0], 'api');
-    const path = args[1].slice(`repos/${sourceRepository}/`.length);
+    assert.ok(args[1].startsWith(`repos/${repository}/`));
+    const path = args[1].slice(`repos/${repository}/`.length);
     let value;
     if (path === `git/ref/tags/${source.tag}`) value = { object: { type: annotated ? 'tag' : 'commit', sha: annotated ? '2'.repeat(40) : source.commit } };
     else if (path === `git/tags/${'2'.repeat(40)}`) value = { object: { type: 'commit', sha: source.commit } };
@@ -144,13 +145,35 @@ test('tag, version, source commit and recorded PR remain one identity', () => {
   assert.throws(() => validateReleaseSource(undefined, other.source.version, other.source.commit), /identity differs/);
 });
 
+test('the public mirror verifies the same tag on its master and keeps the source identity', () => {
+  const f = fixture({ version: '0.2.1', onMaster: true, repository: publicRepository });
+  assert.equal(f.source.repository, sourceRepository);
+  assert.deepEqual(verifyReleaseSourceTag(publicRepository, f.source.tag, f.source, f.read), f.source);
+  assert.deepEqual(resolveReleaseSource(publicRepository, f.source.tag, f.read, { dispatchRef: 'refs/heads/master', uploaded: true }),
+    { ...f.source, releaseId: 12 });
+  assert.equal(f.calls.some(args => args[1].includes('/pulls')), false);
+  const merged = fixture({ onMaster: true, repository: publicRepository });
+  const recorded = { ...merged.source, pullRequest: 72 };
+  assert.deepEqual(verifyReleaseSourceTag(publicRepository, merged.source.tag, recorded, merged.read), recorded);
+  assert.equal(merged.calls.some(args => args[1].includes('/pulls')), false);
+  for (const version of ['0.2.1', '0.2.1-alpha1']) {
+    const outside = fixture({ version, onMaster: true, repository: publicRepository });
+    const read = args => args[1].includes('/compare/') ? { status: 0, stdout: '{"status":"behind"}' } : outside.read(args);
+    assert.throws(() => resolveReleaseSource(publicRepository, outside.source.tag, read), /Public mirror release source must belong to its master/);
+    assert.equal(outside.calls.some(args => args[1].includes('/pulls')), false);
+  }
+  assert.throws(() => resolveReleaseSource(publicRepository, f.source.tag, f.read, {
+    dispatchRef: 'refs/heads/codex/candidate', dispatchCommit: f.source.commit,
+  }), /exact candidate PR head/);
+});
+
 test('ambiguous PRs and failed reads never grant publication access', () => {
   const f = fixture();
   assert.throws(() => resolveReleaseSource(sourceRepository, f.source.tag, args => args[1].includes('/pulls?')
     ? { status: 0, stdout: JSON.stringify([f.pr, { ...f.pr, number: 73 }]) } : f.read(args)), /one open/);
   for (const status of [401, 403, 404, 500])
     assert.throws(() => verifyReleaseSourceTag(sourceRepository, f.source.tag, f.source, () => ({ status: 1, stderr: `HTTP ${status}` })), /failed/);
-  assert.throws(() => resolveReleaseSource('another/repository', f.source.tag, () => assert.fail('no API access')), /repositories differ/);
+  assert.throws(() => resolveReleaseSource('another/repository', f.source.tag, () => assert.fail('no API access')), /source repository or its public mirror/);
   for (const version of ['0.2.0-alpha..4', '../0.2.0', '0.2.0+metadata', '01.2.0'])
     assert.throws(() => resolveReleaseSource(sourceRepository, `libreoffice-kit-v${version}`, () => assert.fail('no API access')), /exact Kit release tag/);
 });

@@ -11,9 +11,8 @@
 # Publication tools run from the dispatch checkout, matching
 # libreoffice-kit-publish-npm.yml; the candidate manifests and archives are data.
 #
-# npm staging stays a separate action: dispatch **LibreOffice Kit stage npm** with the same
-# tag afterwards. Missing or failed host receipts exclude that engine package from staging
-# and require the skip plan confirmation that workflow prints.
+# npm publication does not depend on this workflow: libreoffice-kit-publish-npm.yml
+# publishes the candidate's packages with the npm candidate SHA-256 the candidate workflow reports.
 name: LibreOffice Kit publish release
 
 on:
@@ -205,17 +204,11 @@ jobs:
           node --input-type=module <<'NODE' > .release/publication-plan.txt
           import { readFileSync } from 'node:fs';
           const publication = JSON.parse(readFileSync('.release/npm-public/npm-publication.json', 'utf8'));
-          console.log('npm staging selection:');
+          console.log('npm publication selection:');
           for (const record of publication.packages) console.log(`- ${record.name}@${record.version}`);
           if (publication.retained.length) {
             console.log('', 'Existing npm dependencies (not uploaded):');
             for (const record of publication.retained) console.log(`- ${record.name}@${record.version}`);
-          }
-          if (publication.skipped.length) {
-            console.log('', 'Skipped packages:');
-            for (const record of publication.skipped) console.log(`- ${record.name}@${record.version}: ${record.reason}`);
-            console.log('', `Skip approval SHA-256: ${publication.skipApprovalSha256}`);
-            console.log('The staging dispatch needs this exact fingerprint after the user confirms the skips.');
           }
           NODE
           {
@@ -226,5 +219,5 @@ jobs:
             echo
             cat .release/publication-plan.txt
             echo
-            echo "Next: dispatch **LibreOffice Kit stage npm** from master with \`release_tag=$CANDIDATE_TAG\`."
+            echo "These receipts are for manual review; npm publication does not read them."
           } >> "$GITHUB_STEP_SUMMARY"

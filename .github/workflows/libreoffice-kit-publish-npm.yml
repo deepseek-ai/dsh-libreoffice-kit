@@ -1,10 +1,20 @@
-# Publish only the manually built, qualified bytes already attached to a source release.
-name: LibreOffice Kit stage npm
+# Publish a candidate's engine family and Node API to npm through trusted publishing.
+# Both deepseek-harness/libreoffice-kit and its public mirror deepseek-ai/dsh-libreoffice-kit
+# run this workflow; npm records provenance only for the public mirror, so the internal
+# repository publishes with --provenance=false. The release in the dispatching repository
+# carries the candidate assets (copies in the mirror), bound to the internal candidate by
+# the npm candidate SHA-256 the candidate workflow reports. Host qualification is a
+# separate manual process and never selects or blocks a package here.
+name: LibreOffice Kit publish npm
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: GitHub Release tag containing the complete qualified engine family
+        description: GitHub Release tag containing the candidate engine family
+        type: string
+        required: true
+      npm_candidate_sha256:
+        description: npm candidate SHA-256 reported by the internal candidate workflow for the same tag
         type: string
         required: true
       dist_tag:
@@ -12,10 +22,6 @@ on:
         type: choice
         options: [auto, latest, next]
         default: auto
-      approved_skips_sha256:
-        description: Exact skip-plan SHA-256 after the user's second confirmation; empty prepares a review plan when packages are skipped
-        type: string
-        default: ''
 permissions:
   contents: read
 concurrency:
@@ -24,13 +30,12 @@ concurrency:
 jobs:
   publish:
     if: github.ref == 'refs/heads/master'
-    name: Stage the uploaded engine family for npm approval
+    name: Publish the candidate engine family to npm
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: npm-publish
     permissions:
       contents: read
-      pull-requests: read
       id-token: write
     steps:
       - name: Check out trusted publication tools from master
@@ -42,18 +47,18 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Verify the tagged master or open PR source
+      - name: Verify the tagged source in this repository
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: node scripts/release-source-tag.mjs "$RELEASE_TAG" --uploaded
+        run: node scripts/release-source-tag.mjs "$RELEASE_TAG" --uploaded --repository "$GITHUB_REPOSITORY"
       - uses: actions/setup-node@v6
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Download the uploaded archives and qualification receipts
+      - name: Download the candidate archives
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -63,21 +68,21 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > .release/github-release.json
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir .release/candidate \
             --pattern 'deepseek-ai-libreoffice-kit*.tar.xz' --pattern 'deepseek-ai-libreoffice-kit*.tgz' \
-            --pattern release.json --pattern verification.json
-      - name: Verify GitHub asset digests and prepare the qualified npm archives
-        id: plan
+            --pattern release.json
+      - name: Bind the downloaded assets to the internal candidate and prepare the npm archives
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           RELEASE_ID: ${{ steps.candidate.outputs.release-id }}
           QUALIFIED_SOURCE_COMMIT: ${{ steps.candidate.outputs.commit }}
           CANDIDATE_SOURCE: ${{ steps.candidate.outputs.source }}
-          APPROVED_SKIPS_SHA256: ${{ inputs.approved_skips_sha256 }}
+          NPM_CANDIDATE_SHA256: ${{ inputs.npm_candidate_sha256 }}
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { createHash } from 'node:crypto';
           import { appendFileSync, createReadStream, readdirSync, readFileSync, statSync } from 'node:fs';
+          import { npmCandidateFiles, npmCandidateSha256 } from './scripts/npm-publication-plan.mjs';
           import { prepareNpmRelease } from './scripts/prepare-npm-release.mjs';
           import { prepareRetainedEngines } from './scripts/retained-engines.mjs';
           import { validateReleaseSource, verifyReleaseSourceTag } from './scripts/release-source-tag.mjs';
@@ -94,36 +99,32 @@ jobs:
             assert(matches[0].digest === `sha256:${hash.digest('hex')}`, 'GitHub asset digest mismatch');
           }
           const candidate = JSON.parse(readFileSync('.release/candidate/release.json', 'utf8'));
+          // The internal candidate's digest binds every downloaded byte this job reads.
+          assert(JSON.stringify(readdirSync('.release/candidate').sort()) === JSON.stringify(npmCandidateFiles(candidate).sort()),
+            'Release assets differ from the npm candidate inventory');
+          assert(/^[a-f0-9]{64}$/.test(process.env.NPM_CANDIDATE_SHA256)
+            && npmCandidateSha256('.release/candidate', candidate) === process.env.NPM_CANDIDATE_SHA256, 'Release assets differ from the internal candidate');
           const source = JSON.parse(process.env.CANDIDATE_SOURCE);
           validateReleaseSource(candidate.source, source.version, source.commit);
-          verifyReleaseSourceTag(source.repository, process.env.RELEASE_TAG, candidate.source);
+          verifyReleaseSourceTag(process.env.GITHUB_REPOSITORY, process.env.RELEASE_TAG, candidate.source);
           const env = { ...process.env, GITHUB_REF: `refs/tags/${process.env.RELEASE_TAG}`, GITHUB_SHA: process.env.QUALIFIED_SOURCE_COMMIT };
           await prepareRetainedEngines('.release/candidate');
           const plan = prepareNpmRelease('.release/candidate', '.release/npm-public', env);
-          const canStage = plan.packages.length > 0 && (plan.skipped.length === 0 || process.env.APPROVED_SKIPS_SHA256 === plan.skipApprovalSha256);
-          appendFileSync(process.env.GITHUB_OUTPUT, `can-stage=${canStage}\n`);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             `Candidate: ${plan.source.tag} (${plan.source.commit})`, '',
-            'Packages selected for staging:', ...plan.packages.map(record => `- ${record.name}@${record.version}`), '',
+            'Packages selected for publication:', ...plan.packages.map(record => `- ${record.name}@${record.version}`), '',
             'Existing npm dependencies (no upload):', ...plan.retained.map(record => `- ${record.name}@${record.version}`), '',
-            'Skipped packages:', ...plan.skipped.map(record => `- ${record.name}@${record.version}: ${record.reason}`), '',
-            ...(plan.skipped.length ? [`Skip approval SHA-256: \`${plan.skipApprovalSha256}\``,
-              canStage ? 'The dispatch supplies the matching skip confirmation.' : 'No upload performed. The agent must obtain a second user confirmation for this exact plan before dispatching with approved_skips_sha256.'] : []),
-            ...(plan.packages.length === 0 ? ['No package has successful runtime qualification; nothing is staged.'] : []), '',
           ].join('\n'));
           console.log(JSON.stringify(plan));
           NODE
-      - name: Install the staging-capable npm CLI
-        if: steps.plan.outputs.can-stage == 'true'
+      - name: Install an npm CLI with trusted publishing
         run: npm install --global npm@11.19.0 --ignore-scripts
-      - name: Verify OIDC and stage the uploaded family
-        if: steps.plan.outputs.can-stage == 'true'
+      - name: Verify OIDC and publish the family
         env:
           GH_TOKEN: ${{ github.token }}
           NPM_DIST_TAG: ${{ inputs.dist_tag }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           QUALIFIED_SOURCE_COMMIT: ${{ steps.candidate.outputs.commit }}
-          APPROVED_SKIPS_SHA256: ${{ inputs.approved_skips_sha256 }}
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
@@ -134,15 +135,15 @@ jobs:
           const version = JSON.parse(readFileSync('.release/candidate/release.json', 'utf8')).version;
           const tag = process.env.NPM_DIST_TAG === 'auto' ? (version.includes('-') ? 'next' : 'latest') : process.env.NPM_DIST_TAG;
           const env = { ...process.env, GITHUB_REF: `refs/tags/${process.env.RELEASE_TAG}`, GITHUB_SHA: process.env.QUALIFIED_SOURCE_COMMIT };
-          const result = await publishNpmRelease('.release/candidate', '.release/npm-public', { tag, env, approvedSkipsSha256: process.env.APPROVED_SKIPS_SHA256 });
-          writeFileSync('.release/npm-stage.json', JSON.stringify(result, null, 2));
+          const result = await publishNpmRelease('.release/candidate', '.release/npm-public', { tag, env, repository: process.env.GITHUB_REPOSITORY });
+          writeFileSync('.release/npm-publish.json', JSON.stringify(result, null, 2));
           console.log(JSON.stringify(result));
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Staged ${result.staged} package(s); skipped ${result.skippedPublished} identical published package(s). Review and approve staged packages on npm.\n`);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Published ${result.published} package(s) ${result.provenance ? 'with' : 'without'} provenance under the ${tag} dist-tag; skipped ${result.skippedPublished} identical published package(s).\n`);
           NODE
       - uses: actions/upload-artifact@v4
         with:
-          name: libreoffice-kit-npm-stage-plan-and-receipts
+          name: libreoffice-kit-npm-publication-plan-and-receipts
           path: |
             .release/npm-public/npm-publication.json
-            .release/npm-stage.json
+            .release/npm-publish.json
           if-no-files-found: error

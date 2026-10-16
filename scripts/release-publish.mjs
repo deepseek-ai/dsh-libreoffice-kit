@@ -1,5 +1,5 @@
 /** Publish only an explicitly verified, complete engine family as GitHub Release assets. */
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -10,7 +10,6 @@ import { enginePrefix, isMain, kitPackageName, readJson, releaseRepository, rele
 import { verifyEngineArchiveRecord } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
-import { readQualification } from './npm-publication-plan.mjs';
 
 /** Read package metadata from qualified bytes, never from a candidate's executable scripts. */
 export function candidateAdapter(directory, release) {
@@ -20,32 +19,15 @@ export function candidateAdapter(directory, release) {
   return manifest;
 }
 
-/**
- * Check the candidate against its verification receipts before any upload.
- * @param directory - Release candidate directory.
- * @param env - Workflow environment naming the release tag and source commit.
- * @param options - Destination determines whether the transfer envelope itself is published.
- * @returns the verified release manifest.
- */
-export function validatePublication(directory, env = process.env, { target = 'github' } = {}) {
-  assert(['github', 'npm'].includes(target), 'Unsupported publication target');
-  const release = readJson(join(directory, 'release.json'));
-  assert(release.schemaVersion === 1, 'Unsupported release manifest');
-  const source = validateReleaseSource(release.source, release.version, env.GITHUB_SHA);
-  assert(env.GITHUB_REF === `refs/tags/${source.tag}`,
-    `Publication requires the matching release tag ${source.tag}; found ${env.GITHUB_REF ?? '(unset)'}`);
-  assert(JSON.stringify([...release.platforms].sort()) === JSON.stringify(releaseTargets([]).sort()), 'Publication requires every declared release platform; a partial or development-target pack cannot be published');
-  const expected = release.platforms.map((platform) => `${enginePrefix}-${platform}`);
-  assert(JSON.stringify(release.packages.map((record) => record.name)) === JSON.stringify(expected), 'Release package order is incomplete or names an undeclared package');
-  for (const [index, record] of release.packages.entries()) {
-    assert(record.platform === release.platforms[index], 'Release platform differs from the canonical engine asset');
-    verifyEngineArchiveRecord(record);
-    if (record.registry) {
-      assert(record.version !== release.version, 'A new family engine cannot be retained');
-      continue;
-    }
-    assert(statSync(join(directory, record.file), { throwIfNoEntry: false })?.size === record.bytes && sha256(join(directory, record.file)) === record.sha256, `Invalid release tarball: ${record.file}`);
-  }
+/** Missing qualification records list no hosts; malformed records still reject. */
+function readQualification(directory, release) {
+  const file = join(directory, 'verification.json');
+  return existsSync(file) ? readJson(file) : { source: release.source, sourceCommit: release.source.commit,
+    releaseManifestSha256: sha256(join(directory, 'release.json')), platforms: [] };
+}
+
+/** Reject receipts that belong to other candidate bytes or omit the evidence a passed host must record. */
+function validateQualification(directory, release, source, env) {
   const evidence = readQualification(directory, release);
   assert(evidence.sourceCommit === env.GITHUB_SHA && /^[a-f0-9]{40}$/.test(evidence.sourceCommit), 'Verification is not for this release commit');
   validateReleaseSource(evidence.source, source.version, source.commit);
@@ -95,6 +77,36 @@ export function validatePublication(directory, env = process.env, { target = 'gi
       assert(conversion.hiddenAnnotations === true, `Missing hidden annotation input and preservation evidence: ${platform}`);
     }
   }
+}
+
+/**
+ * Check the candidate before any upload. GitHub publication also checks its
+ * verification receipts; npm publication does not read them.
+ * @param directory - Release candidate directory.
+ * @param env - Workflow environment naming the release tag and source commit.
+ * @param options - Destination determines whether the transfer envelope itself is published.
+ * @returns the verified release manifest.
+ */
+export function validatePublication(directory, env = process.env, { target = 'github' } = {}) {
+  assert(['github', 'npm'].includes(target), 'Unsupported publication target');
+  const release = readJson(join(directory, 'release.json'));
+  assert(release.schemaVersion === 1, 'Unsupported release manifest');
+  const source = validateReleaseSource(release.source, release.version, env.GITHUB_SHA);
+  assert(env.GITHUB_REF === `refs/tags/${source.tag}`,
+    `Publication requires the matching release tag ${source.tag}; found ${env.GITHUB_REF ?? '(unset)'}`);
+  assert(JSON.stringify([...release.platforms].sort()) === JSON.stringify(releaseTargets([]).sort()), 'Publication requires every declared release platform; a partial or development-target pack cannot be published');
+  const expected = release.platforms.map((platform) => `${enginePrefix}-${platform}`);
+  assert(JSON.stringify(release.packages.map((record) => record.name)) === JSON.stringify(expected), 'Release package order is incomplete or names an undeclared package');
+  for (const [index, record] of release.packages.entries()) {
+    assert(record.platform === release.platforms[index], 'Release platform differs from the canonical engine asset');
+    verifyEngineArchiveRecord(record);
+    if (record.registry) {
+      assert(record.version !== release.version, 'A new family engine cannot be retained');
+      continue;
+    }
+    assert(statSync(join(directory, record.file), { throwIfNoEntry: false })?.size === record.bytes && sha256(join(directory, record.file)) === record.sha256, `Invalid release tarball: ${record.file}`);
+  }
+  if (target === 'github') validateQualification(directory, release, source, env);
   auditReleaseCandidate(directory, release, undefined, { target });
   const adapter = candidateAdapter(directory, release);
   assert(JSON.stringify(Object.keys(adapter.optionalDependencies ?? {}).sort()) === JSON.stringify([...expected, 'koffi'].sort()), 'Candidate adapter engine matrix differs');

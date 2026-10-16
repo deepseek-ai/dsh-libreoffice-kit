@@ -25,8 +25,8 @@ export function auditReleaseCandidate(directory, release, options = privacyOptio
       if (adapter.manifest.name !== kitPackageName || adapter.manifest.version !== release.version) throw new Error('Audited adapter identity differs from release');
       return { name: adapter.manifest.name, files: adapter.files };
     }));
-    // These receipts are GitHub assets, not npm package contents. Their integrity
-    // and qualification fields are still checked by validatePublication for npm.
+    // These receipts are GitHub assets, not npm package contents; npm publication
+    // checks release.json integrity in validatePublication and never reads verification.json.
     for (const file of target === 'npm' ? [] : ['release.json', 'verification.json'])
       inspect(file, () => auditBytes(readFileSync(join(directory, file)), file, options));
     if (failures.length) throw new Error(`Publication audit failed:\n${failures.map(message => `- ${message}`).join('\n')}`);

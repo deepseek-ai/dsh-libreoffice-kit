@@ -1,4 +1,4 @@
-import { enginePrefix, isMain, kitManifest, releaseTargets, sourceRepository } from './platform-matrix.mjs';
+import { enginePrefix, isMain, kitManifest, npmPublishingRepositories, releaseTargets } from './platform-matrix.mjs';
 
 const audience = 'npm:registry.npmjs.org';
 
@@ -21,11 +21,12 @@ async function requestJson(fetchImpl, url, options, expectedStatus, operation) {
  * Verify each released package's trusted-publisher exchange without publishing.
  * Tokens remain in memory and are discarded; exchange success does not prove
  * that the publisher allows direct publishing instead of staging only.
+ * Trusted publishers may name the source repository or its public mirror.
  * https://api-docs.npmjs.com/#tag/OIDC/operation/exchangeOidcToken
  */
 export async function verifyNpmOidc({ env = process.env, fetchImpl = fetch, packages = [kitManifest().name, ...releaseTargets([]).map(platform => `${enginePrefix}-${platform}`)] } = {}) {
-  if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_REPOSITORY !== sourceRepository) {
-    throw new Error('npm OIDC verification requires this repository in GitHub Actions');
+  if (env.GITHUB_ACTIONS !== 'true' || !npmPublishingRepositories.includes(env.GITHUB_REPOSITORY)) {
+    throw new Error('npm OIDC verification requires the source repository or its public mirror in GitHub Actions');
   }
   if (!env.ACTIONS_ID_TOKEN_REQUEST_URL || !env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) {
     throw new Error('npm OIDC verification requires id-token: write');

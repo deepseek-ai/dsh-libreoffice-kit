@@ -112,6 +112,79 @@ publishing a subset when a declared platform has no receipt. Because loaded byte
 never replaced, collect every host receipt before dispatching it: a later receipt changes
 `verification.json`, which requires a new candidate revision rather than another upload.
 
+### Publishing to npm
+
+`libreoffice-kit-publish-npm.yml` publishes from this repository or from the public mirror
+[`deepseek-ai/dsh-libreoffice-kit`](https://github.com/deepseek-ai/dsh-libreoffice-kit).
+npm records provenance only for a public repository built on a GitHub-hosted runner, and
+only when `repository.url` names that repository; every package manifest names the mirror.
+A mirror publication therefore carries provenance, and a publication from this internal
+repository runs with `--provenance=false`. Each Kit package on npm has two trusted
+publishers, one per repository, both naming workflow `libreoffice-kit-publish-npm.yml` and
+environment `npm-publish` and both permitted to publish directly. A newly added trusted
+publisher expires unless its first publication succeeds within two days.
+
+To publish from this repository, dispatch the workflow on `master` with the candidate's
+tag and the npm candidate SHA-256; no asset copying is needed:
+
+```sh
+gh workflow run libreoffice-kit-publish-npm.yml --repo deepseek-harness/libreoffice-kit \
+  --ref master -f release_tag=libreoffice-kit-v0.2.1 -f npm_candidate_sha256=<sha256>
+```
+
+The rest of this section publishes from the mirror. The mirror's `master` fast-forwards
+from this repository's `public` branch, so a released commit has the same SHA in both
+repositories.
+
+npm publication depends only on the candidate that `libreoffice-kit-candidate.yml`
+uploads. Host qualification (**LibreOffice Kit checks** and
+`libreoffice-kit-publish-release.yml`) is a separate manual review: its receipts neither
+select nor block a package, and every attached engine plus the Node API is published.
+
+After the candidate exists, move the `public` branch to the candidate commit. The push is
+rejected unless it fast-forwards:
+
+```sh
+git push origin <commit>:refs/heads/public
+```
+
+A mirror maintainer then fast-forwards the mirror's `master` and pushes the same tag:
+
+```sh
+git fetch https://github.com/deepseek-harness/libreoffice-kit public tag libreoffice-kit-v0.2.1
+git push https://github.com/deepseek-ai/dsh-libreoffice-kit FETCH_HEAD:refs/heads/master libreoffice-kit-v0.2.1
+```
+
+Copy the candidate assets the workflow reads (`release.json`, the engine `.tar.xz`
+archives and the Node API `.tgz`) to a mirror release with the same tag. A prerelease
+version requires `--prerelease`; the release must not remain a draft, and it must carry
+no other asset:
+
+```sh
+gh release download libreoffice-kit-v0.2.1 --repo deepseek-harness/libreoffice-kit --dir mirror \
+  --pattern 'deepseek-ai-libreoffice-kit*.tar.xz' --pattern 'deepseek-ai-libreoffice-kit*.tgz' --pattern release.json
+gh release create libreoffice-kit-v0.2.1 --repo deepseek-ai/dsh-libreoffice-kit --verify-tag \
+  --title 'LibreOffice Kit 0.2.1' --notes 'LibreOffice Kit 0.2.1 engines and Node API.' mirror/*
+```
+
+Dispatch the publication in the mirror with the npm candidate SHA-256 that the candidate
+workflow prints in its summary and release notes:
+
+```sh
+gh workflow run libreoffice-kit-publish-npm.yml --repo deepseek-ai/dsh-libreoffice-kit \
+  --ref master -f release_tag=libreoffice-kit-v0.2.1 -f npm_candidate_sha256=<sha256>
+```
+
+The digest covers the `<sha256>  <file>` lines of `release.json`, every attached engine
+archive and the Node API archive, in that order. In either repository the workflow
+verifies the tag there (in the mirror it must identify a commit on `master`), checks
+every downloaded asset against that release's digests, requires exactly those assets and the dispatched digest, then
+audits and derives the npm archives, verifies that each package can obtain an npm OIDC
+token, and runs `npm publish` in engine-first order with an explicit `--provenance` value. Before the first upload
+it checks every version against the registry, so a conflict publishes nothing; a version
+that already carries the validated bytes is skipped, so a rerun after a partial failure
+completes the family without uploading a package twice.
+
 ### Native printer policy
 
 The native-only `0069-native-virtual-printers.patch` keeps VCL's printer queue
@@ -198,7 +271,7 @@ private documents, and machine-specific measurement results outside the source t
 and release payloads. The repository does not include deployment-specific runner
 provisioning or account-specific dispatch rules.
 
-## Upload manually built candidates and stage npm packages
+## Upload manually built candidates and publish npm packages
 
 [Hosted engine builds](#hosted-engine-builds) run this sequence for every declared target:
 `libreoffice-kit-build-native.yml` compiles and archives the payloads, and
@@ -217,7 +290,7 @@ Dispatch **LibreOffice Kit checks** with `sdk_prebuilds` enabled from the select
 
 Create the matching `libreoffice-kit-v<version>` tag without moving an existing tag. Verify the source with `release-source-tag.mjs`, then manually attach the candidate engine `.tar.xz` archives, complete adapter `.tgz`, `release.json`, and a `dependencies.tar.gz` containing `dependencies/` to a GitHub Release at that commit. Prerelease versions require a GitHub prerelease. Existing same-named assets with different bytes must not be replaced.
 
-Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. The macOS x64 candidate job uses the `candidate_macos_x64_runner` JSON labels (default `["self-hosted", "macOS", "libreoffice-kit-native-macos"]`) to select a hardware-GPU host with Rosetta; it installs and executes x64 Node and Electron runtimes. The Intel hosted worker lacks a usable GPU for shared-texture presentation; ARM64 remains on the hosted macOS worker. Windows x64 uses the `candidate_windows_x64_runner` JSON labels (default `["self-hosted", "Windows", "X64", "libreoffice-kit-native-windows"]`) on an interactive hardware-GPU desktop; the hosted Windows ARM64 job retains its desktop preparation. Register short-lived runners on the local qualification hosts and remove them after the jobs complete. Its five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. All four native hosts consume the installed frame-forwarding API without an Office engine, verify communication and shutdown, and run the serialized transport, producer, Worker, timeout and credit tests, plus the installed browser/Main/sandboxed-preload shared-texture presentation chain. Windows ARM64 qualifies its 0.2.0 native preview engine with the same Office preview and GPU requirements as Windows x64. Windows retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
+Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. The macOS x64 candidate job uses the `candidate_macos_x64_runner` JSON labels (default `["self-hosted", "macOS", "libreoffice-kit-native-macos"]`) to select a hardware-GPU host with Rosetta; it installs and executes x64 Node and Electron runtimes. The Intel hosted worker lacks a usable GPU for shared-texture presentation; ARM64 remains on the hosted macOS worker. Windows x64 uses the `candidate_windows_x64_runner` JSON labels (default `["self-hosted", "Windows", "X64", "libreoffice-kit-native-windows"]`) on an interactive hardware-GPU desktop; the hosted Windows ARM64 job retains its desktop preparation. Register short-lived runners on the local qualification hosts and remove them after the jobs complete. Its five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. All four native hosts consume the installed frame-forwarding API without an Office engine, verify communication and shutdown, and run the serialized transport, producer, Worker, timeout and credit tests, plus the installed browser/Main/sandboxed-preload shared-texture presentation chain. Windows ARM64 qualifies its 0.2.1 native preview engine with the same Office preview and GPU requirements as Windows x64. Windows retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
 
 Qualification receipts require normal lifecycle installation, a compiler-free executable path, and preserved optional-dependency selection. The SDK-only installation declares only Kit and omits optional dependencies.
 
@@ -225,24 +298,24 @@ Run `scripts/verify-release-host.mjs` on matching local hosts as well (`--wasm-o
 
 With `GITHUB_REF=refs/tags/libreoffice-kit-v<version>` and the candidate `GITHUB_SHA`, run `pnpm release:publish <candidate-directory> --validate-only`, then `--publish` to attach checksums and qualification records. `pnpm release:prepare-npm <candidate-directory> <new-output-directory>` derives the standard engine `.tgz` files from that qualified candidate and copies the unchanged adapter archive. Upload those tarballs and `npm-publication.json` to the same Release without replacing existing assets. Application tests download these exact assets, verify the external manifest digest, source identity, `releaseManifestSha256`, and every package size/hash, then install from their local cache. Qualification of a different source, archive or package version does not cover them.
 
-npm staging is a separate action. When requested, dispatch **LibreOffice Kit stage npm** on `master` with `release_tag` and the intended `dist_tag`. The workflow runs publication tools from its trusted master commit; it reads candidate manifests and archives as data and never checks out or executes an unmerged PR's scripts with OIDC credentials. The same stable/master and prerelease/open-PR policy applies. It rechecks tag/PR identity before staging the complete qualified family through npm OIDC. A maintainer must approve the returned npm stages before the packages become public. A request limited to GitHub candidates or application testing stops before this npm action.
+npm publication is a separate action. When requested, follow [Publishing to npm](#publishing-to-npm) and dispatch **LibreOffice Kit publish npm** on `master`, in this repository or in the public mirror, with `release_tag`, `npm_candidate_sha256` and the intended `dist_tag`. The workflow runs publication tools from its trusted master commit; it reads candidate manifests and archives as data and never executes an unmerged PR's scripts with OIDC credentials. The mirror carries master commits only, so a prerelease built from an open PR can be published from the mirror only after its commit reaches `public`. The workflow rechecks the tag in the dispatching repository before publishing the complete candidate family through npm OIDC; only the mirror's publication carries provenance, and host qualification receipts are not inputs. A request limited to GitHub candidates or application testing stops before this npm action.
 
-An unpublished prerelease may use an immutable candidate revision tag, for example `libreoffice-kit-v0.2.0-alpha6+candidate.2`. Set `LIBREOFFICE_KIT_RELEASE_TAG` to that exact tag while packing. The source, receipts, publication inventory and workflow dispatch retain it; the npm package version remains `0.2.0-alpha6`. Never move an earlier tag or replace its assets. Retained engine versions must exist on npm and staging verifies their identical bytes before skipping them.
+An unpublished prerelease may use an immutable candidate revision tag, for example `libreoffice-kit-v0.2.0-alpha6+candidate.2`. Set `LIBREOFFICE_KIT_RELEASE_TAG` to that exact tag while packing. The source, receipts, publication inventory and workflow dispatch retain it; the npm package version remains `0.2.0-alpha6`. Never move an earlier tag or replace its assets. Retained engine versions must exist on npm and publication verifies their identical bytes before skipping them.
 
-All four native 0.2.0 candidates require the installed conversion, CLI, image, native preview and GPU SDK lifecycle checks. The portable WASM 0.2.0 package is compiled from the pinned Core and Emscripten recipe and requires fresh installed-package qualification. Native input-memory loading applies only to newer helpers; retained helpers use operation-owned private files.
+All four native 0.2.1 candidates require the installed conversion, CLI, image, native preview and GPU SDK lifecycle checks. The portable WASM 0.2.1 package is compiled from the pinned Core and Emscripten recipe and requires fresh installed-package qualification. Native input-memory loading applies only to newer helpers; retained helpers use operation-owned private files.
 
 ### Retained engine payloads
 
-The 0.2.0 candidate rebuilds all five engines; `retained-engines.json` is empty. Every engine is a new release attachment and staging input after matching host qualification. Native host qualification also removes the installed native package temporarily and runs the conversion, raster and CLI corpus through WASM. `--wasm-only` performs the same omission on hosts with a native package.
+The 0.2.1 candidate rebuilds all five engines; `retained-engines.json` is empty. Every engine is a new release attachment and publication input after matching host qualification. Native host qualification also removes the installed native package temporarily and runs the conversion, raster and CLI corpus through WASM. `--wasm-only` performs the same omission on hosts with a native package.
 
-For a release that retains published engines, `retained-engines.json` pins each npm URL, SHA-512 integrity, archive size/SHA-256 and exact installation tar identity. Such engines remain external npm references and are not reattached or staged. Before offline qualification or publication audits, `node scripts/retained-engines.mjs <candidate-directory>` downloads and verifies those packages.
+For a release that retains published engines, `retained-engines.json` pins each npm URL, SHA-512 integrity, archive size/SHA-256 and exact installation tar identity. Such engines remain external npm references and are not reattached or published again. Before offline qualification or publication audits, `node scripts/retained-engines.mjs <candidate-directory>` downloads and verifies those packages.
 
-### Publishing a qualified subset
+### Qualification receipts and npm publication
 
-Missing or failed host qualification excludes that platform’s engine package from npm staging. The adapter is selected only when at least one engine has passed. All candidate archive identities, hashes, source records and privacy audits remain required; malformed success receipts reject preparation. `collect-release-evidence.mjs` records available receipts without inventing results for absent hosts.
+Host qualification does not select npm packages: every attached engine and the Node API are published. All candidate archive identities, hashes, source records and privacy audits remain required for npm. `collect-release-evidence.mjs` records available receipts without inventing results for absent hosts, and `release:publish` still rejects malformed or mismatched receipts before attaching them to the internal release.
 
 Published WebGPU build records map the Python interpreter to `/build/libreoffice-kit/tools/python`; the private build receipt retains its actual installation path. Source and installed artifact hashes remain unchanged.
 
-The staging workflow writes the selected and skipped package lists to its summary and uploads `npm-publication.json`. If any package is skipped, it completes preparation without uploading to npm until the agent shows the exact candidate, skips, reasons and runtime consequences and obtains a second explicit user confirmation. Dispatch again with that plan’s `approved_skips_sha256`. The fingerprint binds source identity, release manifest, selected package hashes and skipped inventory. Earlier release authorization or a confirmation for different bytes does not authorize this dispatch. Missing native packages fall back to the declared WASM package when it is available; skipping WASM leaves hosts without an available native package unsupported. Already-published identical engine packages are reused without a new npm upload.
+The publication workflow writes the selected packages and retained npm dependencies to its summary and uploads `npm-publication.json`. Already-published identical engine packages are reused without a new npm upload.
 
 Candidate qualification uses the dispatch checkout’s tools (master or the authorized candidate PR head) against the uploaded package bytes and recorded source identity. This allows master to verify retained npm references added to a candidate manifest without rebuilding unchanged engine or adapter payloads.

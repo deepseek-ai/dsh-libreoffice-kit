@@ -177,9 +177,9 @@ test('Windows ARM64 publication requires Office preview and current SDK qualific
   arm.native.nativeRender = sdk;
   arm.passed = false;
   save('verification.json', evidence);
+  assert.doesNotThrow(() => validatePublication(directory, env));
   const publication = prepareNpmRelease(directory, join(directory, 'npm'), env);
-  assert.ok(!publication.packages.some(record => record.name.endsWith('-win32-arm64')));
-  assert.equal(publication.skipped[0].reason, 'qualification-failed');
+  assert.ok(publication.packages.some(record => record.name.endsWith('-win32-arm64')));
 });
 
 test('publication rejects missing, blank, or PDF-derived Office rendering receipts', t => {
