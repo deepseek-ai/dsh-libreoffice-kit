@@ -284,8 +284,9 @@ public:
             std::unique_lock lock(state.mutex); state.changed.wait_for(lock, std::chrono::milliseconds(5));
         }
     }
+    // A latest-frame submission never waits for receiver credit; the SDK keeps only the newest unsent frame.
     void submit(Frame* surface, std::vector<unsigned char>& pixels, int width, int height,
-        const boost::property_tree::ptree& metadata)
+        const boost::property_tree::ptree& metadata, bool latest = false)
     {
         const auto drawingFinished = diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const auto generation = metadata.get<uint64_t>("generation");
@@ -300,13 +301,13 @@ public:
 #ifdef SK_GRAPHITE
         if (surface->graphite) {
             char error[512]{};
-            if (!dsh_webgpu_publish(surface->graphite, ++frameId, text.getStr(), error, sizeof(error)))
+            if (!(latest ? dsh_webgpu_publish_latest : dsh_webgpu_publish)(surface->graphite, ++frameId, text.getStr(), error, sizeof(error)))
                 throw std::runtime_error(error);
             dsh_webgpu_release_frame(surface->graphite);
         } else
 #endif
         if ((!surface->ganesh && !dsh_frame_forwarding_write_bgra(surface->raster, pixels.data(), static_cast<size_t>(width) * 4))
-            || !dsh_frame_forwarding_submit(client, surface->raster, ++frameId, text.getStr()))
+            || !(latest ? dsh_frame_forwarding_submit_latest : dsh_frame_forwarding_submit)(client, surface->raster, ++frameId, text.getStr()))
             throw std::runtime_error("Native shared frame submission failed");
         if (diagnostics) {
             const auto published = std::chrono::steady_clock::now();

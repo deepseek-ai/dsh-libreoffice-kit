@@ -13,6 +13,11 @@ constexpr uint32_t magic = 0x44535231;
 enum Kind : uint32_t { hello = 1, ready, frame, release, message, goodbye, allocate, allocated, deallocate };
 /** hello.max_frames carries optional capabilities; zero is the legacy producer. */
 constexpr uint32_t hello_keyed_mutex = 1;
+/**
+ * frame.max_frames carries per-frame flags; zero is an ordered frame. A replaceable frame may be dropped before
+ * presentation once a newer replaceable frame of the same view is ready; receivers that ignore the flag present it.
+ */
+constexpr uint32_t frame_replaceable = 1;
 struct Packet {
   uint32_t marker = magic, version = DSH_FRAME_FORWARDING_PROTOCOL_VERSION, kind = 0;
   uint32_t width = 0, height = 0, stride = 0, max_frames = 0;

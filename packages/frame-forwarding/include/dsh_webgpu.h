@@ -37,6 +37,10 @@ WGPUTexture dsh_webgpu_texture(DshWebGPUFrame* frame);
  * Returns 1 on success, 0 on failure; release_frame remains required. */
 int dsh_webgpu_publish(DshWebGPUFrame* frame, uint64_t frame_id,
   const char* metadata_json, char* error, size_t error_size);
+/** Publish like dsh_webgpu_publish through dsh_frame_forwarding_submit_latest: the frame is
+ * sent or queued without waiting for receiver credit. */
+int dsh_webgpu_publish_latest(DshWebGPUFrame* frame, uint64_t frame_id,
+  const char* metadata_json, char* error, size_t error_size);
 /** Cancel shared access using the same synchronization as publish.
  * Returns 1 on success, 0 on failure. Failed handoff or device loss quarantines the
  * allocation until the client is closed. */

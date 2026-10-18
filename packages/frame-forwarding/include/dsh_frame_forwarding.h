@@ -40,7 +40,9 @@ typedef struct dsh_frame_forwarding_connect_options {
  */
 dsh_frame_forwarding_client* dsh_frame_forwarding_connect_with_options(const char* endpoint,
   const dsh_frame_forwarding_connect_options* options, char* error, size_t error_size);
-/** Acquire BGRA8 premultiplied top-left pixels; NULL means allocation pending or no credit; poll reports terminal allocation errors. */
+/** Acquire BGRA8 premultiplied top-left pixels; NULL means allocation pending or no credit; poll reports terminal allocation errors.
+ * When no other surface of the size is free, the surface of an unsent submit_latest frame is reused and that frame is dropped.
+ */
 dsh_frame_forwarding_surface* dsh_frame_forwarding_acquire(dsh_frame_forwarding_client* client, uint32_t width, uint32_t height);
 /** Borrow an IOSurfaceRef (macOS) or ID3D11Texture2D* (Windows) while acquired.
  * Windows external writers acquire/release key 0 around GPU commands (see
@@ -80,6 +82,19 @@ int dsh_frame_forwarding_write_bgra_with_timeout(dsh_frame_forwarding_surface* s
  * Return 0 on failure; a valid acquisition stays with the caller for retry or discard.
  */
 int dsh_frame_forwarding_submit(dsh_frame_forwarding_client* client, dsh_frame_forwarding_surface* surface, uint64_t frame_id, const char* metadata_json);
+/** Submit a continuous-stream frame without waiting for receiver credit, under the GPU
+ * ownership rules of submit. With N the receiver's frame limit, the frame is sent at once
+ * while fewer than max(1, N - 1) submissions await release; otherwise it becomes the client's
+ * single queued frame, and an older queued frame returns to the pool unsent. Polling that
+ * observes a release sends the queued frame, so the newest complete frame reaches the receiver
+ * without another render. Acquisition reuses the queued surface when no other surface of that
+ * size is free; with N of at least 2 an allocated stream always obtains a surface. The frame is
+ * marked replaceable, so a receiver that stages frames before presentation may drop it once a
+ * newer latest frame is ready; submit frames are never dropped.
+ * frame_id must be unique among outstanding submissions. Return 1 when sent or queued.
+ * Return 0 on failure; a valid acquisition stays with the caller for retry or discard.
+ */
+int dsh_frame_forwarding_submit_latest(dsh_frame_forwarding_client* client, dsh_frame_forwarding_surface* surface, uint64_t frame_id, const char* metadata_json);
 /** Return an acquired, unsubmitted surface under the same GPU ownership rules as
  * submit. If releasing GPU access failed, terminate the connection instead of
  * discarding. The next writer must acquire key 0 even after a discard.

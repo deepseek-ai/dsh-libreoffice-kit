@@ -195,13 +195,23 @@ bool finish(DshWebGPUFrame* frame, char* error, size_t size) {
   return true;
 }
 }
-extern "C" int dsh_webgpu_publish(DshWebGPUFrame* frame, uint64_t frameId,
-  const char* metadata, char* error, size_t size) {
+namespace {
+int publish(DshWebGPUFrame* frame, uint64_t frameId, const char* metadata, char* error, size_t size,
+  int (*submit)(dsh_frame_forwarding_client*, dsh_frame_forwarding_surface*, uint64_t, const char*)) {
   if (!finish(frame, error, size)) return 0;
   auto* surface = frame->surface; frame->surface = nullptr;
-  if (dsh_frame_forwarding_submit(frame->client, surface, frameId, metadata)) return 1;
+  if (submit(frame->client, surface, frameId, metadata)) return 1;
   dsh_frame_forwarding_discard(frame->client, surface);
   errorText(error, size, "Display rejected WebGPU frame"); return 0;
+}
+}
+extern "C" int dsh_webgpu_publish(DshWebGPUFrame* frame, uint64_t frameId,
+  const char* metadata, char* error, size_t size) {
+  return publish(frame, frameId, metadata, error, size, dsh_frame_forwarding_submit);
+}
+extern "C" int dsh_webgpu_publish_latest(DshWebGPUFrame* frame, uint64_t frameId,
+  const char* metadata, char* error, size_t size) {
+  return publish(frame, frameId, metadata, error, size, dsh_frame_forwarding_submit_latest);
 }
 extern "C" int dsh_webgpu_discard(DshWebGPUFrame* frame, char* error, size_t size) {
   if (!finish(frame, error, size)) return 0;

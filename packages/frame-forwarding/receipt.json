@@ -9,15 +9,15 @@
     "scripts/metadata.mjs": "109412567d73de396c6ad01ce1fcf7191b515551461b70d8900fa0774ff45a30",
     "webgpu-dependencies.json": "99fd5b4763f3621ffe72290ca5ddaa9c26f8d2404b54c9158f20f6fd29a403c2",
     "scripts/build-webgpu.mjs": "7e84378707dc2dc5ef2a5e79c832df1fd38bda641f1ee779baa247553e8b7535",
-    "include/dsh_frame_forwarding.h": "c57c4613563b5fd856df5eb4e0e6cafd1c08a91fe1840243ab94798fcf410ded",
+    "include/dsh_frame_forwarding.h": "fdeeebec8e1549fc8f88ce9bcb6526a5ac473e9946c1ea6167e5c01f92a546c8",
     "include/dsh_frame_forwarding_engine.h": "c51a261cc48cd082a298f0aae7d8aec98df8a57ed0d740ddd4fd4e2ad3db99f5",
     "include/dsh_frame_forwarding_node.h": "8963e2c9c7b827f2a98df1a1b426bb513d3d9ae9dec579d00ea7987d46ce87d0",
-    "include/dsh_webgpu.h": "641b5e1f129add0238fd2016ea06c30d737530632045fc76cb885cdf6ef8c3ac",
-    "src/producer.cc": "084e8f7133549d7865178632e316fefd01d9aaad9384e838abd482208ce582a3",
+    "include/dsh_webgpu.h": "5a0399dfbb3e5ec7119da942bd0b238715e03f34dcaa63ebc07b96d307ca102d",
+    "src/producer.cc": "f41152ac433b6220344a352374830d9980638242a4e1dd17300e6047aa115728",
     "src/producer-internal.h": "7ebe4756fa7d693567be6fbff3b25e6c29a3be474f0ac42fd51986ecdd14bc72",
     "src/transport.cc": "44ee7506258bb8754df71c2d2c1e08cf2b61ab6c2d5aca42c6840e8db846ab18",
-    "src/transport.h": "db644db08ef4c8da43e439eb0594d5fe77e598678dce20d74b64d7cc5c0ebb4c",
+    "src/transport.h": "a606d7b128ce3401bc61fd70a3a53443deed967cce09561f84f72437cd7e8e2e",
     "src/relay-transport.inc": "1dc5ec8205a2fbb8ba425fbf5396a59f5ca80a57378a9e836bc366418e0b0551",
-    "src/webgpu.cc": "b5d85f74d3d361ea9dc6ec9a58e66e0472e2266ade3e69f985239dc790b5b577"
+    "src/webgpu.cc": "e47ba7670373409f4b64a8e7c3a38d0aa3c8eca506fd142761e17fdba732bf86"
   }
 }

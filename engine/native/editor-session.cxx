@@ -483,7 +483,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                             }
                             boost::property_tree::ptree metadata;
                             streamGeneration = render->generation(); metadata.put("generation", streamGeneration); metadata.put("requestId", streamId);
-                            render->submit(surface, pixels, width, height, metadata); surface = nullptr;
+                            render->submit(surface, pixels, width, height, metadata, true); surface = nullptr;
                             streamFrameRequired = false;
                         } else if (changed) nextStreamFrame = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
                         reportPresentation();

@@ -42,14 +42,15 @@ function session(t, { latest = true, maxFrames = 1, maxBytes = (2 * maxFrames + 
       assert.deepEqual(errors, []);
       return frames[index];
     },
-    async send(id, color = id, width = 64, height = 64) {
+    async send(id, color = id, width = 64, height = 64, latest = false) {
       await producer.ready;
       const surface = await producer.acquire(width, height);
       const pixels = Buffer.alloc(width * height * 4);
       for (let offset = 0; offset < pixels.length; offset += 4) pixels.set([0, 0, color, 255], offset);
       await surface.writeBgra(pixels, width * 4);
-      await surface.submit(id, JSON.stringify({ color }));
+      await (latest ? surface.submitLatest(id, JSON.stringify({ color })) : surface.submit(id, JSON.stringify({ color })));
     },
+    sendLatest(id) { return this.send(id, id, 64, 64, true); },
     async barrier() {
       const text = String(messages.length);
       await producer.send(text);
@@ -122,6 +123,32 @@ test('ordered delivery preserves each independently requested frame', options, a
     assert.equal(frame.frameId, (index + 1) * 10);
     assert.equal(s.release(frame), true);
   }
+});
+
+test('ordered delivery keeps requested frames and presents only the newest staged replaceable frame', options, async t => {
+  const s = session(t, { latest: false }), before = binding.stats();
+  await s.send(10);
+  const first = await s.next(0);
+  await s.sendLatest(20);
+  await until(t, () => binding.stats().sourceReady >= before.sourceReady + 2);
+  await s.sendLatest(30);
+  await until(t, () => binding.stats().sourceReady >= before.sourceReady + 3);
+  await s.send(40);
+  await until(t, () => binding.stats().sourceReady >= before.sourceReady + 4);
+  await s.sendLatest(50);
+  await s.barrier();
+  assert.equal(s.frames.length, 1);
+  assert.equal(s.release(first), true);
+  const delivered = [];
+  for (let index = 1; index <= 3; ++index) {
+    const frame = await s.next(index);
+    delivered.push(frame.frameId);
+    assert.deepEqual([...readSharedFrame(frame).subarray(0, 4)], [0, 0, frame.frameId, 255]);
+    assert.equal(s.release(frame), true);
+  }
+  assert.deepEqual(delivered, [30, 40, 50]);
+  await s.barrier();
+  assert.equal(s.frames.length, 4);
 });
 
 test('three source allocations and independent relay pools fit exactly eight frames of storage', options, async t => {

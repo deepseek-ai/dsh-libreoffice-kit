@@ -56,6 +56,7 @@ export function createProducer({ endpoint, maxPendingOperations, operationTimeou
         },
         async render() { await command(2, surface); },
         async submit(frameId, metadata) { await command(3, surface, frameId, metadata); },
+        async submitLatest(frameId, metadata) { await command(9, surface, frameId, metadata); },
         discard,
         close: discard,
       });

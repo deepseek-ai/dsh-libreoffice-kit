@@ -47,7 +47,8 @@ struct Job {
   uint32_t width = 0, height = 0, generation = 0;
   double interval = 0;
   uint64_t frame_id = 0, input_sequence = 0;
-  bool restore_lease = false;
+  // A submission through dsh_frame_forwarding_submit_latest.
+  bool restore_lease = false, latest = false;
   std::string text;
   std::shared_ptr<Surface> surface;
   Clock::time_point deadline;
@@ -168,7 +169,7 @@ struct Producer : std::enable_shared_from_this<Producer> {
         case Kind::render:
           draw(job->surface->native, job->surface->width, job->surface->height, next_frame); break;
         case Kind::submit:
-          if (!dsh_frame_forwarding_submit(client, job->surface->native, job->frame_id, job->text.c_str()))
+          if (!(job->latest ? dsh_frame_forwarding_submit_latest : dsh_frame_forwarding_submit)(client, job->surface->native, job->frame_id, job->text.c_str()))
             throw std::runtime_error("Native producer submission failed");
           next_frame = std::max(next_frame, job->frame_id + 1);
           surfaces.erase(job->surface->native); break;
@@ -531,8 +532,9 @@ napi_value command(napi_env env, napi_callback_info info) {
   size_t count = 7; napi_value args[7]; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   if (count < 2) return invalid(env, "Expected native producer command");
   auto self = external<Producer>(env, args[0], producer_tag); uint64_t kind;
-  if (!self || !integer(env, args[1], kind, 0, 8)) return invalid(env, "Invalid native producer command");
-  auto job = std::make_unique<Job>(); job->kind = static_cast<Kind>(kind);
+  if (!self || !integer(env, args[1], kind, 0, 9)) return invalid(env, "Invalid native producer command");
+  // Command 9 is a latest-frame submission; it shares submit's lease and validation rules.
+  auto job = std::make_unique<Job>(); job->latest = kind == 9; job->kind = job->latest ? Kind::submit : static_cast<Kind>(kind);
   if (!self->factory && (job->kind == Kind::render || job->kind == Kind::start || job->kind == Kind::update))
     return invalid(env, "Producer has no native rendering engine");
   uint64_t width, height, value;

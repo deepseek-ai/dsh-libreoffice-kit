@@ -74,6 +74,15 @@ export interface FrameForwardingProducerSurface {
    * @returns Resolves on native submission, not display or receiver release.
    */
   submit(frameId: number, metadata: string): Promise<void>;
+  /**
+   * Transfer the frame as the producer's newest state; a successful call consumes this lease. While all but one of the
+   * receiver's surfaces await release, the frame waits in the producer and a newer latest submission replaces it, and a
+   * receiver may drop it before presentation once a newer latest frame is ready.
+   * @param frameId Positive safe integer, unique among outstanding frames.
+   * @param metadata Application JSON, at most 16383 UTF-8 bytes with no NUL.
+   * @returns Resolves on native submission or replacement, not display or receiver release.
+   */
+  submitLatest(frameId: number, metadata: string): Promise<void>;
   /** @returns Resolves after returning an unsubmitted, idle surface to the pool; busy or consumed leases reject. */
   discard(): Promise<void>;
   /** @returns The same explicit release as discard(); busy or consumed leases reject. */

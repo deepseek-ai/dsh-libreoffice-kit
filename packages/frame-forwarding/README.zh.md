@@ -18,7 +18,7 @@ Windows shared-texture 接收端要求 `displayAdapter` 提供合成器实际使
 
 [Chromium 152 使用 `INFINITE` 获取 key 0](https://github.com/chromium/chromium/blob/24072c1aa400ec4a89dc738b6b6acd12a8589b6f/gpu/command_buffer/service/dxgi_shared_handle_manager.cc#L129)。直接交付前，接收端工作线程有界获取并释放锁，检查源纹理是否就绪。这将可能的 CPU 等待移至该线程，不复制像素，也无法限制 Chromium 自身的等待。生产者必须在提交前释放锁，且在信用归还前不得访问表面。在检查后违反规则的生产者仍可能阻塞 Chromium 或触发 GPU 看门狗。
 
-shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等独立请求与响应帧。连续流可以选择 `latest`：完成的中转读回替换尚未开始上传的帧，最多保留一帧等待和一帧上传。两个暂存槽允许源复制与等待目标的准备帧并存。目标被持有时停止后续上传；有序交付在两个暂存槽均占用时也停止读回。
+shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等独立请求与响应帧。连续流可以选择 `latest`：完成的中转读回替换尚未开始上传的帧，最多保留一帧等待和一帧上传。两个暂存槽允许源复制与等待目标的准备帧并存。目标被持有时停止后续上传；有序交付在两个暂存槽均占用时也停止读回。在 `ordered` 下，producer 标记为可替换的帧会替换尚未开始上传的可替换帧，其他帧保持排队，因此一个接收端可同时服务请求/应答帧和流。
 
 字节预算为每个 macOS 分配或声明 keyed mutex 的 Windows 同卡分配预留一份表面。旧同卡分配预留源和目标各一份。可选 hello 能力声明允许较小的预留；声明 keyed mutex 却提供无锁纹理的生产者会被拒绝。未声明但带锁的源纹理也可直接导入，预算仍按旧路径保守预留。中转最多预留 `N = maxFrames` 张源纹理、`N` 张独立目标及两张暂存纹理。目标和暂存容量按当前连接申请过的最大帧计算；源及池扩容通过一次原子预算授予。中转将每帧限制为 `maxBytes / (2N + 2)` 字节，向生产者声明其 `N` 倍的额度。三帧、256 MiB 配置下，三张 4K BGRA 源与五张接收端纹理合计预留 253.125 MiB。闲置存储保留预算；关闭释放独立池槽，仍被持有的各目标仅保留自己的预算直到释放。渲染进程队列和画布存储有独立限制；该预算不是进程内存上限。
 
@@ -53,6 +53,8 @@ CPU 上传借用非共享的 Node Buffer，直到返回的 promise 完成。在�
 纹理采用左上原点、sRGB、BGRA8 预乘像素。Windows 表面带有使用 key 0 的 keyed mutex。获取租约不加锁：SDK CPU 上传和引擎回调持有写锁；外部 GPU 写入方通过 `dsh_frame_forwarding_surface_keyed_mutex` 或导入 API 自行持锁。写入方将命令排队后释放 key 0，并在提交或归还前释放导入对象和视图。CPU 上传在返回前复制输入，不等待 GPU 完成；`dsh_frame_forwarding_write_bgra_with_timeout` 限制锁获取时间。`AcquireSync` 可能阻塞 CPU。macOS 写入方必须在提交或归还前完成 GPU 工作。复用表面需要重新获取租约，Windows 上还必须取得写锁。GPU 访问释放失败时，应关闭连接，不得复用表面。
 
 帧 ID 必须是 1 到 9007199254740991 之间的整数，且在尚未释放的提交中唯一。`dsh_frame_forwarding_submit` 提交成功返回 1，失败返回 0。提交失败后，有效的获取仍归调用方所有，可在满足相同 GPU 完成要求后重试或归还。
+
+连续流使用 `dsh_frame_forwarding_submit_latest` 提交，它从不等待接收端信用。设接收端帧上限为 `N`：尚未释放的提交少于 `max(1, N - 1)` 时立即发送该帧；否则它成为客户端唯一的排队帧，原先的排队帧未经发送即回到池中。轮询观察到释放时，SDK 发送排队帧，因此接收端无需再次渲染或外部输入即可得到最新的完整帧。没有其他同尺寸空闲表面时，获取会复用排队帧的表面，因此 `N` 至少为 2 时，已分配的流总能得到目标表面，应用状态可按自身节奏推进。内存不超出这 `N` 个分配。WebGPU 对应函数为 `dsh_webgpu_publish_latest`。`dsh_frame_forwarding_submit_latest` 把它的帧标记为可替换，因此中转接收端呈现最新暂存的流帧。请求/应答帧仍使用 `dsh_frame_forwarding_submit`，它从不丢帧。Node producer 调用 `submitLatest(frameId, metadata)`。
 
 Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_frame_forwarding_surface_shared_handle` 借用 NT 句柄。消费者必须使用 SDK 所在的 GPU 适配器，并在导入 API 中启用 keyed mutex 同步，遵守上述所有权规则。句柄归 SDK 所有，调用方不得关闭。macOS 上该函数返回空值。接收端复制会在实际纹理描述符声明 keyed mutex 时有界获取源锁；旧纹理仍要求写入已经完成。
 

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <map>
 #include <deque>
+#include <algorithm>
 #include <thread>
 #include <cmath>
 #if defined(__APPLE__)
@@ -513,6 +514,11 @@ struct Receiver {
             Packet packet; packet.kind = dsh_frame_forwarding::release; packet.frame_id = ledger->release_source(reading->event->delivery);
             if (!enqueue(packet)) throw std::runtime_error("Cannot return native source credit");
             if (latest) pending.clear();
+            // A staged replaceable frame supersedes older staged replaceable frames; ordered frames stay queued.
+            else if (reading->event->packet.max_frames & frame_replaceable) {
+              pending.erase(std::remove_if(pending.begin(), pending.end(),
+                [](const GpuJob& job) { return (job.event->packet.max_frames & frame_replaceable) != 0; }), pending.end());
+            }
             pending.push_back(std::move(*reading)); reading.reset();
           }
         }
