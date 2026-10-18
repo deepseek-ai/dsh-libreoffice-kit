@@ -1,6 +1,9 @@
 {
   "version": "0.2.2",
   "protocolVersion": 1,
+  "capabilities": [
+    "transferable-tx"
+  ],
   "header": "include/dsh_frame_forwarding.h",
   "sources": [
     "src/transport.cc",

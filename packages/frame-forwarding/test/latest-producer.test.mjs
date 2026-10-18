@@ -27,25 +27,27 @@ assert.equal(build.status, 0, build.stdout + build.stderr);
 
 test('latest submission keeps the producer rendering under held credit and delivers its newest frame on release', { timeout: 20000 }, async t => {
   const bytes = 1024 * 1024;
-  const queues = { frame: [], message: [], error: [] }, waiters = { frame: [], message: [], error: [] };
+  const queues = { frame: [], message: [], failed: [] }, waiters = { frame: [], message: [], failed: [] };
+  let connection;
   const receiver = createReceiver({ maxFrames: 3, maxBytes: bytes, budget: createBudget(bytes), displayAdapter, readbackTimeoutMs: 10000 }, event => {
+    if (event.type === 'connected') connection = event.connectionId;
+    if (event.type === 'disconnected' && event.text) event = { type: 'failed', text: event.text };
     if (!(event.type in queues)) return;
     const waiter = waiters[event.type].shift();
     if (waiter) waiter(event); else queues[event.type].push(event);
   });
-  const child = spawn(executable, [receiver.endpoint], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  const child = spawn(executable, [receiver.tx], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
   const done = once(child, 'exit'); void done.catch(() => {});
   let stderr = ''; child.stderr.on('data', chunk => { stderr += chunk; });
   t.after(async () => {
     try { if (child.exitCode === null && child.signalCode === null) child.kill(); await done; }
     finally { await receiver.close(); }
   });
-  receiver.bindProducer(child.pid);
   const next = async type => {
-    if (queues.error.length > 0) throw new Error(queues.error[0].text + stderr);
+    if (queues.failed.length > 0) throw new Error(queues.failed[0].text + stderr);
     return queues[type].shift() ?? await new Promise(resolve => waiters[type].push(resolve));
   };
-  const report = async () => { receiver.send('report'); return JSON.parse((await next('message')).text); };
+  const report = async () => { receiver.send(connection, 'report'); return JSON.parse((await next('message')).text); };
   // With three receiver frames, two latest submissions stay in flight and the third surface remains with the producer.
   const held = [await next('frame'), await next('frame')];
   // A third render proves the third surface is allocated; allocation is the only reason acquisition returns no surface.
@@ -63,6 +65,6 @@ test('latest submission keeps the producer rendering under held credit and deliv
   const newest = await next('frame');
   assert.ok(JSON.parse(newest.metadata).state >= during.state, 'the frame sent on release predates the reported state');
   for (const frame of [held[1], newest]) assert.equal(receiver.release(frame.deliveryId), true);
-  receiver.send('exit');
+  receiver.send(connection, 'exit');
   assert.deepEqual(await done, [0, null]);
 });

@@ -77,7 +77,7 @@ test('submitted GPU work retains resources and budget until completion or device
   await Promise.all([
     writeFile(join(temporary, 'retirement-sync.inc'), extract(transport, 'struct ReadbackSync {', 'uintptr_t create_gpu_retry_timer()')),
     writeFile(join(temporary, 'retirement-budget.inc'), extract(receiver, 'struct GrantWake {', 'struct HeldFrame {')),
-    writeFile(join(temporary, 'retirement-job.inc'), extract(receiver, 'struct GpuJob {', 'struct CloseWork {')),
+    writeFile(join(temporary, 'retirement-job.inc'), extract(receiver, 'struct GpuJob {', 'struct Receiver;')),
     writeFile(join(temporary, 'retirement-post.inc'), extract(receiver, '  bool post(GpuJob&& job)', '  void prepare_frame(')),
     writeFile(join(temporary, 'retirement-loop.inc'), extract(receiver, '  void copy_loop() {', '  void read_loop() {')),
     writeFile(join(temporary, 'retirement-path.inc'), extract(receiver, 'enum class PresentationPath', 'struct FrameLedger;')),

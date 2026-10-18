@@ -87,6 +87,16 @@ bool set_text(Packet& packet, const char* text) {
   if (!text || std::strlen(text) >= sizeof(packet.text)) return false;
   std::strcpy(packet.text, text); return true;
 }
+/** Diagnostic for a receiver's refusal; "channel-busy" names a channel whose producer is still connected or draining. */
+std::string refusal(const Packet& packet) {
+  const std::string reason(packet.text, strnlen(packet.text, sizeof(packet.text)));
+  if (reason == reject_busy) return "channel-busy: the frame-forwarding channel already has a producer or a waiting successor";
+  if (reason == reject_capability) return "Frame-forwarding receiver requires a transferable TX producer";
+  if (reason == reject_credential) return "Frame-forwarding TX credential was rejected";
+  if (reason == reject_closed) return "Frame-forwarding channel is closed";
+  if (reason.rfind(reject_protocol, 0) == 0) return "Frame-forwarding " + reason;
+  return "Frame-forwarding receiver rejected handshake";
+}
 #if defined(__APPLE__)
 void set_number(CFMutableDictionaryRef dictionary, CFStringRef key, int64_t value) {
   auto number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &value);
@@ -101,7 +111,7 @@ dsh_frame_forwarding_client* dsh_frame_forwarding_connect(const char* endpoint_t
 static dsh_frame_forwarding_client* connect_impl(const char* endpoint_text, void* device,
     const dsh_frame_forwarding_connect_options* options, char* error, size_t error_size) {
   try {
-    if (!endpoint_text) throw std::runtime_error("Missing frame-forwarding endpoint");
+    if (!endpoint_text) throw std::runtime_error("Missing frame-forwarding TX credential");
     auto endpoint = parse_endpoint(endpoint_text);
     auto client = std::make_unique<dsh_frame_forwarding_client>();
     const auto started = std::chrono::steady_clock::now();
@@ -119,9 +129,10 @@ static dsh_frame_forwarding_client* connect_impl(const char* endpoint_text, void
         nullptr, 0, D3D11_SDK_VERSION, &client->device, nullptr, &client->context)))
       throw std::runtime_error("D3D11 hardware device unavailable");
     set_text(packet, device_adapter(client->device.Get()).c_str());
-    packet.max_frames = hello_keyed_mutex;
+    packet.max_frames = hello_keyed_mutex | hello_transferable;
 #else
     if (device) throw std::runtime_error("IOSurface producer does not accept a graphics device");
+    packet.max_frames = hello_transferable;
 #endif
     if (!client->channel->send(packet)) throw std::runtime_error("Cannot send frame-forwarding handshake");
     Received received;
@@ -130,10 +141,16 @@ static dsh_frame_forwarding_client* connect_impl(const char* endpoint_text, void
       if (cancelled()) throw std::runtime_error("Frame-forwarding connection cancelled or timed out");
       result = client->channel->receive(received, 100);
     } while (result == 0);
-    if (result < 0 || received.packet.marker != magic || received.packet.version != DSH_FRAME_FORWARDING_PROTOCOL_VERSION || received.packet.kind != ready ||
-        !received.packet.max_frames || !received.packet.max_bytes)
+    const auto& reply = received.packet;
+    if (result < 0 || reply.marker != magic || reply.version != DSH_FRAME_FORWARDING_PROTOCOL_VERSION)
       throw std::runtime_error("Frame-forwarding receiver rejected handshake");
-    client->max_frames = received.packet.max_frames; client->max_bytes = received.packet.max_bytes;
+    if (reply.kind == goodbye) throw std::runtime_error(refusal(reply));
+    const auto connection = parse_connection(reply.token);
+    if (reply.kind != ready || !reply.max_frames || !reply.max_bytes) throw std::runtime_error("Frame-forwarding receiver rejected handshake");
+    // A receiver that predates transferable channels answers without a connection identifier.
+    if (!connection) throw std::runtime_error("Frame-forwarding receiver does not support transferable TX credentials");
+    client->channel->bind_connection(connection);
+    client->max_frames = reply.max_frames; client->max_bytes = reply.max_bytes;
     return client.release();
   } catch (const std::exception& exception) { copy_error(error, error_size, exception.what()); return nullptr; }
 }

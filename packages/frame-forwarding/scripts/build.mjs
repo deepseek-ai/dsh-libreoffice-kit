@@ -41,4 +41,4 @@ if (process.platform === 'darwin') {
 const files = process.platform === 'darwin' ? ['frame-forwarding.node', 'libdsh_frame_forwarding_sdk.a'] : ['frame-forwarding.node', 'dsh_frame_forwarding_sdk.lib'];
 const hashes = Object.fromEntries(files.map(file => [file, createHash('sha256').update(readFileSync(resolve(output, file))).digest('hex')]));
 const sources = Object.fromEntries(sdk.buildSources.map(file => [file, hashFile(resolve(root, file))]));
-writeFileSync(resolve(output, 'manifest.json'), JSON.stringify({ sources, sourceCommit, sourceDirty, version: sdk.version, protocolVersion: sdk.protocolVersion, platform, files: hashes }, null, 2) + '\n');
+writeFileSync(resolve(output, 'manifest.json'), JSON.stringify({ sources, sourceCommit, sourceDirty, version: sdk.version, protocolVersion: sdk.protocolVersion, capabilities: sdk.capabilities, platform, files: hashes }, null, 2) + '\n');

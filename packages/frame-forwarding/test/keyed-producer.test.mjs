@@ -40,7 +40,7 @@ function session(t, mode) {
   const maxBytes = frameBytes * (mode === 'legacy' ? 2 : 1);
   const receiver = createReceiver({ maxFrames: 1, maxBytes, budget: createBudget(maxBytes),
     displayAdapter, readbackTimeoutMs: mode === 'held' ? 1000 : 10000 }, push);
-  const child = spawn(executable, [receiver.endpoint, mode], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+  const child = spawn(executable, [receiver.tx, mode], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
   const done = once(child, 'exit');
   void done.catch(() => {});
   let stderr = ''; child.stderr.on('data', chunk => { stderr += chunk; });
@@ -55,14 +55,14 @@ function session(t, mode) {
       await receiver.close();
     }
   });
-  receiver.bindProducer(child.pid);
   return {
     receiver, child, events,
     async next(type) {
       while (true) {
         const index = events.findIndex(event => event.type === type);
         if (index >= 0) return events.splice(index, 1)[0];
-        const failure = events.find(event => event.type === 'error');
+        const failure = events.find(event => event.type === 'error' || event.type === 'failed'
+          || (event.type === 'disconnected' && event.text && type !== 'disconnected'));
         if (failure) throw new Error(failure.text + stderr);
         const exited = events.find(event => event.type === 'process-exit');
         if (exited) throw new Error(exited.text + stderr);
@@ -102,7 +102,7 @@ test('legacy writer retains the completed-write copy path and factor-two budget'
 
 test('a claimed keyed capability cannot bypass the texture descriptor', options, async t => {
   const s = session(t, 'forged');
-  assert.match((await s.next('error')).text, /declared keyed mutex.*legacy texture/i);
+  assert.match((await s.next('disconnected')).text, /declared keyed mutex.*legacy texture/i);
   assert.equal(s.events.some(event => event.type === 'frame'), false);
   s.child.stdin.end('\n');
   await s.finished();
@@ -110,7 +110,7 @@ test('a claimed keyed capability cannot bypass the texture descriptor', options,
 
 test('a held writer lock produces a bounded diagnostic and a fresh session can render', options, async t => {
   const held = session(t, 'held');
-  assert.match((await held.next('error')).text, /keyed mutex.*(timeout|timed out|258)/i);
+  assert.match((await held.next('disconnected')).text, /keyed mutex.*(timeout|timed out|258)/i);
   assert.equal(held.child.exitCode, null, 'The receiver failed while the violating writer was still alive');
   assert.equal(held.events.some(event => event.type === 'frame'), false);
   held.child.stdin.end('\n');

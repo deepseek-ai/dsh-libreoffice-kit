@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 export const sdkRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const targets = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'win32-arm64'];
+/**
+ * Wire capabilities beyond protocol version 1 that every build of these sources implements. Version 1 builds without
+ * `transferable-tx` bind producers by PID and cannot interoperate with these sources.
+ */
+export const capabilities = ['transferable-tx'];
 export const buildSources = [
   'include/dsh_frame_forwarding.h', 'include/dsh_frame_forwarding_engine.h', 'include/dsh_frame_forwarding_node.h', 'include/dsh_webgpu.h',
   'src/node-producer.cc', 'src/producer-internal.h', 'src/transport.h', 'src/transport.cc', 'src/relay-transport.inc',
@@ -34,14 +39,14 @@ export function hashFile(file) {
 export function updateSdkMetadata(root = sdkRoot) {
   const kitFile = existsSync(join(root, '../package.json')) ? join(root, '../package.json') : join(root, '../entry/package.json');
   const kit = JSON.parse(readFileSync(kitFile, 'utf8'));
-  const sdk = { version: kit.version, protocolVersion: 1, header: 'include/dsh_frame_forwarding.h',
+  const sdk = { version: kit.version, protocolVersion: 1, capabilities, header: 'include/dsh_frame_forwarding.h',
     sources: ['src/transport.cc', 'src/producer.cc'], cxxStandard: 17, platforms: targets,
     staticLibraries: Object.fromEntries(targets.map(target => [target,
       `prebuilds/${target}/${target.startsWith('win32-') ? 'dsh_frame_forwarding_sdk.lib' : 'libdsh_frame_forwarding_sdk.a'}`])),
     buildSources };
   writeFileSync(join(root, 'sdk.json'), JSON.stringify(sdk, null, 2) + '\n');
   writeFileSync(join(root, 'receipt.json'), JSON.stringify({ package: '@deepseek-ai/libreoffice-kit',
-    version: kit.version, protocolVersion: 1,
+    version: kit.version, protocolVersion: 1, capabilities,
     files: Object.fromEntries(['LICENSE', ...webgpuSources].map(file => [file, hashFile(join(root, file))])) }, null, 2) + '\n');
   return sdk;
 }

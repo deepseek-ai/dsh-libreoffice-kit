@@ -102,9 +102,10 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
         }
         else
             events.push(event); });
-        receiver.bindProducer(transport.processId);
-        await transport.request({ op: 'attachSurfaceTransport', endpoint: receiver.endpoint });
-        receiver.send(JSON.stringify({ type: 'viewport', requestId: 'viewport', viewport: { version: 1, width: 960, height: 640, deviceScaleFactor: 1, visible: true } }));
+        await transport.request({ op: 'attachSurfaceTransport', tx: receiver.tx, timeoutMs: 5000 });
+        const connected = events.find(e => e.type === 'connected');
+        assert.equal(connected?.pid, transport.processId);
+        receiver.send(connected.connectionId, JSON.stringify({ type: 'viewport', requestId: 'viewport', viewport: { version: 1, width: 960, height: 640, deviceScaleFactor: 1, visible: true } }));
         const deadline = Date.now() + 10000;
         while (!events.some(e => e.type === 'message' && JSON.parse(e.text).type === 'viewport-applied')) {
             if (Date.now() > deadline)

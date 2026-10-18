@@ -34,7 +34,10 @@ int main(int argc, char** argv) {
   int result = 4;
   if (dsh_frame_forwarding_send(client, "from-c")) {
     dsh_frame_forwarding_event event = {0};
-    if (dsh_frame_forwarding_poll(client, 10000, &event) == 1 && strcmp(event.text, "from-node") == 0) result = 0;
+    int polled = 0;
+    /* A poll may return 0 before its timeout; keep polling until the reply or a failure. */
+    for (int attempt = 0; attempt < 100 && polled == 0; ++attempt) polled = dsh_frame_forwarding_poll(client, 100, &event);
+    if (polled == 1 && strcmp(event.text, "from-node") == 0) result = 0;
   }
   dsh_frame_forwarding_close(client); return result;
 }
@@ -55,11 +58,10 @@ int main(int argc, char** argv) {
   const received = new Promise(resolve => { resolveMessage = resolve; });
   receiver = createReceiver({ maxFrames: 1, maxBytes: 65536, budget: createBudget(65536),
     displayAdapter: windows ? '0:1' : null, readbackTimeoutMs: 10000 }, event => {
-    if (event.type === 'message') { resolveMessage(event.text); receiver.send('from-node'); }
+    if (event.type === 'message') { resolveMessage(event.text); receiver.send(event.connectionId, 'from-node'); }
   });
-  child = spawn(executable, [receiver.endpoint], { stdio: 'pipe', windowsHide: true });
+  child = spawn(executable, [receiver.tx], { stdio: 'pipe', windowsHide: true });
   done = once(child, 'exit'); void done.catch(() => {});
-  receiver.bindProducer(child.pid);
   assert.equal(await received, 'from-c');
   assert.deepEqual(await done, [0, null]);
 });

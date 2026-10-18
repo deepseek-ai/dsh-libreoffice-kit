@@ -96,7 +96,7 @@ Graphite 后端不可用的设备会拒绝初始化；Linux 原生开发引擎�
 
 `input()` 和 `dispatch()` 按顺序提交输入与允许的编辑命令；`exportSnapshot()` 返回包含格式和修订号的原格式字节，调用方负责保存。打开时会复制输入字节，编辑和导出不会覆盖调用方源文件。只读文档拒绝修改和快照导出。取消信号结束文档生命周期；即使操作失败，也应调用 `close()` 等待清理。
 
-需要共享图像的桌面应用可通过 `processId` 绑定可信原生接收端，再调用 `attachSurfaceTransport()`、`renderSurface()` 或 `presentationSurface()`。回复只包含关联信息，图像由独立 SDK 传输；接收端在显示消费者完成使用后释放帧。`waitForInput()` 可让命令或导出等待对应输入序号；`detachSurfaceTransport()` 保留文档；设备健康时可继续请求 RGBA 输出，但它不会更换后端，Graphite 的像素请求仍需要回读。Raster 将 tile 回读到 CPU 缓冲区，再上传到 SDK 纹理。Ganesh 复用 LibreOffice 的 GPU 上下文，通过 Metal blit 或 Vulkan 外部内存复制将最终图像送入 SDK 纹理；Windows 在与 Vulkan 设备匹配的 D3D11 适配器上分配纹理。Ganesh 和 Graphite 的共享输出均跳过最终目标的 CPU 回读。文档功能仍可能要求内部位图回读或素材上传。
+需要共享图像的桌面应用将帧转发通道的 TX 凭据传给 `attachSurfaceTransport(tx, { timeoutMs })`，再调用 `renderSurface()` 或 `presentationSurface()`。`timeoutMs` 限制连接时长（包括等待该通道前一个生产者排空），且必须短于文档操作超时；通道忙时以 `channel-busy` 开头的消息拒绝。`detachSurfaceTransport()` 或进程退出后，另一个文档进程可使用同一凭据连接同一通道。回复只包含关联信息，图像由独立 SDK 传输；接收端在显示消费者完成使用后释放帧。`waitForInput()` 可让命令或导出等待对应输入序号；`detachSurfaceTransport()` 保留文档；设备健康时可继续请求 RGBA 输出，但它不会更换后端，Graphite 的像素请求仍需要回读。Raster 将 tile 回读到 CPU 缓冲区，再上传到 SDK 纹理。Ganesh 复用 LibreOffice 的 GPU 上下文，通过 Metal blit 或 Vulkan 外部内存复制将最终图像送入 SDK 纹理；Windows 在与 Vulkan 设备匹配的 D3D11 适配器上分配纹理。Ganesh 和 Graphite 的共享输出均跳过最终目标的 CPU 回读。文档功能仍可能要求内部位图回读或素材上传。
 
 连续放映流仅在幻灯片请求 canvas 更新时申请并提交帧。静止或暂停时保留最后一张图像，不消耗额外帧额度。等待可用额度期间会保留变化，下一次成功提交包含最新状态及动画末帧。启动流或更改视口会强制输出一帧。显式调用 `presentationFrame()` 和 `presentationSurface()` 仍每次返回一帧；文档视图仅在显式请求时绘制。
 

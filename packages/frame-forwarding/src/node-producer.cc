@@ -78,7 +78,8 @@ struct Producer : std::enable_shared_from_this<Producer> {
   std::map<dsh_frame_forwarding_surface*, std::shared_ptr<Surface>> surfaces;
   size_t pending = 0;
   uint32_t max_pending, timeout_ms;
-  std::string endpoint;
+  /** TX credential of the channel this producer connects to. */
+  std::string tx;
   dsh_frame_forwarding_client* client = nullptr;
   const dsh_frame_forwarding_engine_v1* factory = nullptr;
   const dsh_frame_forwarding_engine_v2* changing_factory = nullptr;
@@ -292,7 +293,7 @@ struct Producer : std::enable_shared_from_this<Producer> {
         if (!engine) throw std::runtime_error(error[0] ? error : "Native engine initialization failed");
       }
       const dsh_frame_forwarding_connect_options options{factory ? factory->device(engine) : nullptr, timeout_ms, this, cancelled};
-      auto opened = dsh_frame_forwarding_connect_with_options(endpoint.c_str(), &options, error, sizeof(error));
+      auto opened = dsh_frame_forwarding_connect_with_options(tx.c_str(), &options, error, sizeof(error));
       if (!opened) throw std::runtime_error(error[0] ? error : "Native producer connection failed");
       {
         std::lock_guard<std::mutex> lock(client_mutex); client = opened;
@@ -455,7 +456,7 @@ napi_value create_producer(napi_env env, napi_callback_info info) {
   size_t count = 5; napi_value args[5]; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   uint64_t max_pending, timeout; napi_valuetype callback_type;
   auto self = std::make_shared<Producer>(); self->env = env;
-  if (count != 5 || !string(env, args[0], self->endpoint, 4096) ||
+  if (count != 5 || !string(env, args[0], self->tx, 4096) ||
       !integer(env, args[1], max_pending, 1, 65536) || !integer(env, args[2], timeout, 1, UINT32_MAX) ||
       napi_typeof(env, args[4], &callback_type) != napi_ok || callback_type != napi_function)
     return invalid(env, "Invalid native producer options");

@@ -191,7 +191,11 @@ it('permits read-only navigation while rejecting mutation and export', async () 
 it('routes viewport, selection, shared images and presentation controls without pixel substitution', async () => {
   const document = await open({ writable: true })
   const rectangle = { x: 0, y: 0, width: 150, height: 150 }
-  await document.attachSurfaceTransport('private-test-endpoint')
+  await document.attachSurfaceTransport('private-test-tx', { timeoutMs: 1000 })
+  expect(fixture.request).toHaveBeenLastCalledWith(expect.objectContaining({ op: 'attachSurfaceTransport', tx: 'private-test-tx', timeoutMs: 1000 }))
+  await expect(document.attachSurfaceTransport('', { timeoutMs: 1000 })).rejects.toThrow('TX credential is required')
+  for (const timeoutMs of [0, 1.5, 120_000])
+    await expect(document.attachSurfaceTransport('private-test-tx', { timeoutMs })).rejects.toThrow('below the operation timeout')
   await document.detachSurfaceTransport()
   await document.setViewport({ ...rectangle, pixelSize: 1, twipSize: 15 })
   expect(await document.setPart(0)).toEqual(document.initialInfo)

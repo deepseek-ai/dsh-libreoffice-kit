@@ -419,7 +419,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
         settle(*state, document, output);
         diagnosticStage("editor-first-idle-ready");
         tools::JsonWriter ready;
-        ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("frameForwardingProtocol", DSH_FRAME_FORWARDING_PROTOCOL_VERSION); info(document, ready); send(output, ready);
+        ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("frameForwardingProtocol", DSH_FRAME_FORWARDING_PROTOCOL_VERSION); ready.put("frameForwardingTransferable", true); info(document, ready); send(output, ready);
         modifications->suppressed = false;
         for (;;) {
             // Deferred view activation can outlive a background paint; input belongs to the primary view.
@@ -535,7 +535,8 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                     throw std::runtime_error("Stop the slideshow before editing or changing views");
                 if (operation == "attachSurfaceTransport") {
                     if (render) throw std::runtime_error("Frame-forwarding transport is already attached");
-                    render = std::make_unique<RenderConnection>(value.get<std::string>("endpoint"), document, *state, output, writable, *modifications, [&] { return player != nullptr; });
+                    const auto connectTimeout = bounded(value, "timeoutMs", 1, 2147483647);
+                    render = std::make_unique<RenderConnection>(value.get<std::string>("tx"), static_cast<uint32_t>(connectTimeout), document, *state, output, writable, *modifications, [&] { return player != nullptr; });
                 } else if (operation == "detachSurfaceTransport") { streamId.clear(); render.reset(); }
                 else if (operation == "inputBarrier") {
                     const auto sequence = value.get<uint64_t>("sequence");

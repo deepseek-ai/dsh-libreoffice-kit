@@ -13,19 +13,21 @@ export function createBudget(maxBytes) {
   budgets.set(budget, loadBinding().createBudget(maxBytes));
   return budget;
 }
-/** Create a private native receiver. Calls onEvent only on the JavaScript thread. */
+/**
+ * Create a frame-forwarding channel and publish its listener. Calls onEvent only on the JavaScript thread. The returned
+ * TX credential lets any producer holding it connect; the channel serves one connection at a time.
+ */
 export function createReceiver({ maxFrames, maxBytes, budget, displayAdapter, readbackTimeoutMs, framePolicy = 'ordered' }, onEvent) {
   loadBinding();
   const allocationBudget = budgets.get(budget);
   if (!allocationBudget) throw new TypeError("Receiver requires a budget from createBudget()");
   if (framePolicy !== 'ordered' && framePolicy !== 'latest') throw new TypeError('Invalid native frame policy');
-  const { native, endpoint } = binding.create(maxFrames, maxBytes, onEvent, allocationBudget, displayAdapter === null ? '' : displayAdapter,
+  const { native, tx } = binding.create(maxFrames, maxBytes, onEvent, allocationBudget, displayAdapter === null ? '' : displayAdapter,
     readbackTimeoutMs, framePolicy === 'latest');
   let closed;
   return {
-    endpoint,
-    bindProducer(pid) { binding.bind(native, pid); },
-    send(json) { binding.send(native, json); },
+    tx,
+    send(connectionId, json) { binding.send(native, connectionId, json); },
     release(deliveryId) { return binding.release(native, deliveryId); },
     close() { return closed ??= binding.close(native); },
   };
@@ -36,9 +38,9 @@ export function getAdapter(handle) {
 }
 
 /** Create a producer whose transport and engine callbacks run on one native thread. */
-export function createProducer({ endpoint, maxPendingOperations, operationTimeoutMs, engine }, onEvent) {
+export function createProducer({ tx, maxPendingOperations, operationTimeoutMs, engine }, onEvent) {
   const api = loadBinding();
-  const { native, ready, closed } = api.createProducer(endpoint, maxPendingOperations, operationTimeoutMs, engine, onEvent);
+  const { native, ready, closed } = api.createProducer(tx, maxPendingOperations, operationTimeoutMs, engine, onEvent);
   const command = (kind, ...args) => api.producerCommand(native, kind, ...args);
   return Object.freeze({
     ready,

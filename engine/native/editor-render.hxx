@@ -131,7 +131,8 @@ private:
         settle(state, document, output);
     }
 public:
-    RenderConnection(const std::string& endpoint, LibreOfficeKitDocument* doc, State& queue, FILE* stream, bool canWrite, ModificationListener& listener, std::function<bool()> playback)
+    /** Connect with a channel's TX credential; waiting for a previous producer to drain is bounded by timeoutMs. */
+    RenderConnection(const std::string& tx, uint32_t timeoutMs, LibreOfficeKitDocument* doc, State& queue, FILE* stream, bool canWrite, ModificationListener& listener, std::function<bool()> playback)
         : document(doc), state(queue), output(stream), writable(canWrite), modifications(listener), playing(std::move(playback))
     {
         char error[256] = {};
@@ -139,7 +140,9 @@ public:
 #ifdef SK_GRAPHITE
         if (std::strcmp(dsh_frame_forwarding_backend(), "ganesh") == 0) device = office_ganesh::producerDevice();
 #endif
-        client = dsh_frame_forwarding_connect_with_device(endpoint.c_str(), device, error, sizeof(error));
+        dsh_frame_forwarding_connect_options options{};
+        options.device = device; options.timeout_ms = timeoutMs;
+        client = dsh_frame_forwarding_connect_with_options(tx.c_str(), &options, error, sizeof(error));
         if (!client) throw std::runtime_error(error);
         reader = std::thread([this] {
             while (!stopping) {

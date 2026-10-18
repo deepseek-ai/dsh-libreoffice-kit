@@ -63,9 +63,15 @@ export interface EditorSurfaceResult {
   readonly ended?: boolean
 }
 
+/** Deadline for connecting a document to a frame-forwarding channel. */
+export interface EditorSurfaceTransportOptions {
+  /** Positive milliseconds, shorter than the document's operation timeout. */
+  readonly timeoutMs: number
+}
+
 /** One in-memory document with ordered operations and explicit process ownership. Native views hide comments while original-format snapshots retain their data. */
 export interface EditorDocument {
-  /** Owned native PID, usable only by a trusted local transport broker. */
+  /** Owned native PID for process supervision; frame-forwarding channels do not authorize by process. */
   readonly processId: number
   readonly initialInfo: EditorInfo
   readonly missingFonts: readonly string[]
@@ -74,9 +80,17 @@ export interface EditorDocument {
   readonly revision: number
   /** Subscribe to transient engine callbacks and process failure; returns an unsubscribe function. */
   onEvent(listener: (event: EditorEvent) => void): () => void
-  /** Connect to a private SDK receiver already bound to processId. */
-  attachSurfaceTransport(endpoint: string): Promise<void>
-  /** Disconnect shared rendering and input while retaining the editable document. */
+  /**
+   * Connect shared rendering and input to a frame-forwarding channel with its TX credential. While another producer of
+   * the channel is connected the attach rejects with a message starting "channel-busy"; after that producer
+   * disconnects, it waits until the receiver released the previous connection's frames. The wait is bounded by
+   * `timeoutMs`, which must be shorter than the document's operation timeout because an operation timeout ends the
+   * session.
+   * @param tx - TX credential issued by the channel's receiver.
+   * @param options - Connection deadline in milliseconds.
+   */
+  attachSurfaceTransport(tx: string, options: EditorSurfaceTransportOptions): Promise<void>
+  /** Close this document's producer connection; the channel and its TX credential stay valid for a successor. The editable document is retained. */
   detachSurfaceTransport(): Promise<void>
   /** Wait for the canonical direct-input sequence before the next business operation. */
   waitForInput(sequence: number): Promise<void>
@@ -224,7 +238,12 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
     const requireWritable = (): void => { if (!writable) throw new Error('Document is read-only.') }
     return {
       initialInfo, missingFonts: fonts.missingFonts, writable, processId: process.processId,
-      async attachSurfaceTransport(endpoint) { await execute({ op: 'attachSurfaceTransport', endpoint }) },
+      async attachSurfaceTransport(tx, { timeoutMs }) {
+        if (typeof tx !== 'string' || tx.length === 0) throw new TypeError('A frame-forwarding TX credential is required.')
+        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs >= options.timeoutMs)
+          throw new RangeError('Surface transport timeoutMs must be a positive integer below the operation timeout.')
+        await execute({ op: 'attachSurfaceTransport', tx, timeoutMs })
+      },
       async detachSurfaceTransport() { await execute({ op: 'detachSurfaceTransport' }) },
       async waitForInput(sequence) { await execute({ op: 'inputBarrier', sequence }) },
       async renderSurface(rectangle, pixelWidth, pixelHeight, surface) {

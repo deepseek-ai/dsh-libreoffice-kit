@@ -17,16 +17,15 @@ async function until(t, condition) {
 function session(t, { latest = true, maxFrames = 1, maxBytes = (2 * maxFrames + 2) * bytes, budget = binding.createBudget(maxBytes) } = {}) {
   binding.control(0);
   const frames = [], errors = [], messages = [], held = new Set();
-  const { native, endpoint } = binding.create(maxFrames, maxBytes, event => {
+  const { native, tx } = binding.create(maxFrames, maxBytes, event => {
     if (event.type === 'frame') { frames.push(event); held.add(event.deliveryId); }
-    else if (event.type === 'error') errors.push(event.text);
+    else if (event.type === 'failed' || event.type === 'drain-blocked' || (event.type === 'disconnected' && event.text)) errors.push(event.text);
     else if (event.type === 'message') messages.push(event.text);
   }, budget, displayAdapter, 10000, latest);
-  const producer = createProducer({ endpoint, maxPendingOperations: 16, operationTimeoutMs: 10000 }, event => {
+  const producer = createProducer({ tx, maxPendingOperations: 16, operationTimeoutMs: 10000 }, event => {
     if (event.type === 'error') errors.push(event.text);
   });
   void producer.ready.catch(() => {});
-  binding.bind(native, process.pid);
   let closed;
   const close = () => closed ??= producer.close().then(() => binding.close(native));
   const release = frame => { const result = binding.release(native, frame.deliveryId); if (result) held.delete(frame.deliveryId); return result; };

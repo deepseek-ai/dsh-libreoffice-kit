@@ -19,13 +19,19 @@ typedef struct dsh_frame_forwarding_surface dsh_frame_forwarding_surface;
  * Terminal events carry diagnostic text when available.
  */
 typedef struct dsh_frame_forwarding_event { int kind; char text[DSH_FRAME_FORWARDING_TEXT_CAPACITY]; } dsh_frame_forwarding_event;
-/** Connect to a private receiver. Blocks until the receiver binds this process. */
-dsh_frame_forwarding_client* dsh_frame_forwarding_connect(const char* endpoint, char* error, size_t error_size);
+/** Connect to a frame-forwarding channel with its TX credential, the opaque text the receiver issued. The credential
+ * names no producer process: any process holding a copy may connect, and a parent may hand it to the process it
+ * starts. The channel serves one connection at a time. While another producer is connected, connect fails with an
+ * error starting "channel-busy". After that producer disconnects, the first authenticated successor waits until the
+ * receiver has released every frame and resource of the previous connection; further candidates fail as busy.
+ * Without options the wait is unbounded. Receivers that predate transferable credentials are refused.
+ */
+dsh_frame_forwarding_client* dsh_frame_forwarding_connect(const char* tx, char* error, size_t error_size);
 /** Connect using the application's ID3D11Device on Windows; NULL selects the default
  * device. The client retains a device reference until close. macOS requires NULL.
  * Serialize the device's immediate context with all SDK writes.
  */
-dsh_frame_forwarding_client* dsh_frame_forwarding_connect_with_device(const char* endpoint, void* device, char* error, size_t error_size);
+dsh_frame_forwarding_client* dsh_frame_forwarding_connect_with_device(const char* tx, void* device, char* error, size_t error_size);
 /** Bounded connection options. cancelled is optional and runs on the connecting
  * thread; its context must remain alive until connect_with_options returns.
  */
@@ -35,10 +41,10 @@ typedef struct dsh_frame_forwarding_connect_options {
   void* cancellation_context;
   int (*cancelled)(void*);
 } dsh_frame_forwarding_connect_options;
-/** Connect with a positive timeout and optional cancellation, including PID bind
- * waiting. Device ownership and platform rules match connect_with_device.
+/** Connect with a positive timeout and optional cancellation, which also bound waiting
+ * for the previous connection to drain. Device ownership and platform rules match connect_with_device.
  */
-dsh_frame_forwarding_client* dsh_frame_forwarding_connect_with_options(const char* endpoint,
+dsh_frame_forwarding_client* dsh_frame_forwarding_connect_with_options(const char* tx,
   const dsh_frame_forwarding_connect_options* options, char* error, size_t error_size);
 /** Acquire BGRA8 premultiplied top-left pixels; NULL means allocation pending or no credit; poll reports terminal allocation errors.
  * When no other surface of the size is free, the surface of an unsent submit_latest frame is reused and that frame is dropped.
@@ -108,7 +114,10 @@ int dsh_frame_forwarding_poll(dsh_frame_forwarding_client* client, uint32_t time
 int dsh_frame_forwarding_send(dsh_frame_forwarding_client* client, const char* json);
 /** Interrupt polling without freeing client. Join polling thread before close. */
 void dsh_frame_forwarding_interrupt(dsh_frame_forwarding_client* client);
-/** Destroy producer after all its API calls have returned. Receiver references stay valid. */
+/** Close this producer's connection after all its API calls have returned: no further operation is sent, unsubmitted
+ * and queued frames are dropped, and the receiver drains the frames it still holds before a successor holding the same
+ * TX credential becomes ready. Closing does not revoke other copies of the credential; only the receiver closes the
+ * channel. Receiver references stay valid. */
 void dsh_frame_forwarding_close(dsh_frame_forwarding_client* client);
 #ifdef __cplusplus
 }

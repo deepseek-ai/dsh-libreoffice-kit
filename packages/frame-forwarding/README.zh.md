@@ -8,7 +8,7 @@
 
 ## 接收端
 
-每个窗口创建一个 `createBudget(maxBytes)`，传给窗口内所有 `createReceiver({ maxFrames, maxBytes, budget, displayAdapter, readbackTimeoutMs, framePolicy }, onEvent)`。通过应用已有生命周期启动生产者，仅调用一次 `bindProducer(pid)` 绑定其 PID，并直接向生产者提供私有 `endpoint`。端点包含认证凭据，不得进入 Renderer 或日志。
+每个窗口创建一个 `createBudget(maxBytes)`，传给窗口内所有 `createReceiver({ maxFrames, maxBytes, budget, displayAdapter, readbackTimeoutMs, framePolicy }, onEvent)`。每个接收端是一个通道，其 `tx` 是不透明、可序列化的凭据。将 `tx` 交给生产者进程，例如由启动它的父进程传入；任何持有副本的进程都可连接，复制凭据不会吊销任何持有者。凭据不得进入 Renderer、日志或诊断信息。
 
 帧事件通过 `transport: "shared-texture"` 携带八字节原生句柄、生产者的 `frameId` 和接收端持有的 `deliveryId`。仅在 Electron 发出 `allReferencesReleased` 后调用 `release(deliveryId)`；提交队列和帧超时不解除消费者的所有权。生产者复用已释放的帧 ID 时，交付 ID 仍然不同。重复释放返回 false。`close()` 异步等待已提交 GPU 工作完成并回收所属线程；已交付资源保留至显式释放或接收端销毁。GPU 停滞可能使关闭持续等待；取消操作不会释放该 GPU 仍在使用的资源。
 
@@ -22,11 +22,13 @@ shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等�
 
 字节预算为每个 macOS 分配或声明 keyed mutex 的 Windows 同卡分配预留一份表面。旧同卡分配预留源和目标各一份。可选 hello 能力声明允许较小的预留；声明 keyed mutex 却提供无锁纹理的生产者会被拒绝。未声明但带锁的源纹理也可直接导入，预算仍按旧路径保守预留。中转最多预留 `N = maxFrames` 张源纹理、`N` 张独立目标及两张暂存纹理。目标和暂存容量按当前连接申请过的最大帧计算；源及池扩容通过一次原子预算授予。中转将每帧限制为 `maxBytes / (2N + 2)` 字节，向生产者声明其 `N` 倍的额度。三帧、256 MiB 配置下，三张 4K BGRA 源与五张接收端纹理合计预留 253.125 MiB。闲置存储保留预算；关闭释放独立池槽，仍被持有的各目标仅保留自己的预算直到释放。渲染进程队列和画布存储有独立限制；该预算不是进程内存上限。
 
-`send(json)` 将控制消息加入有界队列，不让 Main 阻塞于原生 I/O。生产者消息以 `message` 事件到达。除端点凭据外还验证操作系统提供的对端身份。接收端只接受一个生产者连接且不能重新绑定。发生错误时消费者应终止或替换该连接。交付前丢弃的帧释放其原生资源；已交付帧在连接关闭后仍需显式释放。
+通道同一时间只服务一个生产者连接。每个 `connected` 事件携带递增且永不复用的 `connectionId`，所有连接事件都标明该值。`send(connectionId, json)` 将控制消息加入该连接的有界队列，不让 Main 阻塞于原生 I/O；该连接不再处于连接状态时抛出异常。生产者消息以 `message` 事件到达。生产者在线时，其他候选连接以 `channel-busy` 被拒绝；在线生产者即使停止响应也不会被抢占。它关闭、失败或进程退出后，通道发出 `disconnected` 并进入排空：该连接保留其帧、分配、预算及 GPU 中继状态，直至所有已交付帧释放、GPU 工作完成，再发出 `drained`。排空期间仅一个通过认证的后继连接等待 ready，其余候选连接以 `channel-busy` 被拒绝；后继连接自身的截止时间和取消仍然生效，放弃等待的后继会让出位置。帧 ID 与分配 ID 归属各自连接，因此旧连接迟到的释放不影响复用相同 ID 的后继，信用只返还给发送该帧的连接。`drain-blocked` 表示 GPU 工作完成情况未知：其资源和预算继续保留，排空无超时地等待。`rejected` 表示候选连接被拒绝，`failed` 表示通道停止接受生产者。`close()` 撤回凭据、拒绝等待中的后继并结束当前连接。交付前丢弃的帧释放其原生资源；已交付帧在关闭后仍需显式释放。操作系统报告的对端进程仅按物理连接用于检查数据包来源和句柄复制，不授予任何访问权。
+
+协议版本 1 的生产者与接收端在握手中声明可转交通道。接收端以 `transferable-tx-required` 拒绝未声明该能力的生产者，生产者拒绝 ready 中不含连接 ID 的接收端，因此按 PID 绑定生产者的旧构建无法与这些源码互通。其他协议版本的生产者以 `protocol-mismatch` 被拒绝，拒绝原因写明双方版本。
 
 ## Node/TypeScript 生产者
 
-在所属 Node 进程中，从 `@deepseek-ai/libreoffice-kit/frame-forwarding` 导入 `createProducer`。将接收端绑定至该 Node 进程的 PID；进程内插件使用 `process.pid`。传入私有端点、`maxPendingOperations`、`operationTimeoutMs` 及可选原生引擎描述符。等待 `ready`，并在所属插件的销毁流程中注册显式 `close()`。[TypeScript API](index.d.ts) 定义操作和资源所有权。
+在所属 Node 进程中，从 `@deepseek-ai/libreoffice-kit/frame-forwarding` 导入 `createProducer`。传入通道的 `tx`、`maxPendingOperations`、`operationTimeoutMs` 及可选原生引擎描述符。`ready` 在通道的 ready 到达后完成，前一个生产者排空期间会等待；另一生产者在线时以 `channel-busy` 开头的消息拒绝，等待受 `operationTimeoutMs` 限制。在所属插件的销毁流程中注册显式 `close()`：它停止新操作、丢弃未提交的表面并断开连接，完成即表示本地发送端已关闭。后继的 `ready` 标志交接完成。[TypeScript API](index.d.ts) 定义操作和资源所有权。
 
 专用原生工作线程串行执行连接、上传、引擎回调、锁等待及提交。独立轮询线程收到信用和控制事件后唤醒它；表面获取不使用定时器轮询。就绪前可以将操作入队；超出额度的普通操作被拒绝，包括控制消息。每个持有的租约均预留一个 discard 队列位置，因此队列满时仍可归还表面。等待额度的获取操作不会阻塞工作线程执行。获取超时仅拒绝该请求，不关闭生产者。传输故障或无法确认 GPU 完成的错误会关闭连接。`closed` 在排队操作全部完成，且工作线程、客户端和引擎销毁后解决。事件监听器异常被隔离；监听器自行负责诊断。Worker 终止通过异步原生清理处理。 设置 `DSH_FRAME_FORWARDING_DIAGNOSTICS=1` 可将已隔离的生产者回调异常报告到 stderr。
 
@@ -46,7 +48,7 @@ CPU 上传借用非共享的 Node Buffer，直到返回的 promise 完成。在�
 
 包含 `include/dsh_frame_forwarding.h` 并链接对应的 `libdsh_frame_forwarding_sdk.a` 或 `dsh_frame_forwarding_sdk.lib`，也可以构建 `sdk.json` 列出的源码。API 不依赖 Node 或 Electron。仅一个线程执行轮询；获取、写入、提交和归还表面可以在另一线程执行。调用者必须串行使用同一图形上下文。先中断轮询并等待该线程退出，所有 API 调用返回后再关闭客户端。
 
-在 Windows 上，`dsh_frame_forwarding_connect_with_device` 接受应用的 `ID3D11Device`，并保留引用至关闭。传入空值或使用 `dsh_frame_forwarding_connect` 会创建默认设备。`dsh_frame_forwarding_connect_with_options` 还限制连接及握手时长，并接受在连接线程执行的取消回调。应用自行选择 GPU，DSH 选择传输方式。使用被接管设备的即时上下文时须与 SDK 写入串行执行。macOS 要求传入空设备。
+在 Windows 上，`dsh_frame_forwarding_connect_with_device` 接受应用的 `ID3D11Device`，并保留引用至关闭。传入空值或使用 `dsh_frame_forwarding_connect` 会创建默认设备。所有连接函数都接受通道的 TX 凭据。`dsh_frame_forwarding_connect_with_options` 还限制连接及握手时长（包括等待前一个生产者排空），并接受在连接线程执行的取消回调；通道忙时以 `channel-busy` 开头的文本失败。应用自行选择 GPU，DSH 选择传输方式。使用被接管设备的即时上下文时须与 SDK 写入串行执行。macOS 要求传入空设备。
 
 首次获取表面时返回空值，等待接收端授予分配额度。轮询后在所属应用适合的时机重试，不得忙等。分配请求进入共享 FIFO 预算队列。额度同时覆盖闲置池和显示中的帧。其他获取空值表示额度不足；终止性分配错误由轮询返回 `kind = -1` 和说明文本。轮询返回负数时停止处理，并在关闭前保留诊断信息。消费者必须限制操作总时长，超时后断开连接。
 
@@ -62,7 +64,7 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_frame_forw
 
 ## 构建与验证
 
-在目标平台运行 `node scripts/build.mjs`，并提供完整且匹配的 Node 头文件。SDK 版本读取公开 Kit 包元数据。需要时显式设置 `DSH_NODE_INCLUDE`；Windows 还需要开发者工具链环境和 `DSH_NODE_LIB`。构建产出预编译 Node-API 插件、静态 SDK 及 SHA-256 回执。正常安装不调用编译器。公开 Kit 打包必须包含同一源码提交的四个平台，不能打包局部产物。校验同时检查插件和静态库架构、二进制和源码哈希、版本及协议。Desktop 运行时仅保留目标平台插件和必要元数据、许可证。
+在目标平台运行 `node scripts/build.mjs`，并提供完整且匹配的 Node 头文件。SDK 版本读取公开 Kit 包元数据。需要时显式设置 `DSH_NODE_INCLUDE`；Windows 还需要开发者工具链环境和 `DSH_NODE_LIB`。构建产出预编译 Node-API 插件、静态 SDK 及 SHA-256 回执。正常安装不调用编译器。公开 Kit 打包必须包含同一源码提交的四个平台，不能打包局部产物。校验同时检查插件和静态库架构、二进制和源码哈希、版本、协议及 `transferable-tx` 能力。Desktop 运行时仅保留目标平台插件和必要元数据、许可证。
 
 构建后在本目录运行 `pnpm test`。测试沿用串行范围，覆盖 C 传输、Node 生产者、异步关闭及 Worker 终止。`DSH_FRAME_FORWARDING_PACKAGE_ROOT` 可选择已安装 SDK，`DSH_FRAME_FORWARDING_DIAGNOSTICS` 可将失败诊断保留到包外目录。性能及 Electron 共享纹理导入仍需实际 GPU 验证。
 
@@ -82,4 +84,4 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_frame_forw
 
 浏览器绘制器、display、Electron 适配器探测及通用纹理所有权测试源自 DeepSeek Harness 提交 `21261bee8b9a820c62c9e42cade3ff644b747a29` 的 `packages/client/frame-forwarding` 与 `apps/desktop`。单元测试随实现维护；DSH 保留产品集成测试。
 
-MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 1 及引擎 ABI 版本 1、2 保持不变。
+MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 1 及引擎 ABI 版本 1、2 保持不变；`sdk.json`、`receipt.json` 与各预构建清单的 `capabilities` 字段记录 `transferable-tx`，用以区分当前构建与早期协议 1 构建。

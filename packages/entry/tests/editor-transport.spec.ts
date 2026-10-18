@@ -23,7 +23,7 @@ describe('native editor process ownership', () => {
     const source = Buffer.from([0, 10, 13, 255, 80, 75])
     const { child, transport, send } = fixture(1000, {}, source)
     expect(child.stdin.read()).toEqual(source)
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     const reply = transport.request({ op: 'info' })
     expect(child.stdin.read()).toEqual(encodeEditorRequest({ op: 'info', id: 1 }))
     send({ kind: 'reply', id: 1, ok: true }); await reply
@@ -44,7 +44,7 @@ describe('native editor process ownership', () => {
 
   it('delivers callbacks and revisions despite throwing or unsubscribed observers', async () => {
     const { child, transport, send } = fixture()
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
     transport.onEvent(() => { throw new Error('observer') })
     transport.onEvent(() => { throw 'observer string' })
@@ -64,7 +64,7 @@ describe('native editor process ownership', () => {
     { kind: 'reply', id: 99, ok: true }, { kind: 'loading', stage: 'document' },
   ])('fails pending work on malformed or uncorrelated output: %j', async record => {
     const { child, transport, send } = fixture()
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     const pending = expect(transport.request({ op: 'info' })).rejects.toThrow()
     send(record); await pending
     await expect(transport.request({ op: 'info' })).rejects.toThrow()
@@ -82,7 +82,7 @@ describe('native editor process ownership', () => {
   })
   it.each(['process', 'stdin', 'write'])('settles pipe and launch failures (%s)', async source => {
     const { child, transport, send } = fixture()
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     if (source === 'write') vi.spyOn(child.stdin, 'write').mockImplementationOnce((...args) => {
       const callback = args.find(argument => typeof argument === 'function')
       if (typeof callback === 'function') callback(new Error('write failed'))
@@ -103,7 +103,7 @@ describe('native editor process ownership', () => {
   })
   it('preserves bounded diagnostics and rejects an unanswered request on graceful EOF', async () => {
     const { child, transport, send } = fixture()
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     child.stderr.write('discarded-prefix' + 'x'.repeat(65536))
     const pending = expect(transport.request({ op: 'info' })).rejects.not.toThrow('discarded-prefix')
     const closed = transport.close(); child.emit('close', 0)
@@ -112,7 +112,7 @@ describe('native editor process ownership', () => {
   it.each(['1', '0', undefined])('forwards only complete opt-in GPU diagnostics (%s)', async enabled => {
     const env = enabled === undefined ? {} : { OFFICE_GRAPHITE_DIAGNOSTICS: enabled }
     const { child, transport, send } = fixture(1000, env)
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     const output = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     child.stderr.write('private document path\nofficeGraphiteFrame {"frameId":')
     child.stderr.write('4}\r\nofficeGraphite surfaces=2 readbacks=0\n')
@@ -128,7 +128,7 @@ describe('native editor process ownership', () => {
   it.each(['1', '0', undefined])('forwards only opt-in load stages and callbacks (%s)', async enabled => {
     const env = enabled === undefined ? {} : { OFFICE_LOAD_DIAGNOSTICS: enabled }
     const { child, transport, send } = fixture(1000, env)
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     const output = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     child.stderr.write('private path\nofficeLoad editor-initialize-')
     child.stderr.write('begin\r\nofficeLoad {"type":22,"payload":"error"}\n')
@@ -140,7 +140,7 @@ describe('native editor process ownership', () => {
   })
   it('reports a generic operation failure when the native reply has no error text', async () => {
     const { child, transport, send } = fixture()
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     const pending = expect(transport.request({ op: 'info' })).rejects.toThrow('operation failed')
     send({ kind: 'reply', id: 1, ok: false }); await pending
     const closed = transport.close(); child.emit('close', 0); await closed
@@ -162,6 +162,15 @@ describe('native editor process ownership', () => {
     child.emit('close', 1)
     await transport.close()
   })
+  it('rejects a protocol 1 engine that predates transferable frame-forwarding channels', async () => {
+    const { child, transport, send } = fixture()
+    const opened = expect(transport.opened()).rejects.toThrow('predates transferable frame-forwarding channels')
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 })
+    await opened
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL')
+    child.emit('close', 1)
+    await transport.close()
+  })
   it.each([1, 2, 3])('rejects an engine without the current streaming protocol (%i)', async (protocol) => {
     const { child, transport, send } = fixture()
     const opened = expect(transport.opened()).rejects.toThrow()
@@ -172,7 +181,7 @@ describe('native editor process ownership', () => {
   })
   it('delivers presentation status without consuming a pending control reply', async () => {
     const { child, transport, send } = fixture()
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     const event = vi.fn()
     transport.onEvent(event)
     const control = transport.request({ op: 'presentation', action: 'stream', enabled: true, requestId: 'stream', generation: 1 })
@@ -183,7 +192,7 @@ describe('native editor process ownership', () => {
   })
   it('rejects malformed asynchronous presentation status', async () => {
     const { child, transport, send } = fixture()
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     const failed = expect(transport.request({ op: 'info' })).rejects.toThrow()
     send({ kind: 'presentation', part: -1, ended: false })
     await failed
@@ -199,7 +208,7 @@ describe('native editor process ownership', () => {
   })
   it('returns command errors without stranding a subsequent successful request', async () => {
     const { child, transport, send } = fixture()
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     expect(transport.processId).toBe(4321)
     const failed = expect(transport.request({ op: 'command' })).rejects.toThrow('read-only')
     send({ kind: 'reply', id: 1, ok: false, error: 'read-only' }); await failed
@@ -211,7 +220,7 @@ describe('native editor process ownership', () => {
   it('kills timed out work and joins process exit separately', async () => {
     vi.useFakeTimers()
     const { child, transport, send } = fixture(100)
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
     const failed = expect(transport.request({ op: 'save' })).rejects.toThrow(/timed out/)
     await vi.advanceTimersByTimeAsync(100); await failed
     let joined = false
@@ -222,7 +231,7 @@ describe('native editor process ownership', () => {
   it('rejects truncated output and cancellation even after startup', async () => {
     for (const stop of ['truncated', 'abort']) {
       const { child, transport, controller, send } = fixture()
-      send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+      send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
       const failed = expect(transport.request({ op: 'info' })).rejects.toThrow()
       if (stop === 'truncated') child.stdout.write(Buffer.from([0, 0]))
       else controller.abort(new Error('cancelled'))
@@ -241,7 +250,7 @@ it('reports document import before readiness without completing the opening requ
   await Promise.resolve()
   expect(progress).toHaveBeenCalledWith('document')
   expect(ready).toBe(false)
-  send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await opened
+  send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await opened
   const closed = transport.close(); child.emit('close', 0); await closed
 })
 
@@ -251,7 +260,7 @@ it.each([undefined, 'document', 'invalid'])('contains progress observers and rej
   if (stage === 'document') {
     send({ kind: 'loading', stage })
     expect(warning).toHaveBeenCalledWith('observer failed')
-    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+    send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
   } else {
     const opened = expect(transport.opened()).rejects.toThrow('Invalid native loading stage')
     send({ kind: 'loading', stage }); await opened
@@ -266,6 +275,6 @@ it('reports an Error from a loading observer as a warning', async () => {
   const { child, transport, send } = fixture(1000, {}, undefined, () => { throw failure })
   send({ kind: 'loading', stage: 'document' })
   expect(warning).toHaveBeenCalledWith(failure)
-  send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1 }); await transport.opened()
+  send({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true }); await transport.opened()
   const closed = transport.close(); child.emit('close', 0); await closed
 })

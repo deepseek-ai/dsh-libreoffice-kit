@@ -69,6 +69,7 @@ function validateQualification(directory, release, source, env) {
     if (platform !== 'wasm') {
       const sdk = conversion.frameForwarding;
       assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
+        && JSON.stringify(sdk.capabilities) === JSON.stringify(['transferable-tx'])
         && sdk.lifecycle === true && sdk.typescriptConsumer === true && sdk.officeEnginesInstalled === 0
         && sdk.target === platform && /^[a-f0-9]{64}$/.test(sdk.sha256 ?? ''), `Missing installed frame-forwarding evidence: ${platform}`);
     }

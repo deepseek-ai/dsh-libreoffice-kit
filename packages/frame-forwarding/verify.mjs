@@ -2,9 +2,10 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { buildSources, targets } from './scripts/metadata.mjs';
+import { buildSources, capabilities, targets } from './scripts/metadata.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const sameCapabilities = value => JSON.stringify(value) === JSON.stringify(capabilities);
 function verifyObject(bytes, target, subject, archive = false) {
   if (target.platform === 'win32') {
     let machine;
@@ -60,6 +61,7 @@ export async function verifyFrameForwardingPackage(directory, target) {
   const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
   const sdk = JSON.parse(await readFile(join(directory, 'sdk.json'), 'utf8'));
   if (typeof sdk.version !== 'string' || !sdk.version || sdk.protocolVersion !== 1
+    || !sameCapabilities(sdk.capabilities) || !sameCapabilities(manifest.capabilities)
     || JSON.stringify(sdk.platforms) !== JSON.stringify(targets)
     || JSON.stringify(sdk.buildSources) !== JSON.stringify(buildSources)
     || manifest.platform !== name || manifest.protocolVersion !== sdk.protocolVersion || manifest.version !== sdk.version
@@ -83,7 +85,7 @@ export async function verifyFrameForwardingPackage(directory, target) {
  * Require all four payloads to share the expected package version and source commit.
  * @param {string} directory Frame-forwarding SDK directory.
  * @param {{version?:string,sourceCommit?:string}} expected Release identity, when known by the caller.
- * @returns {Promise<{version:string,protocolVersion:number,sourceCommit:string}>} Shared build identity.
+ * @returns {Promise<{version:string,protocolVersion:number,capabilities:string[],sourceCommit:string}>} Shared build identity.
  */
 export async function verifyFrameForwardingPrebuilds(directory, expected = {}) {
   const sdk = JSON.parse(await readFile(join(directory, 'sdk.json'), 'utf8'));
@@ -97,5 +99,5 @@ export async function verifyFrameForwardingPrebuilds(directory, expected = {}) {
     sourceCommit ??= manifest.sourceCommit;
     if (sourceCommit !== manifest.sourceCommit) throw new Error(`Frame-forwarding source commit differs: ${name}`);
   }
-  return { version: sdk.version, protocolVersion: sdk.protocolVersion, sourceCommit };
+  return { version: sdk.version, protocolVersion: sdk.protocolVersion, capabilities: sdk.capabilities, sourceCommit };
 }

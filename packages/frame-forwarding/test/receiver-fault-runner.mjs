@@ -24,9 +24,8 @@ test('shared budget survives failed delivery without collecting held frames', { 
       const index = waiters.findIndex(waiter => waiter.type === event.type);
       if (index >= 0) waiters.splice(index, 1)[0].resolve(event);
     });
-    const producer = createProducer({ endpoint: receiver.endpoint, maxPendingOperations: 16, operationTimeoutMs: 5000 }, () => {});
+    const producer = createProducer({ tx: receiver.tx, maxPendingOperations: 16, operationTimeoutMs: 5000 }, () => {});
     void producer.ready.catch(() => {});
-    receiver.bindProducer(process.pid);
     const result = { receiver, producer, frames, events, next(type) {
       const event = events.find(value => value.type === type);
       if (event) return Promise.resolve(event);
@@ -48,8 +47,7 @@ test('shared budget survives failed delivery without collecting held frames', { 
   await render(first, 1, 64, 255);
   const held = await first.next('frame');
   await render(first, 2, 64, 127);
-  assert.match((await first.next('error')).text, /Cannot allocate frame-forwarding handle buffer/);
-  await first.next('disconnected');
+  assert.match((await first.next('disconnected')).text, /Cannot allocate frame-forwarding handle buffer/);
   await first.receiver.close();
   assert.equal(first.frames.length, 1);
   // The replacement needs both idle slots; the first receiver remains strongly reachable and owns its displayed frame.

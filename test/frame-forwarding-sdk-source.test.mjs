@@ -34,6 +34,21 @@ test('SDK source receipts survive a checkout with Windows newline conversion ena
   assert.throws(() => frameForwardingSdkFiles(directory), /SDK source hash differs/);
 });
 
+test('an engine build rejects SDK sources that predate transferable frame-forwarding channels', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'kit-sdk-capability-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
+  for (const file of frameForwardingSdkFiles(root)) {
+    mkdirSync(dirname(join(directory, file)), { recursive: true });
+    copyFileSync(join(root, file), join(directory, file));
+  }
+  const sdkFile = join(directory, 'packages/frame-forwarding/sdk.json'), receiptFile = join(directory, 'packages/frame-forwarding/receipt.json');
+  const sdk = JSON.parse(readFileSync(sdkFile, 'utf8')), receipt = JSON.parse(readFileSync(receiptFile, 'utf8'));
+  assert.deepEqual(sdk.capabilities, ['transferable-tx']);
+  // A protocol 1 receipt without the capability is the previous PID-bound SDK.
+  delete receipt.capabilities;
+  writeFileSync(receiptFile, JSON.stringify(receipt));
+  assert.throws(() => frameForwardingSdkFiles(directory), /Unsupported frame-forwarding SDK source receipt/);
+});
 
 test('staging rejects a compiled SDK from a different source recipe', () => {
   const { files } = JSON.parse(readFileSync(join(root, 'packages/frame-forwarding/receipt.json'), 'utf8'));

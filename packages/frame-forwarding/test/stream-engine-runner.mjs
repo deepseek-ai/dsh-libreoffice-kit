@@ -21,7 +21,7 @@ function session(t, version = 2, timeout = 10000) {
   const receiver = createReceiver({ maxFrames: 1, maxBytes: 1048576, budget: createBudget(1048576),
     displayAdapter, readbackTimeoutMs: 10000 }, event => {
     if (event.type === 'frame') { frames.push(event); held.add(event.deliveryId); }
-    else if (event.type === 'error') errors.push(event.text);
+    else if (event.type === 'failed' || (event.type === 'disconnected' && event.text)) errors.push(event.text);
   });
   let producer;
   t.after(async () => {
@@ -32,12 +32,11 @@ function session(t, version = 2, timeout = 10000) {
       await receiver.close();
     }
   });
-  producer = createProducer({ endpoint: receiver.endpoint, maxPendingOperations: 16,
+  producer = createProducer({ tx: receiver.tx, maxPendingOperations: 16,
     operationTimeoutMs: timeout, engine }, event => {
     if (event.type === 'error') errors.push(event.text);
   });
   void producer.ready.catch(() => {});
-  receiver.bindProducer(process.pid);
   return { producer, receiver, frames, errors, stats: () => binding.stats(engine),
     release(frame) { assert.equal(receiver.release(frame.deliveryId), true); held.delete(frame.deliveryId); },
     async next(index) {
@@ -174,7 +173,7 @@ for (const closing of [false, true]) {
 
 test('unsupported descriptors and v2 without prepare fail before creating a producer', () => {
   for (const version of [3, 4]) {
-    assert.throws(() => createProducer({ endpoint: 'fixture', maxPendingOperations: 16,
+    assert.throws(() => createProducer({ tx: 'fixture', maxPendingOperations: 16,
       operationTimeoutMs: 1000, engine: binding.engine(version) }, () => {}),
     version === 3 ? /v2 requires prepare/ : /Unsupported native rendering engine ABI/);
   }

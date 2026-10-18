@@ -20,10 +20,11 @@ const identity = await verifyFrameForwardingPrebuilds(directory, { version });
 assert.equal(target, process.platform + '-' + process.arch, 'Installed SDK lifecycle requires the target host');
 const { createBudget, createReceiver, createProducer } = await import('@deepseek-ai/libreoffice-kit/frame-forwarding');
 let producer;
-let receive, incoming;
+let receive, incoming, connection;
 const received = new Promise((resolve, reject) => { receive = event => {
-  if (event.type === 'message') resolve(event.text);
-  else if (event.type === 'error') reject(new Error(event.text));
+  if (event.type === 'connected') connection = event.connectionId;
+  else if (event.type === 'message') resolve(event.text);
+  else if (event.type === 'failed' || event.type === 'rejected') reject(new Error(event.text));
 }; });
 const delivered = new Promise((resolve, reject) => { incoming = event => {
   if (event.type === 'message') resolve(event.text);
@@ -32,12 +33,11 @@ const delivered = new Promise((resolve, reject) => { incoming = event => {
 const receiver = createReceiver({ maxFrames: 1, maxBytes: 65536, budget: createBudget(65536),
   displayAdapter: process.platform === 'win32' ? '0:1' : null, readbackTimeoutMs: 10000 }, receive);
 try {
-  producer = createProducer({ endpoint: receiver.endpoint, maxPendingOperations: 4, operationTimeoutMs: 10000 }, incoming);
-  receiver.bindProducer(process.pid);
+  producer = createProducer({ tx: receiver.tx, maxPendingOperations: 4, operationTimeoutMs: 10000 }, incoming);
   await producer.ready;
   await producer.send('{"sdk":"producer"}');
   assert.equal(await received, '{"sdk":"producer"}');
-  receiver.send('{"sdk":"receiver"}');
+  receiver.send(connection, '{"sdk":"receiver"}');
   assert.equal(await delivered, '{"sdk":"receiver"}');
 } finally {
   try { if (producer) { await producer.close(); await producer.closed; } }

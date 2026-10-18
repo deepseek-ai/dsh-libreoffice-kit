@@ -65,9 +65,10 @@ try {
       } else controls.push(event);
     });
     session.receiver = receiver;
-    receiver.bindProducer(transport.processId);
-    await transport.request({ op: 'attachSurfaceTransport', endpoint: receiver.endpoint });
-    receiver.send(JSON.stringify({ type: 'viewport', requestId: 'ready', viewport: { version: 1, width: 960, height: 640, deviceScaleFactor: 1, visible: true } }));
+    await transport.request({ op: 'attachSurfaceTransport', tx: receiver.tx, timeoutMs: 5000 });
+    const connected = controls.find(event => event.type === 'connected');
+    assert.equal(connected?.pid, transport.processId);
+    receiver.send(connected.connectionId, JSON.stringify({ type: 'viewport', requestId: 'ready', viewport: { version: 1, width: 960, height: 640, deviceScaleFactor: 1, visible: true } }));
     await waitFor(() => controls.some(event => event.type === 'message' && JSON.parse(event.text).type === 'viewport-applied'), kind + ' viewport');
     session.paint = requestId => transport.request({ op: 'paintSurface', x: 0, y: 0, width: Math.min(geometry.width, 14400), height: Math.min(geometry.height, 9600), pixelWidth: 960, pixelHeight: 640, surface: { requestId, generation: 1 } });
     await session.paint('initial');
