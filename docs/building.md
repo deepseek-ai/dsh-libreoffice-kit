@@ -72,7 +72,7 @@ candidate pull request head, with the tag it should record:
 
 ```sh
 gh workflow run libreoffice-kit-candidate.yml --repo deepseek-harness/libreoffice-kit \
-  --ref master -f release_tag=libreoffice-kit-v0.2.1-alpha1
+  --ref master -f release_tag=libreoffice-kit-v0.2.2-alpha1
 ```
 
 A tag that does not exist yet is created at the commit of the selected build run; an
@@ -81,8 +81,8 @@ the candidate is assembled:
 
 ```sh
 git fetch origin
-git tag -a libreoffice-kit-v0.2.1-alpha1 -m "LibreOffice Kit 0.2.1-alpha1" <commit>
-git push origin libreoffice-kit-v0.2.1-alpha1
+git tag -a libreoffice-kit-v0.2.2-alpha1 -m "LibreOffice Kit 0.2.2-alpha1" <commit>
+git push origin libreoffice-kit-v0.2.2-alpha1
 ```
 
 That commit must belong to `master`, or be the exact head of one open same-repository pull
@@ -101,7 +101,7 @@ public npm packages with `pnpm release:prepare-npm`:
 
 ```sh
 gh workflow run libreoffice-kit-publish-release.yml --repo deepseek-harness/libreoffice-kit \
-  --ref master -f release_tag=libreoffice-kit-v0.2.1-alpha1 -f qualification_run=<run-id>
+  --ref master -f release_tag=libreoffice-kit-v0.2.2-alpha1 -f qualification_run=<run-id>
 ```
 
 Dispatch it from `master` with the run ID of the qualification dispatch
@@ -129,7 +129,7 @@ tag and the npm candidate SHA-256; no asset copying is needed:
 
 ```sh
 gh workflow run libreoffice-kit-publish-npm.yml --repo deepseek-harness/libreoffice-kit \
-  --ref master -f release_tag=libreoffice-kit-v0.2.1 -f npm_candidate_sha256=<sha256>
+  --ref master -f release_tag=libreoffice-kit-v0.2.2 -f npm_candidate_sha256=<sha256>
 ```
 
 The rest of this section publishes from the mirror. The mirror's `master` fast-forwards
@@ -151,8 +151,8 @@ git push origin <commit>:refs/heads/public
 A mirror maintainer then fast-forwards the mirror's `master` and pushes the same tag:
 
 ```sh
-git fetch https://github.com/deepseek-harness/libreoffice-kit public tag libreoffice-kit-v0.2.1
-git push https://github.com/deepseek-ai/dsh-libreoffice-kit FETCH_HEAD:refs/heads/master libreoffice-kit-v0.2.1
+git fetch https://github.com/deepseek-harness/libreoffice-kit public tag libreoffice-kit-v0.2.2
+git push https://github.com/deepseek-ai/dsh-libreoffice-kit FETCH_HEAD:refs/heads/master libreoffice-kit-v0.2.2
 ```
 
 Copy the candidate assets the workflow reads (`release.json`, the engine `.tar.xz`
@@ -161,10 +161,10 @@ version requires `--prerelease`; the release must not remain a draft, and it mus
 no other asset:
 
 ```sh
-gh release download libreoffice-kit-v0.2.1 --repo deepseek-harness/libreoffice-kit --dir mirror \
+gh release download libreoffice-kit-v0.2.2 --repo deepseek-harness/libreoffice-kit --dir mirror \
   --pattern 'deepseek-ai-libreoffice-kit*.tar.xz' --pattern 'deepseek-ai-libreoffice-kit*.tgz' --pattern release.json
-gh release create libreoffice-kit-v0.2.1 --repo deepseek-ai/dsh-libreoffice-kit --verify-tag \
-  --title 'LibreOffice Kit 0.2.1' --notes 'LibreOffice Kit 0.2.1 engines and Node API.' mirror/*
+gh release create libreoffice-kit-v0.2.2 --repo deepseek-ai/dsh-libreoffice-kit --verify-tag \
+  --title 'LibreOffice Kit 0.2.2' --notes 'LibreOffice Kit 0.2.2 engines and Node API.' mirror/*
 ```
 
 Dispatch the publication in the mirror with the npm candidate SHA-256 that the candidate
@@ -172,7 +172,7 @@ workflow prints in its summary and release notes:
 
 ```sh
 gh workflow run libreoffice-kit-publish-npm.yml --repo deepseek-ai/dsh-libreoffice-kit \
-  --ref master -f release_tag=libreoffice-kit-v0.2.1 -f npm_candidate_sha256=<sha256>
+  --ref master -f release_tag=libreoffice-kit-v0.2.2 -f npm_candidate_sha256=<sha256>
 ```
 
 The digest covers the `<sha256>  <file>` lines of `release.json`, every attached engine
@@ -290,7 +290,7 @@ Dispatch **LibreOffice Kit checks** with `sdk_prebuilds` enabled from the select
 
 Create the matching `libreoffice-kit-v<version>` tag without moving an existing tag. Verify the source with `release-source-tag.mjs`, then manually attach the candidate engine `.tar.xz` archives, complete adapter `.tgz`, `release.json`, and a `dependencies.tar.gz` containing `dependencies/` to a GitHub Release at that commit. Prerelease versions require a GitHub prerelease. Existing same-named assets with different bytes must not be replaced.
 
-Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. The macOS x64 candidate job uses the `candidate_macos_x64_runner` JSON labels (default `["self-hosted", "macOS", "libreoffice-kit-native-macos"]`) to select a hardware-GPU host with Rosetta; it installs and executes x64 Node and Electron runtimes. The Intel hosted worker lacks a usable GPU for shared-texture presentation; ARM64 remains on the hosted macOS worker. Windows x64 uses the `candidate_windows_x64_runner` JSON labels (default `["self-hosted", "Windows", "X64", "libreoffice-kit-native-windows"]`) on an interactive hardware-GPU desktop; the hosted Windows ARM64 job retains its desktop preparation. Register short-lived runners on the local qualification hosts and remove them after the jobs complete. Its five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. All four native hosts consume the installed frame-forwarding API without an Office engine, verify communication and shutdown, and run the serialized transport, producer, Worker, timeout and credit tests, plus the installed browser/Main/sandboxed-preload shared-texture presentation chain. Windows ARM64 qualifies its 0.2.1 native preview engine with the same Office preview and GPU requirements as Windows x64. Windows retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
+Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. The macOS x64 candidate job uses the `candidate_macos_x64_runner` JSON labels (default `["self-hosted", "macOS", "libreoffice-kit-native-macos"]`) to select a hardware-GPU host with Rosetta; it installs and executes x64 Node and Electron runtimes. The Intel hosted worker lacks a usable GPU for shared-texture presentation; ARM64 remains on the hosted macOS worker. Windows x64 uses the `candidate_windows_x64_runner` JSON labels (default `["self-hosted", "Windows", "X64", "libreoffice-kit-native-windows"]`) on an interactive hardware-GPU desktop; the hosted Windows ARM64 job retains its desktop preparation. Register short-lived runners on the local qualification hosts and remove them after the jobs complete. Its five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. All four native hosts consume the installed frame-forwarding API without an Office engine, verify communication and shutdown, and run the serialized transport, producer, Worker, timeout and credit tests, plus the installed browser/Main/sandboxed-preload shared-texture presentation chain. Windows ARM64 qualifies its 0.2.2 native preview engine with the same Office preview and GPU requirements as Windows x64. Windows retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
 
 Qualification receipts require normal lifecycle installation, a compiler-free executable path, and preserved optional-dependency selection. The SDK-only installation declares only Kit and omits optional dependencies.
 
@@ -302,11 +302,11 @@ npm publication is a separate action. When requested, follow [Publishing to npm]
 
 An unpublished prerelease may use an immutable candidate revision tag, for example `libreoffice-kit-v0.2.0-alpha6+candidate.2`. Set `LIBREOFFICE_KIT_RELEASE_TAG` to that exact tag while packing. The source, receipts, publication inventory and workflow dispatch retain it; the npm package version remains `0.2.0-alpha6`. Never move an earlier tag or replace its assets. Retained engine versions must exist on npm and publication verifies their identical bytes before skipping them.
 
-All four native 0.2.1 candidates require the installed conversion, CLI, image, native preview and GPU SDK lifecycle checks. The portable WASM 0.2.1 package is compiled from the pinned Core and Emscripten recipe and requires fresh installed-package qualification. Native input-memory loading applies only to newer helpers; retained helpers use operation-owned private files.
+All four native 0.2.2 candidates require the installed conversion, CLI, image, native preview and GPU SDK lifecycle checks. The portable WASM 0.2.2 package is compiled from the pinned Core and Emscripten recipe and requires fresh installed-package qualification. Native input-memory loading applies only to newer helpers; retained helpers use operation-owned private files.
 
 ### Retained engine payloads
 
-The 0.2.1 candidate rebuilds all five engines; `retained-engines.json` is empty. Every engine is a new release attachment and publication input after matching host qualification. Native host qualification also removes the installed native package temporarily and runs the conversion, raster and CLI corpus through WASM. `--wasm-only` performs the same omission on hosts with a native package.
+The 0.2.2 candidate rebuilds all five engines; `retained-engines.json` is empty. Every engine is a new release attachment and publication input after matching host qualification. Native host qualification also removes the installed native package temporarily and runs the conversion, raster and CLI corpus through WASM. `--wasm-only` performs the same omission on hosts with a native package.
 
 For a release that retains published engines, `retained-engines.json` pins each npm URL, SHA-512 integrity, archive size/SHA-256 and exact installation tar identity. Such engines remain external npm references and are not reattached or published again. Before offline qualification or publication audits, `node scripts/retained-engines.mjs <candidate-directory>` downloads and verifies those packages.
 
