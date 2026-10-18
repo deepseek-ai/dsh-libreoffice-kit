@@ -14,7 +14,7 @@ assert(/^[a-f0-9]{40}$/.test(sourceCommit ?? ''), 'GITHUB_SHA must identify the 
 const release = readJson(join(directory, 'release.json'));
 const source = validateReleaseSource(release.source, release.version, sourceCommit);
 const wasm = platform === 'wasm' ? verifyPackedInstall(directory, { wasmOnly: true }) : undefined;
-const native = platform === 'wasm' ? undefined : verifyPackedInstall(directory, { nativeOnly: true, wasmOnly: false, nativeRenderLifecycle: true });
+const native = platform === 'wasm' ? undefined : verifyPackedInstall(directory, { nativeOnly: true, wasmOnly: false, frameForwardingLifecycle: true });
 const result = { platform, source, sourceCommit, releaseManifestSha256: sha256(join(directory, 'release.json')),
   nativeInstalled: Boolean(native), wasmInstalled: Boolean(wasm), passed: true, native, wasm };
 mkdirSync(join(directory, 'evidence'), { recursive: true });

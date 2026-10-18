@@ -1,5 +1,5 @@
 /** Preserve Core's installed relative layout and record every redistributed byte. */
-import { renderSdkFiles, verifyRenderSdkBuildSources } from '../engine/native/render-sdk.mjs';
+import { frameForwardingSdkFiles, verifyFrameForwardingSdkBuildSources } from '../engine/native/frame-forwarding-sdk.mjs';
 import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -78,7 +78,7 @@ export function stageNative({ platform, core, build, repo = root }) {
     resources: pruneNativePayload(dir, platform, `program/${relativeLibrary}`, { staticLibraries }),
     symbols: stripNativePayload(dir, platform),
   };
-  const sourceFiles = ['engine/build-identity.mjs', 'engine/core-source.mjs', 'engine/document-operations.hxx', 'engine/ui-resource-policy.mjs', 'engine/native/worker.cxx', 'engine/native/load-diagnostics.hxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/graphite.hxx', 'engine/native/graphite.cxx', 'engine/native/ganesh.hxx', 'engine/native/ganesh.cxx', 'engine/native/ganesh-metal.mm', 'engine/native/ganesh-vulkan.cxx', 'engine/native/render-sdk.mjs', ...renderSdkFiles(repo), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'engine/native/bootstrap-windows.ps1', 'engine/native/build-helper.mjs', 'engine/native/build-platform.mjs', 'engine/native/core-environment.mjs', 'engine/native/glibc-minimum.mjs',
+  const sourceFiles = ['engine/build-identity.mjs', 'engine/core-source.mjs', 'engine/document-operations.hxx', 'engine/ui-resource-policy.mjs', 'engine/native/worker.cxx', 'engine/native/load-diagnostics.hxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/graphite.hxx', 'engine/native/graphite.cxx', 'engine/native/ganesh.hxx', 'engine/native/ganesh.cxx', 'engine/native/ganesh-metal.mm', 'engine/native/ganesh-vulkan.cxx', 'engine/native/frame-forwarding-sdk.mjs', ...frameForwardingSdkFiles(repo), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'engine/native/bootstrap-windows.ps1', 'engine/native/build-helper.mjs', 'engine/native/build-platform.mjs', 'engine/native/core-environment.mjs', 'engine/native/glibc-minimum.mjs',
     'scripts/checkout-core.mjs', 'scripts/core-checkout.mjs',
     'scripts/build-native.mjs', 'scripts/rebuild-native-helper.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', 'scripts/stage-linux-runtime.mjs', 'scripts/pack-utils.mjs', 'scripts/platform-matrix.mjs', 'scripts/verify-artifacts.mjs',
     ...corePatchFiles(repo)];
@@ -87,7 +87,7 @@ export function stageNative({ platform, core, build, repo = root }) {
   if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
     const prefix = join(build, 'dsh-webgpu');
     const receipt = readJson(join(prefix, 'receipt.json'));
-    verifyRenderSdkBuildSources(repo, receipt);
+    verifyFrameForwardingSdkBuildSources(repo, receipt);
     const dependencies = readJson(join(repo, 'packages/frame-forwarding/webgpu-dependencies.json'));
     assert(receipt.platform === platform, 'WebGPU build target differs from the engine');
     assert(receipt.sourceManifestSha256 === sha256(join(repo, 'packages/frame-forwarding/webgpu-dependencies.json')), 'WebGPU source manifest differs from the engine recipe');

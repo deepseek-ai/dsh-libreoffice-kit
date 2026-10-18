@@ -48,7 +48,7 @@ test('shared budget survives failed delivery without collecting held frames', { 
   await render(first, 1, 64, 255);
   const held = await first.next('frame');
   await render(first, 2, 64, 127);
-  assert.match((await first.next('error')).text, /Cannot allocate native render handle buffer/);
+  assert.match((await first.next('error')).text, /Cannot allocate frame-forwarding handle buffer/);
   await first.next('disconnected');
   await first.receiver.close();
   assert.equal(first.frames.length, 1);

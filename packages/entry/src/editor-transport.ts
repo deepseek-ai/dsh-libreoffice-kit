@@ -96,8 +96,8 @@ export class EditorTransport {
       this.emit({ kind: 'presentation', part: c.part as number, ended: c.ended }); return
     }
     if (c.kind === 'ready') {
-      if (c.protocol !== 4 || c.nativeRenderProtocol !== 1 || frame.pixels.length !== 0)
-        throw new Error('Native editor requires editor protocol 4 and native render protocol 1.')
+      if (c.protocol !== 4 || c.frameForwardingProtocol !== 1 || frame.pixels.length !== 0)
+        throw new Error('Native editor requires editor protocol 4 and frame-forwarding protocol 1.')
       this.initialized = true; clearTimeout(this.startupTimer); this.ready.resolve(frame); return
     }
     if (c.kind !== 'reply' || typeof c.id !== 'number' || typeof c.ok !== 'boolean') throw new Error('Invalid native editor reply.')

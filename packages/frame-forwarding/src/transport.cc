@@ -25,13 +25,13 @@ namespace dsh_frame_forwarding {
 Endpoint parse_endpoint(const std::string& value) {
   auto a = value.find('|'), b = value.find('|', a + 1), c = value.find('|', b + 1);
   if (a == std::string::npos || b == std::string::npos || c == std::string::npos || value.substr(0, a) != "1")
-    throw std::runtime_error("Unsupported native render endpoint");
+    throw std::runtime_error("Unsupported frame-forwarding endpoint");
   auto pid_text = value.substr(a + 1, b - a - 1);
   size_t used = 0;
   auto pid = std::stoul(pid_text, &used);
   Endpoint result{static_cast<uint32_t>(pid), value.substr(b + 1, c - b - 1), value.substr(c + 1)};
   if (used != pid_text.size() || !pid || pid > UINT32_MAX || result.token.size() != 64 || result.name.empty() || result.name.size() > 200)
-    throw std::runtime_error("Invalid native render endpoint");
+    throw std::runtime_error("Invalid frame-forwarding endpoint");
   return result;
 }
 #if defined(__APPLE__)
@@ -53,14 +53,14 @@ class MachChannel final : public Channel {
   MachChannel(Endpoint endpoint, bool server) : endpoint_(std::move(endpoint)), server_(server) {
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &local_) != KERN_SUCCESS ||
         mach_port_insert_right(mach_task_self(), local_, local_, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
-      { if (local_) mach_port_mod_refs(mach_task_self(), local_, MACH_PORT_RIGHT_RECEIVE, -1); throw std::runtime_error("Cannot allocate native render Mach port"); }
+      { if (local_) mach_port_mod_refs(mach_task_self(), local_, MACH_PORT_RIGHT_RECEIVE, -1); throw std::runtime_error("Cannot allocate frame-forwarding Mach port"); }
     kern_return_t result;
     if (server_) result = bootstrap_register(bootstrap_port, const_cast<char*>(endpoint_.name.c_str()), local_);
     else result = bootstrap_look_up(bootstrap_port, const_cast<char*>(endpoint_.name.c_str()), &remote_);
     if (result != KERN_SUCCESS) {
       mach_port_deallocate(mach_task_self(), local_);
       mach_port_mod_refs(mach_task_self(), local_, MACH_PORT_RIGHT_RECEIVE, -1);
-      throw std::runtime_error("Cannot register or discover native render Mach endpoint");
+      throw std::runtime_error("Cannot register or discover frame-forwarding Mach endpoint");
     }
     if (!server_) watch_peer();
   }
@@ -125,7 +125,7 @@ class MachChannel final : public Channel {
 };
 std::unique_ptr<Channel> listen_channel(Endpoint& endpoint) { return std::make_unique<MachChannel>(endpoint, true); }
 std::unique_ptr<Channel> connect_channel(const Endpoint& endpoint, const std::function<bool()>& cancelled) {
-  if (cancelled && cancelled()) throw std::runtime_error("Native render connection cancelled or timed out");
+  if (cancelled && cancelled()) throw std::runtime_error("Frame-forwarding connection cancelled or timed out");
   return std::make_unique<MachChannel>(endpoint, false);
 }
 uint32_t process_id() { return getpid(); }
@@ -261,7 +261,7 @@ class PipeChannel final : public Channel {
     stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     try {
     deadline_ = create_deadline_timer();
-    if (!stop_ || !deadline_) throw std::runtime_error("Cannot create native render I/O wait events");
+    if (!stop_ || !deadline_) throw std::runtime_error("Cannot create frame-forwarding I/O wait events");
     if (server_) {
       HANDLE token = nullptr; DWORD size = 0;
       if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) throw std::runtime_error("Cannot inspect receiver identity");
@@ -281,19 +281,19 @@ class PipeChannel final : public Channel {
     } else {
       while (!WaitNamedPipeA(endpoint_.name.c_str(), cancelled ? 100 : 10000)) {
         const auto error = GetLastError();
-        if (cancelled && cancelled()) throw std::runtime_error("Native render connection cancelled or timed out");
+        if (cancelled && cancelled()) throw std::runtime_error("Frame-forwarding connection cancelled or timed out");
         if (!cancelled || (error != ERROR_SEM_TIMEOUT && error != ERROR_PIPE_BUSY))
-          throw std::runtime_error("Native render receiver unavailable");
+          throw std::runtime_error("Frame-forwarding receiver unavailable");
       }
       pipe_ = CreateFileA(endpoint_.name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
       DWORD mode = PIPE_READMODE_MESSAGE; SetNamedPipeHandleState(pipe_, &mode, nullptr, nullptr);
       ULONG pid = 0;
       if (!GetNamedPipeServerProcessId(pipe_, &pid) || pid != endpoint_.pid) {
-        CloseHandle(pipe_); pipe_ = INVALID_HANDLE_VALUE; throw std::runtime_error("Native render receiver identity mismatch");
+        CloseHandle(pipe_); pipe_ = INVALID_HANDLE_VALUE; throw std::runtime_error("Frame-forwarding receiver identity mismatch");
       }
       peer_ = pid; connected_ = true;
     }
-    if (pipe_ == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open private native render pipe");
+    if (pipe_ == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open private frame-forwarding pipe");
     } catch (...) {
       if (pipe_ != INVALID_HANDLE_VALUE) CloseHandle(pipe_);
       if (stop_) CloseHandle(stop_);

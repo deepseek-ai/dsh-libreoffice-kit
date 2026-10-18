@@ -11,7 +11,7 @@ import { readJson, releaseRepository, releaseTag, root } from '../scripts/platfo
 import { sha256 } from '../scripts/verify-artifacts.mjs';
 import { source, configureFlags } from '../engine/native/configure.mjs';
 import { corePatchFiles } from '../engine/native/core-patches.mjs';
-import { renderSdkFiles } from '../engine/native/render-sdk.mjs';
+import { frameForwardingSdkFiles } from '../engine/native/frame-forwarding-sdk.mjs';
 import { run } from '../scripts/pack-utils.mjs';
 import { reversionEngine } from '../scripts/reversion-engine.mjs';
 
@@ -59,7 +59,7 @@ function fixture(t, platform = 'darwin-arm64') {
   mkdirSync(directory);
   cpSync(join(root, 'engine'), join(repo, 'engine'), { recursive: true,
     filter: file => file !== join(root, 'engine/core') && !file.includes('/reference/') });
-  for (const file of renderSdkFiles(root)) {
+  for (const file of frameForwardingSdkFiles(root)) {
     mkdirSync(dirname(join(repo, file)), { recursive: true });
     cpSync(join(root, file), join(repo, file));
   }
@@ -100,7 +100,7 @@ function fixture(t, platform = 'darwin-arm64') {
   const wasm = platform === 'wasm';
   const files = ['engine/build-identity.mjs', 'engine/ui-resource-policy.mjs', ...(wasm
     ? ['engine/core-source.mjs', ...['source.json', 'source.mjs', 'autogen.input', 'lok.cxx', 'build.mjs', 'stage.mjs', 'slim.mjs', ...readdirSync(join(root, 'engine/wasm-source/patches')).map(file => `patches/${file}`)].map(file => `engine/wasm-source/${file}`)]
-    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/load-diagnostics.hxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/graphite.hxx', 'engine/native/graphite.cxx', 'engine/native/ganesh.hxx', 'engine/native/ganesh.cxx', 'engine/native/ganesh-metal.mm', 'engine/native/ganesh-vulkan.cxx', 'engine/native/render-sdk.mjs', ...renderSdkFiles(root), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles()])];
+    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/load-diagnostics.hxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/graphite.hxx', 'engine/native/graphite.cxx', 'engine/native/ganesh.hxx', 'engine/native/ganesh.cxx', 'engine/native/ganesh-metal.mm', 'engine/native/ganesh-vulkan.cxx', 'engine/native/frame-forwarding-sdk.mjs', ...frameForwardingSdkFiles(root), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles()])];
   for (const file of files) put(`sources/${file}`, readFileSync(join(root, file)));
   put('sources/core-source.json', JSON.stringify(source));
   if (!wasm) {

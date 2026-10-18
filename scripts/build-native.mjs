@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { configureFlags, nativeBuildOptions, source, verifyConfigureInput } from '../engine/native/configure.mjs';
-import { renderSdkFiles } from '../engine/native/render-sdk.mjs';
+import { frameForwardingSdkFiles } from '../engine/native/frame-forwarding-sdk.mjs';
 import { corePatchFiles, hasNativePatchSet } from '../engine/native/core-patches.mjs';
 import { verifyBuildPlatform } from '../engine/native/build-platform.mjs';
 import { buildEnvironment as identityEnvironment, buildIdentity } from '../engine/build-identity.mjs';
@@ -112,7 +112,7 @@ if (!args.includes('--resume')) {
 }
 if (args.includes('--configure-only')) process.exit(0);
 if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
-  renderSdkFiles(root);
+  frameForwardingSdkFiles(root);
   const sdk = join(root, 'packages/frame-forwarding');
   const { buildWebGPU } = await import(pathToFileURL(join(sdk, 'scripts/build-webgpu.mjs')));
   const prefix = await buildWebGPU({ root: sdk, arch: platform.split('-')[1],
@@ -146,7 +146,7 @@ if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
   const editorPixels = join(core, 'desktop/source/lib/editor-pixels.hxx');
   const editorPixelsSource = readFileSync(join(root, 'engine/native/editor-pixels.hxx'), 'utf8');
   if (!existsSync(editorPixels) || readFileSync(editorPixels, 'utf8') !== editorPixelsSource) writeFileSync(editorPixels, editorPixelsSource);
-  renderSdkFiles(root);
+  frameForwardingSdkFiles(root);
   for (const [source, name] of [
     ['engine/native/editor-render.hxx', 'editor-render.hxx'],
     ['packages/frame-forwarding/include/dsh_frame_forwarding.h', 'dsh_frame_forwarding.h'],

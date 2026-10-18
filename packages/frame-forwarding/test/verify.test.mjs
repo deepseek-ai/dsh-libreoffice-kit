@@ -90,7 +90,7 @@ test('binary modification is rejected before attempting to load the addon', asyn
 test('SDK source modification is rejected', async t => {
   const { directory } = await fixture(t);
   await writeFile(join(directory, 'include/dsh_frame_forwarding.h'), 'changed');
-  await assert.rejects(verifyFrameForwardingPrebuilds(directory), /Native source receipt differs/);
+  await assert.rejects(verifyFrameForwardingPrebuilds(directory), /Frame-forwarding source receipt differs/);
 });
 test('the containing Kit version and requested source commit are checked', async t => {
   const { directory } = await fixture(t);

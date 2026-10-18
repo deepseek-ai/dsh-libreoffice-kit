@@ -5,14 +5,14 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { publicRenderSdkBuildReceipt, renderSdkFiles, verifyRenderSdkBuildSources } from '../engine/native/render-sdk.mjs';
+import { publicFrameForwardingSdkBuildReceipt, frameForwardingSdkFiles, verifyFrameForwardingSdkBuildSources } from '../engine/native/frame-forwarding-sdk.mjs';
 import { auditBytes } from '../scripts/publication-privacy.mjs';
 import { root } from '../scripts/platform-matrix.mjs';
 import { webgpuBuildSources } from '../packages/frame-forwarding/scripts/build-webgpu.mjs';
 
 test('the executable WebGPU recipe hashes the complete native SDK source set', async () => {
   const sources = await webgpuBuildSources(join(root, 'packages/frame-forwarding'));
-  assert.doesNotThrow(() => verifyRenderSdkBuildSources(root, { sources }));
+  assert.doesNotThrow(() => verifyFrameForwardingSdkBuildSources(root, { sources }));
   assert.equal(sources['src/relay-transport.inc'], createHash('sha256')
     .update(readFileSync(join(root, 'packages/frame-forwarding/src/relay-transport.inc'))).digest('hex'));
 });
@@ -24,25 +24,25 @@ test('SDK source receipts survive a checkout with Windows newline conversion ena
   git(['init', '-q']);
   mkdirSync(join(directory, 'packages/frame-forwarding'), { recursive: true });
   copyFileSync(join(root, '.gitattributes'), join(directory, '.gitattributes'));
-  const files = renderSdkFiles(root);
+  const files = frameForwardingSdkFiles(root);
   for (const file of files) { mkdirSync(dirname(join(directory, file)), { recursive: true }); copyFileSync(join(root, file), join(directory, file)); }
   git(['-c', 'core.autocrlf=false', 'add', '.']);
   for (const file of files) writeFileSync(join(directory, file), 'replace on checkout');
   git(['-c', 'core.autocrlf=true', 'checkout-index', '--force', '--all']);
-  assert.deepEqual(renderSdkFiles(directory), files);
+  assert.deepEqual(frameForwardingSdkFiles(directory), files);
   writeFileSync(join(directory, files[1]), 'changed SDK bytes');
-  assert.throws(() => renderSdkFiles(directory), /SDK source hash differs/);
+  assert.throws(() => frameForwardingSdkFiles(directory), /SDK source hash differs/);
 });
 
 
 test('staging rejects a compiled SDK from a different source recipe', () => {
   const { files } = JSON.parse(readFileSync(join(root, 'packages/frame-forwarding/receipt.json'), 'utf8'));
   const sources = Object.fromEntries(Object.entries(files).filter(([file]) => file !== 'LICENSE'));
-  assert.doesNotThrow(() => verifyRenderSdkBuildSources(root, { sources }));
-  assert.throws(() => verifyRenderSdkBuildSources(root, {}), /no SDK source hashes/);
-  assert.throws(() => verifyRenderSdkBuildSources(root, { sources: {} }), /no SDK source hashes/);
-  assert.throws(() => verifyRenderSdkBuildSources(root, { sources: { ...sources, 'src/webgpu.cc': '0'.repeat(64) } }), /SDK source differs: src\/webgpu.cc/);
-  assert.throws(() => verifyRenderSdkBuildSources(root, { sources: { ...sources, 'foreign.cc': '0'.repeat(64) } }), /SDK source differs: foreign.cc/);
+  assert.doesNotThrow(() => verifyFrameForwardingSdkBuildSources(root, { sources }));
+  assert.throws(() => verifyFrameForwardingSdkBuildSources(root, {}), /no SDK source hashes/);
+  assert.throws(() => verifyFrameForwardingSdkBuildSources(root, { sources: {} }), /no SDK source hashes/);
+  assert.throws(() => verifyFrameForwardingSdkBuildSources(root, { sources: { ...sources, 'src/webgpu.cc': '0'.repeat(64) } }), /SDK source differs: src\/webgpu.cc/);
+  assert.throws(() => verifyFrameForwardingSdkBuildSources(root, { sources: { ...sources, 'foreign.cc': '0'.repeat(64) } }), /SDK source differs: foreign.cc/);
 });
 
 test('staging requires every compiled input declared by the current SDK source receipt', () => {
@@ -51,17 +51,17 @@ test('staging requires every compiled input declared by the current SDK source r
   for (const file of Object.keys(sources)) {
     const incomplete = { ...sources };
     delete incomplete[file];
-    assert.throws(() => verifyRenderSdkBuildSources(root, { sources: incomplete }),
+    assert.throws(() => verifyFrameForwardingSdkBuildSources(root, { sources: incomplete }),
       { message: `WebGPU build omits SDK source: ${file}` });
   }
-  assert.throws(() => verifyRenderSdkBuildSources(root, { sources: { ...sources, LICENSE: files.LICENSE } }),
+  assert.throws(() => verifyFrameForwardingSdkBuildSources(root, { sources: { ...sources, LICENSE: files.LICENSE } }),
     /SDK source differs: LICENSE/);
 });
 
 test('a source receipt containing a relay include requires its matching compiled hash', t => {
   const directory = mkdtempSync(join(tmpdir(), 'kit-sdk-relay-receipt-'));
   t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
-  for (const file of renderSdkFiles(root)) {
+  for (const file of frameForwardingSdkFiles(root)) {
     mkdirSync(dirname(join(directory, file)), { recursive: true });
     copyFileSync(join(root, file), join(directory, file));
   }
@@ -73,14 +73,14 @@ test('a source receipt containing a relay include requires its matching compiled
   writeFileSync(join(sdk, include), bytes);
   source.files[include] = createHash('sha256').update(bytes).digest('hex');
   writeFileSync(join(sdk, 'receipt.json'), JSON.stringify(source));
-  assert.ok(renderSdkFiles(directory).includes(`packages/frame-forwarding/${include}`));
+  assert.ok(frameForwardingSdkFiles(directory).includes(`packages/frame-forwarding/${include}`));
   const sources = Object.fromEntries(Object.entries(source.files).filter(([file]) => file !== 'LICENSE'));
-  assert.doesNotThrow(() => verifyRenderSdkBuildSources(directory, { sources }));
+  assert.doesNotThrow(() => verifyFrameForwardingSdkBuildSources(directory, { sources }));
   const incomplete = { ...sources };
   delete incomplete[include];
-  assert.throws(() => verifyRenderSdkBuildSources(directory, { sources: incomplete }),
+  assert.throws(() => verifyFrameForwardingSdkBuildSources(directory, { sources: incomplete }),
     { message: `WebGPU build omits SDK source: ${include}` });
-  assert.throws(() => verifyRenderSdkBuildSources(directory, { sources: { ...sources, [include]: '0'.repeat(64) } }),
+  assert.throws(() => verifyFrameForwardingSdkBuildSources(directory, { sources: { ...sources, [include]: '0'.repeat(64) } }),
     { message: `WebGPU build SDK source differs: ${include}` });
 });
 
@@ -96,7 +96,7 @@ test('packaged SDK recipes omit external cache and Python home paths without cha
         '-DCMAKE_CXX_COMPILER_TARGET=aarch64-pc-windows-msvc'] };
     const before = JSON.stringify(receipt);
     assert.throws(() => auditBytes(Buffer.from(before), 'webgpu-build.json'), /privacy check failed/);
-    const result = publicRenderSdkBuildReceipt(receipt);
+    const result = publicFrameForwardingSdkBuildReceipt(receipt);
     assert.doesNotThrow(() => auditBytes(Buffer.from(JSON.stringify(result)), 'webgpu-build.json'));
     assert.deepEqual(result.sources, receipt.sources);
     assert.deepEqual(result.artifacts, receipt.artifacts);
