@@ -179,9 +179,14 @@ bool relay_begin(uintptr_t resource, uint32_t width, uint32_t height,
   slot->stage = RelayStage::waiting_target; return true;
 }
 
-bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height,
-    std::shared_ptr<RelayReadback>& slot, std::string& diagnostic,
+bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride,
+    std::shared_ptr<RelayReadback>& slot, std::string& diagnostic, std::string& adapter, bool* keyed_mutex,
     std::chrono::steady_clock::time_point deadline) {
+  ComPtr<ID3D11Texture2D> source;
+  if (!open_frame(resource, width, height, stride, diagnostic, adapter, keyed_mutex, source)) {
+    if (source) { std::string ignored; source_ready(source.Get(), deadline, ignored); }
+    return false;
+  }
   if (!slot || slot->width != width || slot->height != height) {
     auto next = std::make_shared<RelayReadback>();
     next->device = validation_device; next->width = width; next->height = height;
@@ -195,8 +200,7 @@ bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height,
     if (!relay_prepare_sync(next->device.Get(), next->context.Get(), next->completion, diagnostic)) return false;
     slot = std::move(next);
   }
-  auto result = slot->device->OpenSharedResource1(reinterpret_cast<HANDLE>(resource), IID_PPV_ARGS(&slot->source));
-  if (FAILED(result)) return gpu_failure(diagnostic, "Cannot open current relay source", result);
+  slot->source = std::move(source);
   SourceAccess source_access;
   if (!source_access.acquire(slot->source.Get(), deadline, diagnostic)) return false;
   slot->context->CopyResource(slot->staging.Get(), slot->source.Get());
@@ -284,10 +288,8 @@ int relay_with_pixels(const std::shared_ptr<RelayReadback>& staging,
   struct Unmap { RelayReadback* source; ~Unmap() { source->context->Unmap(source->staging.Get(), 0); } } unmap{staging.get()};
   return consume(static_cast<const uint8_t*>(mapped.pData), mapped.RowPitch) ? 1 : -1;
 }
-bool resource_ready(uintptr_t resource, std::chrono::steady_clock::time_point deadline, std::string& diagnostic) {
-  ComPtr<ID3D11Texture2D> texture;
-  const auto result = validation_device->OpenSharedResource1(reinterpret_cast<HANDLE>(resource), IID_PPV_ARGS(&texture));
-  if (FAILED(result)) return gpu_failure(diagnostic, "Cannot open producer texture for direct import", result);
+/** Acquire and release key 0 of a keyed-mutex texture within the deadline; a texture without a keyed mutex is ready. */
+bool source_ready(ID3D11Texture2D* texture, std::chrono::steady_clock::time_point deadline, std::string& diagnostic) {
   SourceAccess access;
-  return access.acquire(texture.Get(), deadline, diagnostic) && access.release(diagnostic);
+  return access.acquire(texture, deadline, diagnostic) && access.release(diagnostic);
 }

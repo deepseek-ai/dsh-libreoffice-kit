@@ -84,14 +84,17 @@ uintptr_t receive_resource(Received& received);
 void release_resource(uintptr_t resource);
 void clear_validation_device();
 uint64_t resource_bytes(uintptr_t resource);
-bool resource_dimensions(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride, std::string& diagnostic, std::string& adapter, bool* keyed_mutex = nullptr);
+/**
+ * Validate a producer frame's format and dimensions and report its adapter. On Windows a keyed-mutex texture is also
+ * made ready: key 0 is acquired within the deadline and released, before Chromium's unbounded key-0 acquisition.
+ */
+bool resource_dimensions(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride,
+    std::chrono::steady_clock::time_point deadline, std::string& diagnostic, std::string& adapter, bool* keyed_mutex = nullptr);
 /** Adapter owning a shared resource, or an empty string when it cannot be identified. */
 std::string resource_adapter(uintptr_t resource);
 /** Adapter owning the producer's graphics device. */
 std::string device_adapter(void* device);
 #if defined(_WIN32)
-/** Bounded source readiness check before Chromium's unbounded key-0 acquisition. */
-bool resource_ready(uintptr_t resource, std::chrono::steady_clock::time_point deadline, std::string& diagnostic);
 struct RelayDevice;
 struct RelayTexture;
 struct RelayReadback;
@@ -104,8 +107,9 @@ int relay_advance(const std::shared_ptr<RelayTexture>& slot, const std::atomic<b
 uintptr_t relay_completion_event(const std::shared_ptr<RelayTexture>& slot);
 /** True only after every submitted copy completes or its device is removed. */
 bool relay_gpu_idle(const std::shared_ptr<RelayTexture>& slot, std::string& diagnostic);
-bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height,
-    std::shared_ptr<RelayReadback>& slot, std::string& diagnostic,
+/** Validate a producer frame as resource_dimensions does and copy it into staging under key 0 on the same open. */
+bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride,
+    std::shared_ptr<RelayReadback>& slot, std::string& diagnostic, std::string& adapter, bool* keyed_mutex,
     std::chrono::steady_clock::time_point deadline);
 int relay_readback_ready(const std::shared_ptr<RelayReadback>& slot, bool retiring, std::string& diagnostic);
 uintptr_t relay_readback_event(const std::shared_ptr<RelayReadback>& slot);

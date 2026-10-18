@@ -347,19 +347,17 @@ struct Connection : std::enable_shared_from_this<Connection> {
     if (stopped) return;
     if (std::chrono::steady_clock::now() >= event.deadline) throw std::runtime_error("Frame-forwarding frame expired in GPU queue");
     const auto& packet = event.packet;
-    if (!resource_dimensions(event.resource, packet.width, packet.height, packet.stride, diagnostic, adapter, &event.source_keyed_mutex)) throw std::runtime_error(diagnostic);
+    if (!resource_dimensions(event.resource, packet.width, packet.height, packet.stride, event.deadline, diagnostic, adapter, &event.source_keyed_mutex)) throw std::runtime_error(diagnostic);
     if (!producer_adapter.empty() && producer_adapter != adapter) throw std::runtime_error("Frame-forwarding texture adapter differs from producer handshake");
     event.adapter = adapter;
 #if defined(_WIN32)
     switch (presentation_path) {
     case PresentationPath::shared_texture:
       if (!event.source_keyed_mutex) throw std::runtime_error("Producer declared keyed mutex support but supplied a legacy texture");
-      if (!resource_ready(event.resource, event.deadline, diagnostic)) throw std::runtime_error(diagnostic);
       job.ready = true;
       break;
     case PresentationPath::gpu_copy: {
       if (event.source_keyed_mutex) {
-        if (!resource_ready(event.resource, event.deadline, diagnostic)) throw std::runtime_error(diagnostic);
         job.ready = true;
         break;
       }
@@ -558,10 +556,10 @@ struct Connection : std::enable_shared_from_this<Connection> {
           else {
             auto& event = *job.event; const auto& packet = event.packet;
             if (std::chrono::steady_clock::now() >= event.deadline) throw std::runtime_error("Frame-forwarding frame expired in source queue");
-            if (!resource_dimensions(event.resource, packet.width, packet.height, packet.stride, diagnostic, event.adapter, &event.source_keyed_mutex)) throw std::runtime_error(diagnostic);
-            if (producer_adapter != event.adapter) throw std::runtime_error("Frame-forwarding texture adapter differs from producer handshake");
             job.staging = staging;
-            if (!relay_readback_begin(event.resource, packet.width, packet.height, staging->texture, diagnostic, event.deadline)) throw std::runtime_error(diagnostic);
+            if (!relay_readback_begin(event.resource, packet.width, packet.height, packet.stride, staging->texture, diagnostic,
+                event.adapter, &event.source_keyed_mutex, event.deadline)) throw std::runtime_error(diagnostic);
+            if (producer_adapter != event.adapter) throw std::runtime_error("Frame-forwarding texture adapter differs from producer handshake");
             reading = std::make_unique<GpuJob>(std::move(job));
           }
           continue;

@@ -222,7 +222,8 @@ std::string resource_adapter(uintptr_t) { return "IOSurface"; }
 std::string device_adapter(void*) { return "IOSurface"; }
 void release_resource(uintptr_t resource) { if (resource) CFRelease(reinterpret_cast<IOSurfaceRef>(resource)); }
 uint64_t resource_bytes(uintptr_t resource) { return IOSurfaceGetAllocSize(reinterpret_cast<IOSurfaceRef>(resource)); }
-bool resource_dimensions(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride, std::string& diagnostic, std::string& adapter, bool* keyed_mutex) {
+bool resource_dimensions(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride,
+    std::chrono::steady_clock::time_point, std::string& diagnostic, std::string& adapter, bool* keyed_mutex) {
   if (keyed_mutex) *keyed_mutex = false;
   diagnostic = "IOSurface format or dimensions differ"; adapter = "IOSurface";
   auto surface = reinterpret_cast<IOSurfaceRef>(resource);
@@ -504,7 +505,15 @@ std::unique_ptr<Channel> connect_channel(const Endpoint& endpoint, const std::fu
 uint32_t process_id() { return GetCurrentProcessId(); }
 void release_resource(uintptr_t resource) { if (resource) CloseHandle(reinterpret_cast<HANDLE>(resource)); }
 uint64_t resource_bytes(uintptr_t) { return 0; }
-bool resource_dimensions(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride, std::string& diagnostic, std::string& adapter, bool* keyed_mutex) {
+bool source_ready(ID3D11Texture2D* texture, std::chrono::steady_clock::time_point deadline, std::string& diagnostic);
+/**
+ * Open a producer frame on the validation device of its adapter and check its description. The texture stays open
+ * in `texture`, also when the description is invalid. While the producer renders, a keyed-mutex frame released
+ * without taking key 0, or opened a second time, stays charged to this process's GPU memory after release; callers
+ * take key 0 on this open and never open the frame again.
+ */
+bool open_frame(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride, std::string& diagnostic,
+    std::string& adapter, bool* keyed_mutex, ComPtr<ID3D11Texture2D>& texture) {
   const auto failed = [&](const char* operation, HRESULT result) {
     std::ostringstream text; text << operation << " HRESULT=0x" << std::hex << static_cast<uint32_t>(result);
     if (!adapter.empty()) text << " adapter=" << adapter;
@@ -533,7 +542,6 @@ bool resource_dimensions(uintptr_t resource, uint32_t width, uint32_t height, ui
     if (FAILED(result)) return failed("D3D11.1 receiver unavailable", result);
     validation_device = device1.Detach();
   }
-  ComPtr<ID3D11Texture2D> texture;
   auto result = validation_device->OpenSharedResource1(reinterpret_cast<HANDLE>(resource), IID_PPV_ARGS(&texture));
   if (FAILED(result)) return failed("Shared texture is incompatible with receiver GPU", result);
   D3D11_TEXTURE2D_DESC desc{}; texture->GetDesc(&desc);
@@ -541,13 +549,21 @@ bool resource_dimensions(uintptr_t resource, uint32_t width, uint32_t height, ui
   const bool valid = desc.Width == width && desc.Height == height && desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM &&
     stride == width * 4 && desc.MipLevels == 1 && desc.ArraySize == 1 && desc.SampleDesc.Count == 1 && (desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE);
   if (!valid) diagnostic = "Shared D3D11 texture format, dimensions or sharing flags differ; adapter=" + adapter;
+  return valid;
+}
+bool resource_dimensions(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride,
+    std::chrono::steady_clock::time_point deadline, std::string& diagnostic, std::string& adapter, bool* keyed_mutex) {
+  ComPtr<ID3D11Texture2D> texture;
+  bool valid = open_frame(resource, width, height, stride, diagnostic, adapter, keyed_mutex, texture);
+  if (!texture) return false;
+  std::string synchronization;
+  if (!source_ready(texture.Get(), deadline, synchronization) && valid) { diagnostic = synchronization; valid = false; }
   texture.Reset();
   // This context submits no GPU work; Flush retires released validation textures.
   ComPtr<ID3D11DeviceContext> reclamation;
   validation_device->GetImmediateContext(&reclamation);
   reclamation->Flush();
   return valid;
-
 }
 #include "relay-transport.inc"
 #endif
