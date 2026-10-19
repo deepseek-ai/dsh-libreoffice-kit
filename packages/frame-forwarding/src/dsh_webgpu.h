@@ -1,5 +1,6 @@
 #ifndef DSH_WEBGPU_H
 #define DSH_WEBGPU_H
+/* Internal Graphite texture adapter; not part of the public frame-forwarding SDK. */
 #include "dsh_frame_forwarding.h"
 #include <webgpu/webgpu.h>
 #ifdef __cplusplus

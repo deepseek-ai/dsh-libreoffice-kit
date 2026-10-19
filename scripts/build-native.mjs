@@ -150,7 +150,7 @@ if (/^(darwin|win32)-(arm64|x64)$/.test(platform)) {
   for (const [source, name] of [
     ['engine/native/editor-render.hxx', 'editor-render.hxx'],
     ['packages/frame-forwarding/include/dsh_frame_forwarding.h', 'dsh_frame_forwarding.h'],
-    ['packages/frame-forwarding/include/dsh_webgpu.h', 'dsh_webgpu.h'],
+    ['packages/frame-forwarding/src/dsh_webgpu.h', 'dsh_webgpu.h'],
     ['packages/frame-forwarding/src/producer-internal.h', 'producer-internal.h'],
     ['packages/frame-forwarding/src/transport.h', 'transport.h'],
     ['packages/frame-forwarding/src/relay-transport.inc', 'relay-transport.inc'],

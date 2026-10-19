@@ -40,7 +40,7 @@ CPU 上传借用非共享的 Node Buffer，直到返回的 promise 完成。在�
 
 包含 `include/dsh_frame_forwarding.h` 并链接对应的 `libdsh_frame_forwarding_sdk.a` 或 `dsh_frame_forwarding_sdk.lib`，也可以构建 `sdk.json` 列出的源码。API 不依赖 Node 或 Electron。仅一个线程执行轮询；获取、写入、提交和归还表面可以在另一线程执行。调用者必须串行使用同一图形上下文。先中断轮询并等待该线程退出，所有 API 调用返回后再关闭客户端。
 
-Graphite WebGPU 适配器在发布帧之前等待已提交的 GPU 工作完成；完成失败时，分配的纹理保留到客户端关闭。
+唯一公开的 C 头文件是 `include/dsh_frame_forwarding.h`。`src/` 中的 Graphite WebGPU 适配器是引擎内部实现，不属于 SDK API。适配器在发布帧之前等待已提交的 GPU 工作完成；完成失败时，分配的纹理保留到客户端关闭。
 
 在 Windows 上，`dsh_frame_forwarding_connect_with_device` 接受应用的 `ID3D11Device`，并保留引用至关闭。传入空值或使用 `dsh_frame_forwarding_connect` 会创建默认设备。所有连接函数都接受通道的 TX 凭据。`dsh_frame_forwarding_connect_with_options` 还限制连接及握手时长（包括等待前一个生产者排空），并接受在连接线程执行的取消回调；通道忙时以 `channel-busy` 开头的文本失败。应用自行选择 GPU，DSH 选择传输方式。使用被接管设备的即时上下文时须与 SDK 写入串行执行。macOS 要求传入空设备。
 
@@ -50,7 +50,7 @@ Graphite WebGPU 适配器在发布帧之前等待已提交的 GPU 工作完成�
 
 帧 ID 必须是 1 到 9007199254740991 之间的整数，且在尚未释放的提交中唯一。`dsh_frame_forwarding_submit` 提交成功返回 1，失败返回 0。提交失败后，有效的获取仍归调用方所有，可在满足相同 GPU 完成要求后重试或归还。
 
-连续流使用 `dsh_frame_forwarding_submit_latest` 提交，它从不等待接收端信用。设接收端帧上限为 `N`：尚未释放的提交少于 `max(1, N - 1)` 时立即发送该帧；否则它成为客户端唯一的排队帧，原先的排队帧未经发送即回到池中。轮询观察到释放时，SDK 发送排队帧，因此接收端无需再次渲染或外部输入即可得到最新的完整帧。没有其他同尺寸空闲表面时，获取会复用排队帧的表面，因此 `N` 至少为 2 时，已分配的流总能得到目标表面，应用状态可按自身节奏推进。内存不超出这 `N` 个分配。WebGPU 对应函数为 `dsh_webgpu_publish_latest`。`dsh_frame_forwarding_submit_latest` 把它的帧标记为可替换，因此中转接收端呈现最新暂存的流帧。请求/应答帧仍使用 `dsh_frame_forwarding_submit`，它从不丢帧。Node producer 调用 `submitLatest(frameId, metadata)`。
+连续流使用 `dsh_frame_forwarding_submit_latest` 提交，它从不等待接收端信用。设接收端帧上限为 `N`：尚未释放的提交少于 `max(1, N - 1)` 时立即发送该帧；否则它成为客户端唯一的排队帧，原先的排队帧未经发送即回到池中。轮询观察到释放时，SDK 发送排队帧，因此接收端无需再次渲染或外部输入即可得到最新的完整帧。没有其他同尺寸空闲表面时，获取会复用排队帧的表面，因此 `N` 至少为 2 时，已分配的流总能得到目标表面，应用状态可按自身节奏推进。内存不超出这 `N` 个分配。`dsh_frame_forwarding_submit_latest` 把它的帧标记为可替换，因此中转接收端呈现最新暂存的流帧。请求/应答帧仍使用 `dsh_frame_forwarding_submit`，它从不丢帧。Node producer 调用 `submitLatest(frameId, metadata)`。
 
 Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_frame_forwarding_surface_shared_handle` 借用 NT 句柄。消费者必须使用 SDK 所在的 GPU 适配器，并在导入 API 中启用 keyed mutex 同步，遵守上述所有权规则。句柄归 SDK 所有，调用方不得关闭。macOS 上该函数返回空值。接收端复制会在实际纹理描述符声明 keyed mutex 时有界获取源锁；旧纹理仍要求写入已经完成。
 
