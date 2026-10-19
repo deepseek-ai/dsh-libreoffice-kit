@@ -24,7 +24,6 @@ struct Context {
   wgpu::Queue queue;
   bool failed = false;
 };
-#if !defined(_WIN32)
 bool completed(Context& context) {
   struct Result { bool called = false; WGPUQueueWorkDoneStatus status{}; };
   auto result = std::make_shared<Result>();
@@ -40,7 +39,6 @@ bool completed(Context& context) {
   return wgpuInstanceWaitAny(context.instance->Get(), 1, &wait, UINT64_MAX) == WGPUWaitStatus_Success
     && result->called && result->status == WGPUQueueWorkDoneStatus_Success;
 }
-#endif
 #if defined(_WIN32)
 LUID adapterId(ID3D11Device* device) {
   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
@@ -111,6 +109,9 @@ extern "C" DshWebGPUContext* dsh_webgpu_create_context(const WGPUDeviceDescripto
     auto adapters = state->instance->EnumerateAdapters(&adapterOptions);
     if (adapters.empty()) throw std::runtime_error("Compatible hardware WebGPU adapter unavailable");
     state->adapter = wgpu::Adapter(adapters.front().Get());
+    // Without dual-source blending, Graphite coverage draws can allocate destination copies.
+    if (wgpuAdapterHasFeature(state->adapter.Get(), WGPUFeatureName_DualSourceBlending))
+      feature(WGPUFeatureName_DualSourceBlending);
     for (auto value : features) if (!wgpuAdapterHasFeature(state->adapter.Get(), value))
       throw std::runtime_error("WebGPU adapter lacks required shared-texture features");
     WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
@@ -180,11 +181,7 @@ bool finish(DshWebGPUFrame* frame, char* error, size_t size) {
   frame->active = false;
   wgpu::SharedTextureMemoryEndAccessState access{};
   const bool ended = frame->memory.EndAccess(frame->texture, &access) == wgpu::Status::Success;
-#if defined(_WIN32)
-  const bool done = true;
-#else
   const bool done = completed(*frame->context);
-#endif
   frame->texture.Destroy(); frame->texture = nullptr; frame->memory = nullptr;
   if (!ended || !done || dawn::native::IsDeviceLost(frame->context->device.Get())) {
     frame->context->failed = true;

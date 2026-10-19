@@ -19,6 +19,6 @@
     "src/transport.cc": "c3e752f6213eeeb4070e1885a1fc4b15e9307041834ab8a0f907018107224a8f",
     "src/transport.h": "52ebe00ceb5cf1e02cbb2a6582f36545c2ef7810e842d4a28027bda5c23f12c0",
     "src/relay-transport.inc": "3b9892175744b833b280e8e388b00ca0db645278fa8fa9afa4ae4bef768cd051",
-    "src/webgpu.cc": "e47ba7670373409f4b64a8e7c3a38d0aa3c8eca506fd142761e17fdba732bf86"
+    "src/webgpu.cc": "3b064e61428efae20a85fe1ffc90705bdfe8eb2aad28fe54d7716328d700b375"
   }
 }

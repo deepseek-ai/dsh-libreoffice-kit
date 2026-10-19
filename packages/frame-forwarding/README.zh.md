@@ -40,6 +40,8 @@ CPU 上传借用非共享的 Node Buffer，直到返回的 promise 完成。在�
 
 包含 `include/dsh_frame_forwarding.h` 并链接对应的 `libdsh_frame_forwarding_sdk.a` 或 `dsh_frame_forwarding_sdk.lib`，也可以构建 `sdk.json` 列出的源码。API 不依赖 Node 或 Electron。仅一个线程执行轮询；获取、写入、提交和归还表面可以在另一线程执行。调用者必须串行使用同一图形上下文。先中断轮询并等待该线程退出，所有 API 调用返回后再关闭客户端。
 
+Graphite WebGPU 适配器在发布帧之前等待已提交的 GPU 工作完成；完成失败时，分配的纹理保留到客户端关闭。
+
 在 Windows 上，`dsh_frame_forwarding_connect_with_device` 接受应用的 `ID3D11Device`，并保留引用至关闭。传入空值或使用 `dsh_frame_forwarding_connect` 会创建默认设备。所有连接函数都接受通道的 TX 凭据。`dsh_frame_forwarding_connect_with_options` 还限制连接及握手时长（包括等待前一个生产者排空），并接受在连接线程执行的取消回调；通道忙时以 `channel-busy` 开头的文本失败。应用自行选择 GPU，DSH 选择传输方式。使用被接管设备的即时上下文时须与 SDK 写入串行执行。macOS 要求传入空设备。
 
 首次获取表面时返回空值，等待接收端授予分配额度。轮询后在所属应用适合的时机重试，不得忙等。分配请求进入共享 FIFO 预算队列。额度同时覆盖闲置池和显示中的帧。其他获取空值表示额度不足；终止性分配错误由轮询返回 `kind = -1` 和说明文本。轮询返回负数时停止处理，并在关闭前保留诊断信息。消费者必须限制操作总时长，超时后断开连接。
