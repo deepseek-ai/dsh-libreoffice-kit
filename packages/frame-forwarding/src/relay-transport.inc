@@ -26,12 +26,17 @@ struct RelayDevice {
   ComPtr<ID3D11Device1> device;
   ComPtr<ID3D11DeviceContext> context;
 };
+struct RelaySource {
+  ComPtr<ID3D11Device1> device;
+  ComPtr<ID3D11Texture2D> texture;
+  HANDLE handle = nullptr;
+  uint32_t width = 0, height = 0;
+  ~RelaySource() { if (handle) CloseHandle(handle); }
+};
 struct RelayReadback {
   ComPtr<ID3D11Device1> device;
   ComPtr<ID3D11DeviceContext> context;
-  ComPtr<ID3D11Texture2D> source, staging, imported_source;
-  HANDLE imported_handle = nullptr;
-  ~RelayReadback() { if (imported_handle) CloseHandle(imported_handle); }
+  ComPtr<ID3D11Texture2D> source, staging;
   std::unique_ptr<ReadbackSync> completion;
   std::shared_ptr<RelayTexture> image;
   uint32_t width = 0, height = 0;
@@ -182,16 +187,17 @@ bool relay_begin(uintptr_t resource, uint32_t width, uint32_t height,
 }
 
 bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride,
-    std::shared_ptr<RelayReadback>& slot, std::string& diagnostic, std::string& adapter, bool* keyed_mutex,
+    std::shared_ptr<RelayReadback>& slot, std::shared_ptr<RelaySource>& imported,
+    std::string& diagnostic, std::string& adapter, bool* keyed_mutex,
     std::chrono::steady_clock::time_point deadline) {
   ComPtr<ID3D11Texture2D> source;
   using CompareHandles = BOOL (WINAPI*)(HANDLE, HANDLE);
   static const auto compare_handles = reinterpret_cast<CompareHandles>(
     GetProcAddress(GetModuleHandleW(L"KernelBase.dll"), "CompareObjectHandles"));
-  const bool reused = slot && slot->imported_source && slot->width == width && slot->height == height &&
-    stride == width * 4 && compare_handles && compare_handles(slot->imported_handle, reinterpret_cast<HANDLE>(resource));
+  const bool reused = imported && imported->width == width && imported->height == height &&
+    stride == width * 4 && compare_handles && compare_handles(imported->handle, reinterpret_cast<HANDLE>(resource));
   if (reused) {
-    source = slot->imported_source; adapter = device_adapter(slot->device.Get());
+    source = imported->texture; adapter = device_adapter(imported->device.Get());
     D3D11_TEXTURE2D_DESC description{}; source->GetDesc(&description);
     if (keyed_mutex) *keyed_mutex = (description.MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX) != 0;
   }
@@ -201,7 +207,7 @@ bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height, u
   }
   if (!slot || slot->width != width || slot->height != height) {
     auto next = std::make_shared<RelayReadback>();
-    next->device = validation_device; next->width = width; next->height = height;
+    next->device = reused ? imported->device : validation_device; next->width = width; next->height = height;
     next->device->GetImmediateContext(&next->context);
     D3D11_TEXTURE2D_DESC description{};
     description.Width = width; description.Height = height; description.MipLevels = 1; description.ArraySize = 1;
@@ -213,12 +219,12 @@ bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height, u
     slot = std::move(next);
   }
   if (!reused && compare_handles) {
-    HANDLE imported_handle = nullptr;
+    auto next = std::make_shared<RelaySource>();
     if (!DuplicateHandle(GetCurrentProcess(), reinterpret_cast<HANDLE>(resource), GetCurrentProcess(),
-        &imported_handle, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        &next->handle, 0, FALSE, DUPLICATE_SAME_ACCESS))
       return gpu_failure(diagnostic, "Cannot retain relay source handle", HRESULT_FROM_WIN32(GetLastError()));
-    if (slot->imported_handle) CloseHandle(slot->imported_handle);
-    slot->imported_handle = imported_handle; slot->imported_source = source;
+    next->texture = source; next->device = slot->device;
+    next->width = width; next->height = height; imported = std::move(next);
   }
   slot->source = std::move(source);
   SourceAccess source_access;
@@ -226,11 +232,6 @@ bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height, u
   slot->context->CopyResource(slot->staging.Get(), slot->source.Get());
   if (!finish_gpu_submission(slot->context.Get(), *slot->completion, diagnostic)) return false;
   return source_access.release(diagnostic);
-}
-void relay_forget_readback_source(const std::shared_ptr<RelayReadback>& slot) {
-  if (!slot) return;
-  slot->imported_source.Reset();
-  if (slot->imported_handle) { CloseHandle(slot->imported_handle); slot->imported_handle = nullptr; }
 }
 int relay_readback_ready(const std::shared_ptr<RelayReadback>& slot, bool retiring, std::string& diagnostic) {
   if (!slot) return 1;

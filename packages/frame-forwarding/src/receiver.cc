@@ -484,6 +484,7 @@ struct Connection : std::enable_shared_from_this<Connection> {
     }
   }
   void relay_loop() {
+    std::map<uint64_t, std::shared_ptr<RelaySource>> sources;
     std::unique_ptr<GpuJob> reading, uploading;
     std::deque<GpuJob> pending;
     bool retiring = false, stalled_reported = false;
@@ -498,7 +499,7 @@ struct Connection : std::enable_shared_from_this<Connection> {
           }
           wait_relay(reading.get(), uploading.get(), pending, true); continue;
         }
-        reading.reset(); uploading.reset(); pending.clear();
+        reading.reset(); uploading.reset(); pending.clear(); sources.clear();
         std::deque<GpuJob> remaining;
         { std::lock_guard<std::mutex> lock(jobs_mutex); remaining.swap(jobs); }
         for (auto& job : remaining) if (job.retirement) ledger->budget->release(job.retirement);
@@ -553,14 +554,14 @@ struct Connection : std::enable_shared_from_this<Connection> {
         }
         if (found) {
           if (job.retirement) {
-            for (auto& slot : relay_staging) relay_forget_readback_source(slot->texture);
+            sources.erase(job.allocation);
             ledger->budget->release(job.retirement);
           }
           else {
             auto& event = *job.event; const auto& packet = event.packet;
             if (std::chrono::steady_clock::now() >= event.deadline) throw std::runtime_error("Frame-forwarding frame expired in source queue");
             job.staging = staging;
-            if (!relay_readback_begin(event.resource, packet.width, packet.height, packet.stride, staging->texture, diagnostic,
+            if (!relay_readback_begin(event.resource, packet.width, packet.height, packet.stride, staging->texture, sources[packet.allocation_id], diagnostic,
                 event.adapter, &event.source_keyed_mutex, event.deadline)) throw std::runtime_error(diagnostic);
             if (producer_adapter != event.adapter) throw std::runtime_error("Frame-forwarding texture adapter differs from producer handshake");
             reading = std::make_unique<GpuJob>(std::move(job));

@@ -26,7 +26,7 @@ shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等�
 
 协议版本 1 的生产者与接收端在握手中声明可转交通道。接收端以 `transferable-tx-required` 拒绝未声明该能力的生产者，生产者拒绝 ready 中不含连接 ID 的接收端，因此按 PID 绑定生产者的旧构建无法与这些源码互通。其他协议版本的生产者以 `protocol-mismatch` 被拒绝，拒绝原因写明双方版本。
 
-在 Windows 上，CPU 中继的 staging 槽仅在 NT 句柄指向同一对象且尺寸一致时复用已导入纹理；每帧复制前仍获取 key 0。分配退役时，先清除缓存导入再返还额度，未完成的复制仍持有其活动源纹理直至完成。不提供 `CompareObjectHandles` 的系统仍逐帧打开并验证纹理。
+Windows CPU 中继按分配保留已导入纹理，供不同 staging 槽使用。仅在 NT 句柄指向同一对象且尺寸一致时复用；每帧复制前仍获取 key 0。分配退役时，先清除缓存导入再返还额度，未完成的复制仍持有其活动源纹理直至完成。不提供 `CompareObjectHandles` 的系统仍逐帧打开并验证纹理。
 
 ## Node/TypeScript 生产者
 

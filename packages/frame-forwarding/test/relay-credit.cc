@@ -5,9 +5,10 @@
 using namespace dsh_frame_forwarding;
 static std::atomic<unsigned> controls{0}, copies{0}, source_ready{0}, uploads{0};
 static bool credit_readback_begin(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride,
-    std::shared_ptr<RelayReadback>& slot, std::string& diagnostic, std::string& adapter, bool* keyed_mutex,
+    std::shared_ptr<RelayReadback>& slot, std::shared_ptr<RelaySource>& imported,
+    std::string& diagnostic, std::string& adapter, bool* keyed_mutex,
     std::chrono::steady_clock::time_point deadline) {
-  const auto result = relay_readback_begin(resource, width, height, stride, slot, diagnostic, adapter, keyed_mutex, deadline);
+  const auto result = relay_readback_begin(resource, width, height, stride, slot, imported, diagnostic, adapter, keyed_mutex, deadline);
   if (result) ++copies;
   return result;
 }
