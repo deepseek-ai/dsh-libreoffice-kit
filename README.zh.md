@@ -12,6 +12,8 @@ kind: "package-library"
 
 **在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.2` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
 
+Windows Ganesh 共享输出要求 Vulkan 外部内存与 Win32 keyed mutex 支持。实测 Adreno X2-45 驱动 32.0.163.2 不具备这些能力：显式指定 `"ganesh"` 会报告不可用，`"auto"` 则解析为 `"raster"`。Graphite 使用 Dawn/WebGPU，已在该设备上单独验证。
+
 当前优先保证文档排版和文字可读，让调用方能明确控制可用字体与替换策略，并让应用可以打包引擎、离线运行。精简也服务于这个目标：保留文档导入、排版、绘图和 PDF 导出所需的能力，移除与转换无关的桌面功能和资源。
 
 API 支持 Office 导出与重算，以及 Office/PDF 输入的直接 PNG 渲染，可用于 Node.js 服务、桌面应用和文档处理任务。应用自行管理授权、存储和预览界面。

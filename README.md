@@ -12,6 +12,8 @@ English | [中文](README.zh.md)
 
 **Font-friendly Office conversion, rendering, and native editing in Node.js.** The `0.2.2` candidate provides persistent DOCX, XLSX, and PPTX editing with optional native Skia Graphite rendering alongside format conversion, spreadsheet recalculation, the CLI, direct PNG rendering, and shared converter-factory font caches.
 
+Windows Ganesh shared output requires Vulkan external-memory and Win32 keyed-mutex support. On the tested Adreno X2-45 driver 32.0.163.2, these capabilities are unavailable: explicit `"ganesh"` fails with an availability error, while `"auto"` resolves to `"raster"`. Graphite uses Dawn/WebGPU and was qualified separately on that device.
+
 The priorities are document layout and readable text, explicit control over available fonts and substitutions, and an engine that applications can bundle and run offline. Size reduction serves that goal: retain the import, layout, drawing, and PDF-export machinery these documents need while removing unrelated desktop features and resources.
 
 The API supports Office export and recalculation plus direct PNG rendering of Office and PDF inputs. Use it in a Node.js service, a desktop application, or a document-processing job. Applications manage their own authorization, storage, and preview interfaces.
