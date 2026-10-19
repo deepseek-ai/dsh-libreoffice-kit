@@ -26,6 +26,8 @@ shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等�
 
 协议版本 1 的生产者与接收端在握手中声明可转交通道。接收端以 `transferable-tx-required` 拒绝未声明该能力的生产者，生产者拒绝 ready 中不含连接 ID 的接收端，因此按 PID 绑定生产者的旧构建无法与这些源码互通。其他协议版本的生产者以 `protocol-mismatch` 被拒绝，拒绝原因写明双方版本。
 
+在 Windows 上，CPU 中继的 staging 槽仅在 NT 句柄指向同一对象且尺寸一致时复用已导入纹理；每帧复制前仍获取 key 0。分配退役时，先清除缓存导入再返还额度，未完成的复制仍持有其活动源纹理直至完成。不提供 `CompareObjectHandles` 的系统仍逐帧打开并验证纹理。
+
 ## Node/TypeScript 生产者
 
 在所属 Node 进程中，从 `@deepseek-ai/libreoffice-kit/frame-forwarding` 导入 `createProducer`。传入通道的 `tx`、`maxPendingOperations` 和 `operationTimeoutMs`。`ready` 在通道的 ready 到达后完成，前一个生产者排空期间会等待；另一生产者在线时以 `channel-busy` 开头的消息拒绝，等待受 `operationTimeoutMs` 限制。在所属插件的销毁流程中注册显式 `close()`：它停止新操作、丢弃未提交的表面并断开连接，完成即表示本地发送端已关闭。后继的 `ready` 标志交接完成。[TypeScript API](index.d.ts) 定义操作和资源所有权。

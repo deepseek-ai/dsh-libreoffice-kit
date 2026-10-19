@@ -107,10 +107,12 @@ int relay_advance(const std::shared_ptr<RelayTexture>& slot, const std::atomic<b
 uintptr_t relay_completion_event(const std::shared_ptr<RelayTexture>& slot);
 /** True only after every submitted copy completes or its device is removed. */
 bool relay_gpu_idle(const std::shared_ptr<RelayTexture>& slot, std::string& diagnostic);
-/** Validate a producer frame as resource_dimensions does and copy it into staging under key 0 on the same open. */
+/** Validate each frame and copy under key 0; reuse an import only for the same NT object and dimensions. */
 bool relay_readback_begin(uintptr_t resource, uint32_t width, uint32_t height, uint32_t stride,
     std::shared_ptr<RelayReadback>& slot, std::string& diagnostic, std::string& adapter, bool* keyed_mutex,
     std::chrono::steady_clock::time_point deadline);
+/** Drop idle imports before returning allocation credit; pending copies retain their active source. */
+void relay_forget_readback_source(const std::shared_ptr<RelayReadback>& slot);
 int relay_readback_ready(const std::shared_ptr<RelayReadback>& slot, bool retiring, std::string& diagnostic);
 uintptr_t relay_readback_event(const std::shared_ptr<RelayReadback>& slot);
 int relay_upload(const std::shared_ptr<RelayReadback>& source, uint32_t width, uint32_t height,

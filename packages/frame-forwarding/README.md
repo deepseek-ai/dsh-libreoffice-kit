@@ -26,6 +26,8 @@ A channel serves one producer connection at a time. Each `connected` event carri
 
 Producers and receivers of protocol version 1 declare transferable channels in their handshake. A receiver refuses a producer without that declaration with `transferable-tx-required`, and a producer refuses a receiver whose ready carries no connection ID, so builds that bind producers by PID cannot interoperate with these sources. A producer of another protocol version is refused with `protocol-mismatch`, naming both versions.
 
+On Windows, CPU relay staging slots reuse an imported texture only when the NT handle names the same object and dimensions match; every frame still acquires key 0 before copying. Allocation retirement drops cached imports before returning credit, while pending copies retain their active source until completion. Systems without `CompareObjectHandles` continue opening and validating each frame.
+
 ## Node/TypeScript producer
 
 Import `createProducer` from `@deepseek-ai/libreoffice-kit/frame-forwarding` inside the owning Node process. Pass the channel's `tx`, `maxPendingOperations`, and `operationTimeoutMs`. `ready` resolves once the channel's ready arrives, which waits while a previous producer drains, and rejects with a message starting `channel-busy` while another producer is connected; `operationTimeoutMs` bounds that wait. Register explicit `close()` with the owning plugin's disposal: it stops new operations, discards unsubmitted surfaces and disconnects, and its completion means the local sender is closed. A successor's `ready` marks the completed handoff. The [TypeScript API](index.d.ts) defines operations and resource ownership.

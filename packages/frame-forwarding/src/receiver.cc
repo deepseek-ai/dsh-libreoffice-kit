@@ -552,7 +552,10 @@ struct Connection : std::enable_shared_from_this<Connection> {
           }
         }
         if (found) {
-          if (job.retirement) ledger->budget->release(job.retirement);
+          if (job.retirement) {
+            for (auto& slot : relay_staging) relay_forget_readback_source(slot->texture);
+            ledger->budget->release(job.retirement);
+          }
           else {
             auto& event = *job.event; const auto& packet = event.packet;
             if (std::chrono::steady_clock::now() >= event.deadline) throw std::runtime_error("Frame-forwarding frame expired in source queue");
