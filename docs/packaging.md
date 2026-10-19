@@ -77,6 +77,12 @@ while preserving password hashing, verification and policy checks. These policie
 and all source patches enter the packaged receipts. Helper changes require relinking
 Core with `build-native.mjs --resume`; standalone replacement is rejected.
 
+Windows media playback uses a separately reference-counted MFPlay callback. The
+UNO player detaches that callback before destruction, so queued media events
+cannot access a deleted player. The Core patch is included in native source
+receipts; Windows qualification covers media playback followed by document close
+and Office renderer handoff.
+
 All released native targets default to `-Oz` and ThinLTO; Windows uses clang-cl
 and lld-link with an explicit target triple, including x64-to-ARM64 cross builds.
 Build-host tools use the build machine's triple. WebP retains MSVC, and zlib
