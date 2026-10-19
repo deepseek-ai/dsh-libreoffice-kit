@@ -9,8 +9,8 @@ import { root } from '../scripts/platform-matrix.mjs';
 test('WebGPU handoff waits for GPU completion and quarantines failed access', t => {
   const directory = mkdtempSync(join(tmpdir(), 'kit-webgpu-handoff-'));
   t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
-  const source = readFileSync(join(root, 'packages/frame-forwarding/src/webgpu.cc'), 'utf8').replaceAll('\r\n', '\n');
-  const start = source.indexOf('bool finish(DshWebGPUFrame* frame,');
+  const source = readFileSync(join(root, 'packages/frame-forwarding/src/graphite-interop.cc'), 'utf8').replaceAll('\r\n', '\n');
+  const start = source.indexOf('bool finish(InteropFrame* frame,');
   const end = source.indexOf('\n}\n}', start);
   assert.ok(start >= 0 && end > start, 'The complete handoff function must be present');
   const finish = source.slice(start, end + 2);

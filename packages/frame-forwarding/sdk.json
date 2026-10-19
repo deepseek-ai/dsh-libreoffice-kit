@@ -24,7 +24,7 @@
   },
   "buildSources": [
     "include/dsh_frame_forwarding.h",
-    "src/dsh_webgpu.h",
+    "src/graphite-interop-internal.hxx",
     "src/node-producer.cc",
     "src/producer-internal.h",
     "src/transport.h",
@@ -34,7 +34,7 @@
     "src/receiver.cc",
     "src/win-delay-load.cc",
     "src/win-delay-load.LICENSE",
-    "src/webgpu.cc",
+    "src/graphite-interop.cc",
     "CMakeLists.txt",
     "sdk.json",
     "scripts/build.mjs",

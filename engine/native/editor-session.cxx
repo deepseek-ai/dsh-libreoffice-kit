@@ -36,7 +36,7 @@
 #include "editor-pixels.hxx"
 #include "dsh_frame_forwarding.h"
 #ifdef SK_GRAPHITE
-#include "dsh_webgpu.h"
+#include "graphite-interop-internal.hxx"
 #include <skia/dsh_graphite.hxx>
 #include <skia/dsh_ganesh.hxx>
 #endif
@@ -53,7 +53,7 @@ extern "C" void dsh_native_paint_ganesh(LibreOfficeKitDocument*, const office_ga
 extern "C" int dsh_native_slideshow_ganesh(void*, const office_ganesh::Target*, int*);
 extern "C" void dsh_native_slideshow_draw_ganesh(void*, const office_ganesh::Target*);
 namespace {
-DshWebGPUContext* graphiteContext = nullptr;
+dsh::graphite::detail::InteropContext* graphiteContext = nullptr;
 /** Appends the recorded Graphite failure to a fixed message, when the backend recorded one. */
 std::string withGraphiteCause(std::string message)
 {
@@ -65,7 +65,7 @@ extern "C" void dsh_native_graphite_initialize(unsigned long long cacheBytes)
 {
     if (graphiteContext) throw std::runtime_error("Graphite is already initialized");
     char error[512]{};
-    DshWebGPUObjects objects{};
+    dsh::graphite::detail::DawnObjects objects{};
     WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
     descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
     descriptor.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message, void*, void*) {
@@ -78,16 +78,16 @@ extern "C" void dsh_native_graphite_initialize(unsigned long long cacheBytes)
         std::fprintf(stderr, "WebGPU: %s\n", text.c_str());
         office_graphite::deviceError(text.c_str());
     };
-    auto* context = dsh_webgpu_create_context(&descriptor, &objects, error, sizeof(error));
+    auto* context = dsh::graphite::detail::create_context(&descriptor, &objects, error, sizeof(error));
     if (!context) throw std::runtime_error(error);
     try { office_graphite::initialize(objects.instance, objects.device, objects.queue, static_cast<size_t>(cacheBytes)); }
-    catch (...) { dsh_webgpu_destroy_context(context); throw; }
+    catch (...) { dsh::graphite::detail::destroy_context(context); throw; }
     graphiteContext = context;
 }
 extern "C" void dsh_native_graphite_shutdown()
 {
     office_graphite::shutdown();
-    dsh_webgpu_destroy_context(graphiteContext);
+    dsh::graphite::detail::destroy_context(graphiteContext);
     graphiteContext = nullptr;
 }
 #else

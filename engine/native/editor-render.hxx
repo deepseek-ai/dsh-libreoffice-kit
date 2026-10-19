@@ -11,8 +11,8 @@ public:
         office_ganesh::Target ganeshTarget(int width, int height) const {
             return { dsh_frame_forwarding_surface_native(raster), dsh_frame_forwarding_surface_shared_handle(raster), width, height };
         }
-        DshWebGPUFrame* graphite = nullptr;
-        WGPUTexture texture() const { return graphite ? dsh_webgpu_texture(graphite) : nullptr; }
+        dsh::graphite::detail::InteropFrame* graphite = nullptr;
+        WGPUTexture texture() const { return graphite ? dsh::graphite::detail::texture(graphite) : nullptr; }
 #else
         WGPUTexture texture() const { return nullptr; }
 #endif
@@ -171,7 +171,7 @@ public:
     void discard(Frame* frame)
     {
 #ifdef SK_GRAPHITE
-        if (frame->graphite) dsh_webgpu_release_frame(frame->graphite);
+        if (frame->graphite) dsh::graphite::detail::release_frame(frame->graphite);
         else
 #endif
         dsh_frame_forwarding_discard(client, frame->raster);
@@ -260,7 +260,7 @@ public:
         frame->ganesh = !graphiteContext && std::strcmp(dsh_frame_forwarding_backend(), "ganesh") == 0;
         if (graphiteContext) {
             char error[512]{};
-            const auto result = dsh_webgpu_acquire(graphiteContext, client, width, height, &frame->graphite, error, sizeof(error));
+            const auto result = dsh::graphite::detail::acquire(graphiteContext, client, width, height, &frame->graphite, error, sizeof(error));
             if (result < 0) throw std::runtime_error(error);
             if (result == 0) return nullptr;
         } else
@@ -304,9 +304,9 @@ public:
 #ifdef SK_GRAPHITE
         if (surface->graphite) {
             char error[512]{};
-            if (!(latest ? dsh_webgpu_publish_latest : dsh_webgpu_publish)(surface->graphite, ++frameId, text.getStr(), error, sizeof(error)))
+            if (!(latest ? dsh::graphite::detail::publish_latest : dsh::graphite::detail::publish)(surface->graphite, ++frameId, text.getStr(), error, sizeof(error)))
                 throw std::runtime_error(error);
-            dsh_webgpu_release_frame(surface->graphite);
+            dsh::graphite::detail::release_frame(surface->graphite);
         } else
 #endif
         if ((!surface->ganesh && !dsh_frame_forwarding_write_bgra(surface->raster, pixels.data(), static_cast<size_t>(width) * 4))

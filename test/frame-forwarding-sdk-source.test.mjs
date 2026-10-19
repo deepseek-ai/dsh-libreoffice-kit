@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -56,7 +56,7 @@ test('staging rejects a compiled SDK from a different source recipe', () => {
   assert.doesNotThrow(() => verifyFrameForwardingSdkBuildSources(root, { sources }));
   assert.throws(() => verifyFrameForwardingSdkBuildSources(root, {}), /no SDK source hashes/);
   assert.throws(() => verifyFrameForwardingSdkBuildSources(root, { sources: {} }), /no SDK source hashes/);
-  assert.throws(() => verifyFrameForwardingSdkBuildSources(root, { sources: { ...sources, 'src/webgpu.cc': '0'.repeat(64) } }), /SDK source differs: src\/webgpu.cc/);
+  assert.throws(() => verifyFrameForwardingSdkBuildSources(root, { sources: { ...sources, 'src/graphite-interop.cc': '0'.repeat(64) } }), /SDK source differs: src\/graphite-interop.cc/);
   assert.throws(() => verifyFrameForwardingSdkBuildSources(root, { sources: { ...sources, 'foreign.cc': '0'.repeat(64) } }), /SDK source differs: foreign.cc/);
 });
 
@@ -103,7 +103,7 @@ test('packaged SDK recipes omit external cache and Python home paths without cha
   for (const home of ['/home/private-builder', 'C:\\Users\\private-builder']) {
     const slash = home.includes('\\') ? '\\' : '/';
     const path = value => home + slash + value.replaceAll('/', slash);
-    const receipt = { sources: { 'src/webgpu.cc': 'a'.repeat(64) }, artifacts: { 'lib/dawn.lib': 'b'.repeat(64) },
+    const receipt = { sources: { 'src/graphite-interop.cc': 'a'.repeat(64) }, artifacts: { 'lib/dawn.lib': 'b'.repeat(64) },
       configure: ['-S', path('sdk'), '-B', path('external-cache/win32-x64-clang'),
         `-DDSH_DAWN_SOURCE_DIR=${path('custom-dawn')}`, `-DCMAKE_INSTALL_PREFIX=${path('engine/dsh-webgpu')}`,
         `-DPython3_EXECUTABLE=${path('Python Tools/python.exe')}`, `-DDAWN_ABSEIL_DIR=${path('external-cache/dependencies/abseil')}`,
@@ -119,4 +119,19 @@ test('packaged SDK recipes omit external cache and Python home paths without cha
     assert.ok(result.configure.includes('-DCMAKE_CXX_COMPILER_TARGET=aarch64-pc-windows-msvc'));
     assert.equal(JSON.stringify(receipt), before, 'The private compilation receipt stays unchanged');
   }
+});
+
+test('Graphite interop ships as internal C++ source with only the frame-forwarding C header public', () => {
+  const sdk = join(root, 'packages/frame-forwarding');
+  const metadata = JSON.parse(readFileSync(join(sdk, 'sdk.json'), 'utf8'));
+  assert.equal(metadata.header, 'include/dsh_frame_forwarding.h');
+  assert.deepEqual(metadata.buildSources.filter(file => file.startsWith('include/')), ['include/dsh_frame_forwarding.h']);
+  for (const file of ['src/graphite-interop-internal.hxx', 'src/graphite-interop.cc']) {
+    assert.ok(metadata.buildSources.includes(file));
+    const source = readFileSync(join(sdk, file), 'utf8');
+    assert.match(source, /namespace dsh::graphite::detail/);
+    assert.doesNotMatch(source, /extern "C"|DshWebGPU|dsh_webgpu_/);
+  }
+  for (const file of ['include/dsh_webgpu.h', 'src/dsh_webgpu.h', 'src/webgpu.cc'])
+    assert.equal(existsSync(join(sdk, file)), false, file);
 });

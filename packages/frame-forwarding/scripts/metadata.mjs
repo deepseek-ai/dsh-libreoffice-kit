@@ -12,13 +12,13 @@ export const targets = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'win32-arm64'
  */
 export const capabilities = ['transferable-tx'];
 export const buildSources = [
-  'include/dsh_frame_forwarding.h', 'src/dsh_webgpu.h', 'src/node-producer.cc', 'src/producer-internal.h', 'src/transport.h', 'src/transport.cc', 'src/relay-transport.inc',
-  'src/producer.cc', 'src/receiver.cc', 'src/win-delay-load.cc', 'src/win-delay-load.LICENSE', 'src/webgpu.cc',
+  'include/dsh_frame_forwarding.h', 'src/graphite-interop-internal.hxx', 'src/node-producer.cc', 'src/producer-internal.h', 'src/transport.h', 'src/transport.cc', 'src/relay-transport.inc',
+  'src/producer.cc', 'src/receiver.cc', 'src/win-delay-load.cc', 'src/win-delay-load.LICENSE', 'src/graphite-interop.cc',
   'CMakeLists.txt', 'sdk.json', 'scripts/build.mjs', 'scripts/metadata.mjs', 'scripts/source-identity.mjs', 'scripts/build-webgpu.mjs', 'webgpu-dependencies.json',
 ];
 export const webgpuSources = ['CMakeLists.txt', 'sdk.json', 'scripts/metadata.mjs', 'webgpu-dependencies.json',
-  'scripts/build-webgpu.mjs', 'include/dsh_frame_forwarding.h', 'src/dsh_webgpu.h', 'src/producer.cc', 'src/producer-internal.h', 'src/transport.cc', 'src/transport.h',
-  'src/relay-transport.inc', 'src/webgpu.cc'];
+  'scripts/build-webgpu.mjs', 'include/dsh_frame_forwarding.h', 'src/graphite-interop-internal.hxx', 'src/producer.cc', 'src/producer-internal.h', 'src/transport.cc', 'src/transport.h',
+  'src/relay-transport.inc', 'src/graphite-interop.cc'];
 export const presentationFiles = ['browser/index', 'browser/types', 'browser/painters', 'browser/display',
   'electron/index', 'electron/adapter', 'electron/transfer', 'electron/preload']
   .flatMap(file => [`lib/${file}.js`, `lib/${file}.d.ts`]);
