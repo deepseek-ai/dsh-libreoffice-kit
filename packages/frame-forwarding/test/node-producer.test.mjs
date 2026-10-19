@@ -427,14 +427,3 @@ test('CPU upload arguments are checked before native buffer access', options, as
   await surface.submit(1, '{}');
   assert.equal((await s.received.next('frame')).frameId, 1);
 });
-
-test('CPU producers reject engine operations without invalidating their acquired surface', options, async t => {
-  const s = session(t);
-  await s.producer.ready;
-  const surface = await s.producer.acquire(64, 64);
-  await assert.rejects(async () => surface.render(), /engine/i);
-  await assert.rejects(async () => s.producer.start({ width: 64, height: 64, generation: 1, frameIntervalMs: 16 }), /engine/i);
-  await surface.writeBgra(Buffer.alloc(16384, 255), 256);
-  await surface.submit(1, '{}');
-  assert.equal((await s.received.next('frame')).frameId, 1);
-});

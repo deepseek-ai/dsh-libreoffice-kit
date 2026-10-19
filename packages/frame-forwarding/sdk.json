@@ -24,8 +24,6 @@
   },
   "buildSources": [
     "include/dsh_frame_forwarding.h",
-    "include/dsh_frame_forwarding_engine.h",
-    "include/dsh_frame_forwarding_node.h",
     "include/dsh_webgpu.h",
     "src/node-producer.cc",
     "src/producer-internal.h",

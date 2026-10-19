@@ -23,12 +23,11 @@ test('a C consumer links the static SDK and closes after a bidirectional exchang
   const source = join(temporary, 'consumer.c'), object = join(temporary, 'consumer.obj');
   const executable = join(temporary, process.platform === 'win32' ? 'consumer.exe' : 'consumer');
   await writeFile(source, `#include "dsh_frame_forwarding.h"
-#include "dsh_frame_forwarding_engine.h"
 #include <string.h>
 int main(int argc, char** argv) {
   char error[256] = {0};
   dsh_frame_forwarding_connect_options options = {0}; options.timeout_ms = 10000;
-  if (argc != 2 || sizeof(dsh_frame_forwarding_engine_v2) <= sizeof(dsh_frame_forwarding_engine_v1)) return 2;
+  if (argc != 2) return 2;
   dsh_frame_forwarding_client* client = dsh_frame_forwarding_connect_with_options(argv[1], &options, error, sizeof(error));
   if (!client) return 3;
   int result = 4;

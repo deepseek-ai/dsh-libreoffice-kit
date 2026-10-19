@@ -93,7 +93,7 @@ export function verifyPackedInstall(directory, options = {}) {
       frameForwarding.officeEnginesInstalled = 0;
       if (options.frameForwardingLifecycle) {
         const sdkRoot = join(root, 'packages/frame-forwarding');
-        const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'stream-engine', 'relay-credit', 'keyed-producer', 'installed-presentation'];
+        const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'relay-credit', 'keyed-producer', 'installed-presentation'];
         run(process.execPath, ['--test', '--test-concurrency=1', ...tests.map(name => `test/${name}.test.mjs`)], {
           cwd: sdkRoot, timeout: 900_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
             DSH_FRAME_FORWARDING_PACKAGE_ROOT: join(installedKit, 'frame-forwarding') },

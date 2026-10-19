@@ -68,7 +68,7 @@ void* dsh_frame_forwarding_device(dsh_frame_forwarding_client* client);
 /** Borrow the acquired Windows surface's IDXGIKeyedMutex, or NULL on macOS.
  * acquire itself never locks. External writers acquire key 0 before issuing GPU
  * commands and release key 0 before submit/discard, without waiting for completion.
- * SDK write_bgra and engine render own this lock; do not lock around those calls.
+ * SDK write_bgra owns this lock; do not lock around that call.
  * Do not release the borrowed COM reference. AcquireSync may block the CPU.
  */
 void* dsh_frame_forwarding_surface_keyed_mutex(dsh_frame_forwarding_surface* surface);

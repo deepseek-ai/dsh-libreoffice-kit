@@ -17,7 +17,7 @@ else()
   message(FATAL_ERROR "DSH frame forwarding requires macOS or Windows")
 endif()
 install(TARGETS dsh_frame_forwarding_sdk ARCHIVE DESTINATION lib)
-install(FILES include/dsh_frame_forwarding.h include/dsh_frame_forwarding_engine.h include/dsh_frame_forwarding_node.h DESTINATION include)
+install(FILES include/dsh_frame_forwarding.h DESTINATION include)
 
 option(DSH_FRAME_FORWARDING_WEBGPU "Build the native WebGPU producer adapter" OFF)
 if(DSH_FRAME_FORWARDING_WEBGPU)

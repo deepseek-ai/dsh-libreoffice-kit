@@ -68,8 +68,6 @@ export function createReceiver(options: {
 /** Identify the GPU owning a borrowed native texture handle; null means unavailable. */
 export function getAdapter(handle: Buffer): FrameForwardingAdapterId | null;
 
-/** Opaque engine descriptor exported by a Node addon with dsh_frame_forwarding_export_engine(). */
-export interface FrameForwardingEngine { readonly __frameForwardingEngine: unique symbol }
 /** Native worker notifications delivered serially on the creating JavaScript thread. */
 export type FrameForwardingProducerEvent = { type: 'message' | 'error'; text: string } | { type: 'closed' };
 /** An acquired surface remains owned until submit, discard, or producer close; GC never releases it. */
@@ -83,11 +81,6 @@ export interface FrameForwardingProducerSurface {
    * @returns Resolves when input bytes are copied and may be reused; Windows GPU completion is asynchronous. Failure may close the producer.
    */
   writeBgra(pixels: Buffer, stride: number): Promise<void>;
-  /**
-   * Invoke the configured native engine on this acquired texture, without the streaming prepare callback.
-   * @returns Resolves after Windows commands are queued and keyed access released, or macOS GPU writes complete. A missing engine rejects without consuming the surface.
-   */
-  render(): Promise<void>;
   /**
    * Transfer the frame to the receiver; a successful call consumes this lease.
    * @param frameId Positive safe integer, unique among outstanding frames.
@@ -117,26 +110,15 @@ export interface FrameForwardingProducerOptions {
   maxPendingOperations: number;
   /** Positive connection, queue/acquisition, and GPU-wait deadline in milliseconds. */
   operationTimeoutMs: number;
-  /** Retained through native teardown; callbacks share one native worker and must honor cancellation. */
-  engine?: FrameForwardingEngine;
-}
-/** Native continuous rendering avoids per-frame JavaScript work and obeys receiver credits. */
-export interface FrameForwardingProducerStreamOptions {
-  width: number;
-  height: number;
-  /** Viewport generation written into each frame's metadata. */
-  generation: number;
-  /** Target frame interval in milliseconds, at least 1; fractions such as 1000 / 60 are accepted. Rendering time is included, and elapsed deadlines are skipped without catch-up bursts. */
-  frameIntervalMs: number;
 }
 /** Producer backed by the C SDK, with explicit asynchronous teardown. */
 export interface FrameForwardingProducer {
   /**
-   * Resolves after engine creation and the receiver's ready, which waits while a previous producer of the channel
+   * Resolves after the receiver's ready, which waits while a previous producer of the channel
    * drains; rejects with a message starting "channel-busy" while another producer holds the channel. Queued operations may precede it.
    */
   readonly ready: Promise<void>;
-  /** Resolves after worker exit, C client close, engine destruction, and pending operation settlement. */
+  /** Resolves after worker exit, C client close, and pending operation settlement. */
   readonly closed: Promise<void>;
   /**
    * Wait for native allocation credit without blocking the worker. Discard remains admissible at queue capacity.
@@ -152,30 +134,15 @@ export interface FrameForwardingProducer {
    */
   send(json: string): Promise<void>;
   /**
-   * Start or resize native rendering and force its first frame; no acquired manual surface or pending acquisition may remain. ABI v2 engines skip unchanged frames before acquisition.
-   * @param options Dimensions, viewport generation, and explicit pacing.
-   * @returns Resolves when the worker applies the stream settings, before the first frame displays.
-   */
-  start(options: FrameForwardingProducerStreamOptions): Promise<void>;
-  /**
-   * Apply a batch of engine state before subsequent frames on the same native worker and make the next change check immediately eligible.
-   * @param json Engine-specific JSON of at most 16383 UTF-8 bytes with no NUL.
-   * @param inputSequence Nondecreasing safe integer echoed in subsequent frame metadata.
-   * @returns Resolves after the engine applies the update.
-   */
-  update(json: string, inputSequence: number): Promise<void>;
-  /** @returns Resolves once streaming stops; receiver-owned frames retain their credits until released. */
-  stop(): Promise<void>;
-  /**
    * Close this producer's connection: no further operation is sent, unsubmitted frames are dropped, and the receiver
    * drains the frames it holds before a successor with the same TX credential becomes ready.
-   * @returns Idempotent closed promise after interrupting connect/poll and cancellable engine waits.
+   * @returns Idempotent closed promise after interrupting connect, poll, and acquisition waits.
    */
   close(): Promise<void>;
 }
 /**
  * Create a C-SDK producer worker without blocking the JavaScript event loop.
- * @param options Endpoint, explicit limits, and optional native engine descriptor.
+ * @param options TX credential and explicit limits.
  * @param onEvent Message/error/closed listener; listener exceptions are contained so teardown can complete.
  * @returns A producer requiring explicit close; its native worker keeps the process alive.
  */

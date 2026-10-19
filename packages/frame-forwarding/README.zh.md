@@ -28,21 +28,13 @@ shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等�
 
 ## Node/TypeScript 生产者
 
-在所属 Node 进程中，从 `@deepseek-ai/libreoffice-kit/frame-forwarding` 导入 `createProducer`。传入通道的 `tx`、`maxPendingOperations`、`operationTimeoutMs` 及可选原生引擎描述符。`ready` 在通道的 ready 到达后完成，前一个生产者排空期间会等待；另一生产者在线时以 `channel-busy` 开头的消息拒绝，等待受 `operationTimeoutMs` 限制。在所属插件的销毁流程中注册显式 `close()`：它停止新操作、丢弃未提交的表面并断开连接，完成即表示本地发送端已关闭。后继的 `ready` 标志交接完成。[TypeScript API](index.d.ts) 定义操作和资源所有权。
+在所属 Node 进程中，从 `@deepseek-ai/libreoffice-kit/frame-forwarding` 导入 `createProducer`。传入通道的 `tx`、`maxPendingOperations` 和 `operationTimeoutMs`。`ready` 在通道的 ready 到达后完成，前一个生产者排空期间会等待；另一生产者在线时以 `channel-busy` 开头的消息拒绝，等待受 `operationTimeoutMs` 限制。在所属插件的销毁流程中注册显式 `close()`：它停止新操作、丢弃未提交的表面并断开连接，完成即表示本地发送端已关闭。后继的 `ready` 标志交接完成。[TypeScript API](index.d.ts) 定义操作和资源所有权。
 
-专用原生工作线程串行执行连接、上传、引擎回调、锁等待及提交。独立轮询线程收到信用和控制事件后唤醒它；表面获取不使用定时器轮询。就绪前可以将操作入队；超出额度的普通操作被拒绝，包括控制消息。每个持有的租约均预留一个 discard 队列位置，因此队列满时仍可归还表面。等待额度的获取操作不会阻塞工作线程执行。获取超时仅拒绝该请求，不关闭生产者。传输故障或无法确认 GPU 完成的错误会关闭连接。`closed` 在排队操作全部完成，且工作线程、客户端和引擎销毁后解决。事件监听器异常被隔离；监听器自行负责诊断。Worker 终止通过异步原生清理处理。 设置 `DSH_FRAME_FORWARDING_DIAGNOSTICS=1` 可将已隔离的生产者回调异常报告到 stderr。
+专用原生工作线程串行执行连接、上传、锁等待及提交。独立轮询线程收到信用和控制事件后唤醒它；表面获取不使用定时器轮询。就绪前可以将操作入队；超出额度的普通操作被拒绝，包括控制消息。每个持有的租约均预留一个 discard 队列位置，因此队列满时仍可归还表面。等待额度的获取操作不会阻塞工作线程执行。获取超时仅拒绝该请求，不关闭生产者。传输故障或无法确认 GPU 完成的错误会关闭连接。`closed` 在排队操作全部完成，且工作线程和客户端销毁后解决。事件监听器异常被隔离；监听器自行负责诊断。Worker 终止通过异步原生清理处理。 设置 `DSH_FRAME_FORWARDING_DIAGNOSTICS=1` 可将已隔离的生产者回调异常报告到 stderr。
 
-`acquire(width, height)` 返回显式表面租约。等待 `writeBgra(buffer, stride)` 或 `render()`，再调用 `submit(frameId, metadata)` 或 `discard()`；表面的 `close()` 等同于 discard。忙碌或已消费的表面拒绝复用。垃圾回收不会归还帧额度。提交消耗租约，但底层纹理仍须等待接收端释放该帧后才可复用。
+`acquire(width, height)` 返回显式表面租约。等待 `writeBgra(buffer, stride)`，再调用 `submit(frameId, metadata)` 或 `discard()`；表面的 `close()` 等同于 discard。忙碌或已消费的表面拒绝复用。垃圾回收不会归还帧额度。提交消耗租约，但底层纹理仍须等待接收端释放该帧后才可复用。
 
 CPU 上传借用非共享的 Node Buffer，直到返回的 promise 完成。在此期间，调用者不得修改 Buffer、分离其底层 ArrayBuffer 或转移所有权。行跨度可以大于紧密排列的行宽。绑定层持有 Buffer，省去绑定层的中间复制；C SDK 仍需复制或上传像素。CPU 上传不属于 GPU 零拷贝。
-
-持续 GPU 渲染需要提供由另一 Node addon 通过 [dsh_frame_forwarding_node.h](include/dsh_frame_forwarding_node.h) 导出的引擎。[引擎回调](include/dsh_frame_forwarding_engine.h) 在生产者工作线程上串行运行，描述符保留至引擎销毁。`render` 借用已获取的原生纹理，并在返回前释放导入对象。Windows 回调在所提供设备的即时上下文上排队命令，由 SDK 持有 key 0；回调不得重复获取该锁。macOS 回调在返回前完成 GPU 工作。两者都须遵守取消回调。第三方回调必须及时返回；SDK 无法抢占任意引擎代码。引擎创建、更新和销毁不得调用 JavaScript。
-
-`start({ width, height, generation, frameIntervalMs })` 在原生代码中持续渲染；`update(json, inputSequence)` 批量更新引擎状态，`stop()` 停止新帧。帧间隔包含渲染耗时，支持 `1000 / 60` 等小数；已过的截止时刻会被跳过，不会突发补帧。启动前必须释放手动租约。帧元数据包含请求 ID、视口代次、修订号和最新应用的输入序列。
-
-引擎 ABI v2 在获取表面前增加 `prepare`：有变化返回 1，无变化返回 0，失败返回 -1。无变化的帧不获取、不提交，也不消耗信用。已声明的变化在等待信用期间保持待处理；准备工作继续按流的节奏执行，新更新也可以替换信用到达后要绘制的状态。启动和调整尺寸强制生成一帧，更新会让下一次变化检查立即具备执行条件。ABI v1 保持持续渲染；Node 手动调用方通过不获取、不提交来跳过一帧。手动 `surface.render()` 不调用 `prepare`。
-
-同卡时，显示可以沿用 C 生产者的原生路径，不逐帧执行 JavaScript 或像素读回。端到端性能仍取决于引擎工作量、回调、节奏、GPU 选择及 CPU 复制。实际显示帧间隔、跳过的修订、输入到观测帧延迟和内存需分别测量；到达吞吐不等于显示 FPS。两种语言使用相同的接收端自动传输策略。
 
 ## C/C++ 生产者
 
@@ -52,7 +44,7 @@ CPU 上传借用非共享的 Node Buffer，直到返回的 promise 完成。在�
 
 首次获取表面时返回空值，等待接收端授予分配额度。轮询后在所属应用适合的时机重试，不得忙等。分配请求进入共享 FIFO 预算队列。额度同时覆盖闲置池和显示中的帧。其他获取空值表示额度不足；终止性分配错误由轮询返回 `kind = -1` 和说明文本。轮询返回负数时停止处理，并在关闭前保留诊断信息。消费者必须限制操作总时长，超时后断开连接。
 
-纹理采用左上原点、sRGB、BGRA8 预乘像素。Windows 表面带有使用 key 0 的 keyed mutex。获取租约不加锁：SDK CPU 上传和引擎回调持有写锁；外部 GPU 写入方通过 `dsh_frame_forwarding_surface_keyed_mutex` 或导入 API 自行持锁。写入方将命令排队后释放 key 0，并在提交或归还前释放导入对象和视图。CPU 上传在返回前复制输入，不等待 GPU 完成；`dsh_frame_forwarding_write_bgra_with_timeout` 限制锁获取时间。`AcquireSync` 可能阻塞 CPU。macOS 写入方必须在提交或归还前完成 GPU 工作。复用表面需要重新获取租约，Windows 上还必须取得写锁。GPU 访问释放失败时，应关闭连接，不得复用表面。
+纹理采用左上原点、sRGB、BGRA8 预乘像素。Windows 表面带有使用 key 0 的 keyed mutex。获取租约不加锁：SDK CPU 上传持有写锁；外部 GPU 写入方通过 `dsh_frame_forwarding_surface_keyed_mutex` 或导入 API 自行持锁。写入方将命令排队后释放 key 0，并在提交或归还前释放导入对象和视图。CPU 上传在返回前复制输入，不等待 GPU 完成；`dsh_frame_forwarding_write_bgra_with_timeout` 限制锁获取时间。`AcquireSync` 可能阻塞 CPU。macOS 写入方必须在提交或归还前完成 GPU 工作。复用表面需要重新获取租约，Windows 上还必须取得写锁。GPU 访问释放失败时，应关闭连接，不得复用表面。
 
 帧 ID 必须是 1 到 9007199254740991 之间的整数，且在尚未释放的提交中唯一。`dsh_frame_forwarding_submit` 提交成功返回 1，失败返回 0。提交失败后，有效的获取仍归调用方所有，可在满足相同 GPU 完成要求后重试或归还。
 
@@ -84,4 +76,4 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_frame_forw
 
 浏览器绘制器、display、Electron 适配器探测及通用纹理所有权测试源自 DeepSeek Harness 提交 `21261bee8b9a820c62c9e42cade3ff644b747a29` 的 `packages/client/frame-forwarding` 与 `apps/desktop`。单元测试随实现维护；DSH 保留产品集成测试。
 
-MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 1 及引擎 ABI 版本 1、2 保持不变；`sdk.json`、`receipt.json` 与各预构建清单的 `capabilities` 字段记录 `transferable-tx`，用以区分当前构建与早期协议 1 构建。
+MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 1 保持不变；`sdk.json`、`receipt.json` 与各预构建清单的 `capabilities` 字段记录 `transferable-tx`，用以区分当前构建与早期协议 1 构建。

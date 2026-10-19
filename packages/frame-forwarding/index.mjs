@@ -37,17 +37,17 @@ export function getAdapter(handle) {
   return loadBinding().getAdapter(handle) || null;
 }
 
-/** Create a producer whose transport and engine callbacks run on one native thread. */
-export function createProducer({ tx, maxPendingOperations, operationTimeoutMs, engine }, onEvent) {
+/** Create a producer whose transport and surface operations run on one native thread. */
+export function createProducer({ tx, maxPendingOperations, operationTimeoutMs }, onEvent) {
   const api = loadBinding();
-  const { native, ready, closed } = api.createProducer(tx, maxPendingOperations, operationTimeoutMs, engine, onEvent);
+  const { native, ready, closed } = api.createProducer(tx, maxPendingOperations, operationTimeoutMs, onEvent);
   const command = (kind, ...args) => api.producerCommand(native, kind, ...args);
   return Object.freeze({
     ready,
     closed,
     async acquire(width, height) {
       const surface = await command(0, width, height);
-      const discard = async () => command(4, surface);
+      const discard = async () => command(3, surface);
       return Object.freeze({
         width, height,
         async writeBgra(pixels, stride) {
@@ -56,19 +56,13 @@ export function createProducer({ tx, maxPendingOperations, operationTimeoutMs, e
           }
           await command(1, surface, pixels, stride);
         },
-        async render() { await command(2, surface); },
-        async submit(frameId, metadata) { await command(3, surface, frameId, metadata); },
-        async submitLatest(frameId, metadata) { await command(9, surface, frameId, metadata); },
+        async submit(frameId, metadata) { await command(2, surface, frameId, metadata); },
+        async submitLatest(frameId, metadata) { await command(5, surface, frameId, metadata); },
         discard,
         close: discard,
       });
     },
-    async send(json) { await command(5, json); },
-    async start({ width, height, generation, frameIntervalMs }) {
-      await command(6, width, height, generation, frameIntervalMs);
-    },
-    async update(json, inputSequence) { await command(7, json, inputSequence); },
-    async stop() { await command(8); },
+    async send(json) { await command(4, json); },
     close() { api.closeProducer(native); return closed; },
   });
 }

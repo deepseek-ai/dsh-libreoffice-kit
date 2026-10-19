@@ -69,8 +69,6 @@
     "frame-forwarding/README.md",
     "frame-forwarding/README.zh.md",
     "frame-forwarding/include/dsh_frame_forwarding.h",
-    "frame-forwarding/include/dsh_frame_forwarding_engine.h",
-    "frame-forwarding/include/dsh_frame_forwarding_node.h",
     "frame-forwarding/include/dsh_webgpu.h",
     "frame-forwarding/src/node-producer.cc",
     "frame-forwarding/src/producer-internal.h",
