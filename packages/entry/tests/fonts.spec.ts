@@ -59,6 +59,24 @@ it('common text families choose matching CJK text faces before handwriting', () 
   ] as const) expect(matchFonts(faces, family).fonts.map(face => face.family), family).toEqual(expected)
 })
 
+it('mixed text and mathematical symbols retain a text family as the missing-family substitute', () => {
+  withTemporaryDirectory((root) => {
+    const faces = ([['Arial', 'Web汉0123'], ['Symbol', '∑']] as const).map(([family, characters]) => {
+      const path = join(root, `${family}.ttf`)
+      writeFileSync(path, 'font')
+      return fontFace(family, characters, { path, ...fontFileIdentity(statSync(path, { bigint: true })) })
+    })
+    const options = resolveOptions({ fontFallbacks: [['sans-serif', 'Arial'], ['symbol', 'Symbol']] })
+    const document = { families: new Map([['missingtitle', 'Missing Title']]),
+      codePoints: Array.from('Web汉0123∑', character => character.codePointAt(0) ?? 0) }
+    const loader = createFontLoader(options, document, name => name, faces)
+    preloadFonts(loader, options, document, true)
+    expect(loader.substitutions).toEqual([{ family: 'Missing Title', substitute: 'Arial' }])
+    expect(matchFonts(faces, 'Missing Title', { fontFallbacks: options.fontFallbacks }, { codePoints: [0x2211] }).fonts[0]?.family).toBe('Symbol')
+    expect(matchFonts(faces, 'Symbol', { fontFallbacks: options.fontFallbacks }, { codePoints: document.codePoints }).fonts[0]?.family).toBe('Symbol')
+  })
+})
+
 it('explicit installed families precede substitutions, including handwriting', () => {
   const faces = [fontFace('Arial', 'A汉'), fontFace('Carlito', 'A汉'), fontFace('Calibri', 'A汉'), fontFace('Hannotate SC', 'A汉')]
   for (const family of ['Calibri', 'Hannotate SC']) {
