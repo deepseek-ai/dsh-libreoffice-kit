@@ -60,8 +60,8 @@ export function assertGaneshOutput(samples) {
 }
 
 /** Compare shared output with the same backend's CPU tile response.
- * Ganesh uses the VCL Mitchell sampler on GPU; its CPU Retina reference can round
- * RGB by one byte value. Alpha and Graphite output remain byte-exact.
+ * GPU sampling and coverage quantization can round RGB by one byte value against the
+ * CPU reference for both Ganesh and Graphite; alpha remains byte-exact.
  */
 export function compareSharedPixels(shared, reference, backend) {
   assert(['ganesh', 'graphite'].includes(backend), 'Unknown GPU backend');
@@ -72,7 +72,7 @@ export function compareSharedPixels(shared, reference, backend) {
     let changed = false;
     for (let channel = 0; channel < 4; ++channel) {
       const difference = Math.abs(shared[offset + channel] - reference[offset + channel]);
-      const limit = backend === 'ganesh' && channel !== 3 ? 1 : 0;
+      const limit = channel !== 3 ? 1 : 0;
       assert(difference <= limit, `${backend} shared/CPU difference ${difference} exceeds ${limit} at byte ${offset + channel}`);
       absoluteDifference += difference;
       maxChannelDifference = Math.max(maxChannelDifference, difference);

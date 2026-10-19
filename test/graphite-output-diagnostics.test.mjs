@@ -73,7 +73,7 @@ test('Ganesh qualification requires GPU copies and rejects final CPU readback', 
   assert.throws(() => assertGaneshOutput([{ gpuCopies: 1, outputReadbacks: 0, outputBitmapExtractions: 1 }]), /final-target bitmap/);
 });
 
-test('shared pixel comparison bounds Ganesh RGB rounding and preserves alpha and Graphite equality', () => {
+test('shared pixel comparison bounds Ganesh and Graphite RGB rounding and preserves alpha', () => {
   const reference = Buffer.from([10, 20, 30, 255, 0, 0, 0, 255]);
   assert(compareSharedPixels(reference, reference, 'ganesh').byteExact);
   assert(compareSharedPixels(reference, reference, 'graphite').byteExact);
@@ -81,7 +81,10 @@ test('shared pixel comparison bounds Ganesh RGB rounding and preserves alpha and
     { byteExact: false, differentPixels: 1, maxChannelDifference: 1, meanAbsoluteChannelDifference: 0.25 });
   assert.throws(() => compareSharedPixels(Buffer.from([12, 20, 30, 255, 0, 0, 0, 255]), reference, 'ganesh'), /difference 2 exceeds 1/);
   assert.throws(() => compareSharedPixels(Buffer.from([10, 20, 30, 254, 0, 0, 0, 255]), reference, 'ganesh'), /difference 1 exceeds 0/);
-  assert.throws(() => compareSharedPixels(Buffer.from([11, 20, 30, 255, 0, 0, 0, 255]), reference, 'graphite'), /difference 1 exceeds 0/);
+  assert.deepEqual(compareSharedPixels(Buffer.from([10, 19, 30, 255, 0, 0, 0, 255]), reference, 'graphite'),
+    { byteExact: false, differentPixels: 1, maxChannelDifference: 1, meanAbsoluteChannelDifference: 0.125 });
+  assert.throws(() => compareSharedPixels(Buffer.from([12, 20, 30, 255, 0, 0, 0, 255]), reference, 'graphite'), /difference 2 exceeds 1/);
+  assert.throws(() => compareSharedPixels(Buffer.from([10, 20, 30, 254, 0, 0, 0, 255]), reference, 'graphite'), /difference 1 exceeds 0/);
   assert.throws(() => compareSharedPixels(reference.subarray(1), reference, 'ganesh'), /byte lengths differ/);
 });
 

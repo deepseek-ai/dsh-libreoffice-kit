@@ -103,6 +103,12 @@ for (const [kind, ext] of fixtures.filter(([kind]) => !selectedCase || kind === 
         else
             events.push(event); });
         await transport.request({ op: 'attachSurfaceTransport', tx: receiver.tx, timeoutMs: 5000 });
+        // The engine reply and receiver callback arrive on independent IPC queues.
+        const connectDeadline = Date.now() + 10000;
+        while (!events.some(e => e.type === 'connected')) {
+            if (Date.now() > connectDeadline) throw new Error('receiver connection deadline');
+            await new Promise(r => setTimeout(r, 10));
+        }
         const connected = events.find(e => e.type === 'connected');
         assert.equal(connected?.pid, transport.processId);
         receiver.send(connected.connectionId, JSON.stringify({ type: 'viewport', requestId: 'viewport', viewport: { version: 1, width: 960, height: 640, deviceScaleFactor: 1, visible: true } }));
