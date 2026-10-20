@@ -329,7 +329,12 @@ int dsh_frame_forwarding_submit_latest(dsh_frame_forwarding_client* client, dsh_
 int dsh_frame_forwarding_trim(dsh_frame_forwarding_client* client) {
   if (!client || client->stopped) return 0;
   std::lock_guard<std::mutex> lock(client->pool_mutex);
-  if (release_idle(client)) return 1;
+  const bool sent = release_idle(client);
+#if defined(_WIN32)
+  // D3D11 destroys a released texture only when its context next flushes, which an idle producer would not do.
+  client->context->Flush();
+#endif
+  if (sent) return 1;
   client->error = "Frame-forwarding allocation channel closed"; return 0;
 }
 void dsh_frame_forwarding_discard(dsh_frame_forwarding_client* client, dsh_frame_forwarding_surface* surface) {

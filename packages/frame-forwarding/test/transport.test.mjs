@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { packageRoot } from './sdk-fixture.mjs';
 import { createBudget, createReceiver, getAdapter } from './sdk-fixture.mjs';
-import { displayAdapter, readSharedFrame } from './gpu-fixture.mjs';
+import { displayAdapter, otherAdapter, readSharedFrame } from './gpu-fixture.mjs';
 const allocationBytes = 16384;
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), 'kit-render-transport-'));
@@ -276,6 +276,25 @@ test('trimming returns idle producer allocations to the shared budget without di
   assert.equal(a.queued.some(event => event.type === 'disconnected'), false);
   a.receiver.send(1, 'exit'); await pa.done;
 });
+
+for (const path of ['shared texture', 'relay']) {
+  const skip = process.platform !== 'win32' || (path === 'relay' && !otherAdapter);
+  test(`trimming frees the idle textures through the ${path} path, which D3D11 otherwise keeps until the next flush`, { timeout: 10000, skip }, async t => {
+    // A display adapter other than the producer's selects the relay, whose readback imports the producer's texture
+    // and whose budget also holds the relay copies of each source.
+    const relay = { displayAdapter: otherAdapter, maxBytes: 4 * allocationBytes, budget: createBudget(4 * allocationBytes) };
+    const s = channel(t, path === 'relay' ? relay : {}); const p = producer(t, s.receiver.tx);
+    const usage = async () => { s.receiver.send(1, 'usage'); return JSON.parse((await s.next('message')).text).usage; };
+    const frame = await s.next('frame');
+    s.receiver.release(frame.deliveryId); s.receiver.send(1, 'ack'); await s.next('message');
+    const held = await usage();
+    s.receiver.send(1, 'trim'); await s.next('message');
+    let freed = await usage();
+    for (let attempt = 0; attempt < 20 && freed >= held; ++attempt) { await delay(100); freed = await usage(); }
+    assert.ok(freed < held, `the producer still uses ${held} bytes of video memory after trimming`);
+    s.receiver.send(1, 'exit'); await p.done;
+  });
+}
 
 test('idle producer allocations consume shared budget until disconnect', { timeout: 10000 }, async t => {
   const budget = createBudget(allocationBytes);

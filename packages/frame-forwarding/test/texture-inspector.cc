@@ -119,6 +119,17 @@ int main(int argc, char** argv) {
         throw std::runtime_error("Cannot write inspected pixels");
       return 0;
     } else if (argc != 2) return 2;
+    if (std::strcmp(argv[1], "adapters") == 0) {
+      // Every hardware adapter, one per line.
+      ComPtr<IDXGIFactory1> factory; ComPtr<IDXGIAdapter1> candidate;
+      check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+      for (UINT index = 0; factory->EnumAdapters1(index, &candidate) != DXGI_ERROR_NOT_FOUND; ++index) {
+        DXGI_ADAPTER_DESC1 description{}; check(candidate->GetDesc1(&description));
+        if (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
+        std::cout << std::hex << static_cast<uint32_t>(description.AdapterLuid.HighPart) << ':' << description.AdapterLuid.LowPart << '\n';
+      }
+      return 0;
+    }
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE,

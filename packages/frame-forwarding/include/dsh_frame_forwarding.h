@@ -105,7 +105,9 @@ int dsh_frame_forwarding_submit_latest(dsh_frame_forwarding_client* client, dsh_
 /** Return every idle surface to the receiver's byte budget: available surfaces, the queued submit_latest frame,
  * granted allocations not yet created, and pending allocation requests. Acquired and submitted surfaces stay. A later
  * acquire requests allocations again. Call it when the view stops displaying frames, for example after applying an
- * invisible viewport. Return 1 when every deallocation was sent; 0 for a closed client, and then poll reports the error.
+ * invisible viewport. On Windows it flushes the D3D11 immediate context of the producer's device so the released
+ * textures are destroyed; call it on the thread that uses that context. Return 1 when every deallocation was sent; 0
+ * for a closed client, and then poll reports the error.
  */
 int dsh_frame_forwarding_trim(dsh_frame_forwarding_client* client);
 /** Return an acquired, unsubmitted surface under the same GPU ownership rules as
