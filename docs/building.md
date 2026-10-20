@@ -119,8 +119,8 @@ never replaced, collect every host receipt before dispatching it: a later receip
 npm records provenance only for a public repository built on a GitHub-hosted runner, and
 only when `repository.url` names that repository; every package manifest names the mirror.
 A mirror publication therefore carries provenance, and a publication from this internal
-repository runs with `--provenance=false`. Each Kit package on npm has two trusted
-publishers, one per repository, both naming workflow `libreoffice-kit-publish-npm.yml` and
+repository runs with `--provenance=false`. Each Kit package needs a trusted publisher
+for the dispatching repository, naming workflow `libreoffice-kit-publish-npm.yml` and
 environment `npm-publish`. Only `npm stage publish` permission is required; direct publication and dist-tag management permissions are not required. A newly added trusted
 publisher expires unless its first publication succeeds within two days.
 
