@@ -194,10 +194,13 @@ export function validateDistTag(version, tag) {
  * version is preflighted before the first upload, so a conflict late in the
  * sequence writes nothing; a rerun after a partial failure skips the versions
  * that already carry the validated bytes. With `provenance`, npm must attach a
- * provenance attestation to each upload or reject it.
+ * provenance attestation to each upload or reject it. With `stage`, uploads await
+ * maintainer approval; `onStaged` persists each receipt before the next upload.
+ * A partial staging failure requires reviewing saved stage IDs before retrying.
  */
-export async function publishNpmPackages(publication, { tag, provenance, run = npm, download = downloadRegistryArchive, sleep = delay, log = console.log } = {}) {
+export async function publishNpmPackages(publication, { tag, provenance, stage = false, onStaged, run = npm, download = downloadRegistryArchive, sleep = delay, log = console.log } = {}) {
   assert(typeof provenance === 'boolean', 'npm publication requires an explicit provenance choice');
+  assert(typeof stage === 'boolean', 'npm staging requires an explicit boolean');
   validateDistTag(publication.version, tag);
   const states = [];
   for (const record of publication.packages) {
@@ -214,19 +217,30 @@ export async function publishNpmPackages(publication, { tag, provenance, run = n
       continue;
     }
     if (published.length > 0) await sleep(spacingMs);
-    const result = run(['publish', record.path, '--ignore-scripts', '--access', 'public', '--tag', tag,
+    const result = run([...(stage ? ['stage'] : []), 'publish', record.path, '--ignore-scripts', '--access', 'public', '--tag', tag,
       '--registry', npmRegistry, `--provenance=${provenance}`, '--json']);
     assert(result.status === 0,
-      `npm publish did not confirm success for ${record.name}@${record.version} (${errorCode(result)}); `
-      + 'rerunning the workflow skips versions that already carry these bytes; registry details redacted');
+      `npm ${stage ? 'stage publish' : 'publish'} did not confirm success for ${record.name}@${record.version} (${errorCode(result)}); `
+      + (stage ? 'inspect staged receipts before retrying; registry details redacted'
+        : 'rerunning the workflow skips versions that already carry these bytes; registry details redacted'));
     let receipt;
     try { receipt = JSON.parse(result.stdout)?.[record.name]; } catch { /* Never echo npm output containing untrusted metadata. */ }
     assert(receipt?.name === record.name && receipt?.version === record.version && receipt?.integrity === record.integrity,
       `npm publish reported success for ${record.name}@${record.version} without a receipt for the validated bytes; inspect the registry before retrying`);
-    published.push({ name: record.name, version: record.version, integrity: record.integrity });
-    log(`npm publish: ${record.name}@${record.version} published ${provenance ? 'with' : 'without'} provenance under the ${tag} dist-tag`);
+    if (stage) {
+      assert(typeof receipt.stageId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(receipt.stageId),
+        `npm staging returned no valid stage ID for ${record.name}@${record.version}; inspect npm before retrying`);
+      const staged = { name: record.name, version: record.version, integrity: record.integrity, stageId: receipt.stageId };
+      log(`npm stage publish: ${record.name}@${record.version} awaits approval with stage ID ${receipt.stageId}`);
+      await onStaged?.(staged);
+      published.push(staged);
+    } else {
+      published.push({ name: record.name, version: record.version, integrity: record.integrity });
+      log(`npm publish: ${record.name}@${record.version} published ${provenance ? 'with' : 'without'} provenance under the ${tag} dist-tag`);
+    }
   }
-  return { published: published.length, skippedPublished, provenance, packages: published };
+  return { ...(stage ? { staged: published.length, published: 0 } : { published: published.length }),
+    skippedPublished, provenance, packages: published };
 }
 
 /**

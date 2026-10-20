@@ -1,11 +1,11 @@
-# Publish a candidate's engine family and Node API to npm through trusted publishing.
+# Stage a candidate's engine family and Node API for maintainer approval on npm.
 # Both deepseek-harness/libreoffice-kit and its public mirror deepseek-ai/dsh-libreoffice-kit
 # run this workflow; npm records provenance only for the public mirror, so the internal
-# repository publishes with --provenance=false. The release in the dispatching repository
+# repository stages with --provenance=false. The release in the dispatching repository
 # carries the candidate assets (copies in the mirror), bound to the internal candidate by
 # the npm candidate SHA-256 the candidate workflow reports. Host qualification is a
 # separate manual process and never selects or blocks a package here.
-name: LibreOffice Kit publish npm
+name: LibreOffice Kit stage npm
 on:
   workflow_dispatch:
     inputs:
@@ -30,7 +30,7 @@ concurrency:
 jobs:
   publish:
     if: github.ref == 'refs/heads/master'
-    name: Publish the candidate engine family to npm
+    name: Stage the candidate engine family for npm approval
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: npm-publish
@@ -112,14 +112,14 @@ jobs:
           const plan = prepareNpmRelease('.release/candidate', '.release/npm-public', env);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             `Candidate: ${plan.source.tag} (${plan.source.commit})`, '',
-            'Packages selected for publication:', ...plan.packages.map(record => `- ${record.name}@${record.version}`), '',
+            'Packages selected for staging:', ...plan.packages.map(record => `- ${record.name}@${record.version}`), '',
             'Existing npm dependencies (no upload):', ...plan.retained.map(record => `- ${record.name}@${record.version}`), '',
           ].join('\n'));
           console.log(JSON.stringify(plan));
           NODE
       - name: Install an npm CLI with trusted publishing
         run: npm install --global npm@11.19.0 --ignore-scripts
-      - name: Verify OIDC and publish the family
+      - name: Verify OIDC and stage the family
         env:
           GH_TOKEN: ${{ github.token }}
           NPM_DIST_TAG: ${{ inputs.dist_tag }}
@@ -135,15 +135,28 @@ jobs:
           const version = JSON.parse(readFileSync('.release/candidate/release.json', 'utf8')).version;
           const tag = process.env.NPM_DIST_TAG === 'auto' ? (version.includes('-') ? 'next' : 'latest') : process.env.NPM_DIST_TAG;
           const env = { ...process.env, GITHUB_REF: `refs/tags/${process.env.RELEASE_TAG}`, GITHUB_SHA: process.env.QUALIFIED_SOURCE_COMMIT };
-          const result = await publishNpmRelease('.release/candidate', '.release/npm-public', { tag, env, repository: process.env.GITHUB_REPOSITORY });
-          writeFileSync('.release/npm-publish.json', JSON.stringify(result, null, 2));
+          const receipts = { source: publication.source, tag, status: 'staging', packages: [] };
+          const save = () => writeFileSync('.release/npm-stage.json', JSON.stringify(receipts, null, 2));
+          save();
+          const result = await publishNpmRelease('.release/candidate', '.release/npm-public', {
+            tag, env, repository: process.env.GITHUB_REPOSITORY, stage: true,
+            onStaged(record) {
+              receipts.packages.push(record);
+              save();
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${record.name}@${record.version}: stage ID \`${record.stageId}\` (awaiting maintainer approval)\n`);
+            },
+          });
+          receipts.status = 'awaiting-approval';
+          receipts.result = result;
+          save();
           console.log(JSON.stringify(result));
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Published ${result.published} package(s) ${result.provenance ? 'with' : 'without'} provenance under the ${tag} dist-tag; skipped ${result.skippedPublished} identical published package(s).\n`);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Staged ${result.staged} package(s) for ${tag}; skipped ${result.skippedPublished} identical published package(s). Nothing was approved by this workflow. A maintainer must review and approve each stage ID with npm.\n`);
           NODE
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: libreoffice-kit-npm-publication-plan-and-receipts
           path: |
             .release/npm-public/npm-publication.json
-            .release/npm-publish.json
+            .release/npm-stage.json
           if-no-files-found: error
