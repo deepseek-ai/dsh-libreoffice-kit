@@ -1,6 +1,6 @@
 {
   "package": "@deepseek-ai/libreoffice-kit",
-  "version": "0.2.2-rc.1",
+  "version": "0.2.2",
   "protocolVersion": 1,
   "capabilities": [
     "transferable-tx"
@@ -8,7 +8,7 @@
   "files": {
     "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
     "CMakeLists.txt": "90e821d3718037a60d989b80bc156cb4cc267d66487139e81cf568cb8a54d344",
-    "sdk.json": "dabfb12f670e49fa164d9fc6b5586a57f6dc363303dbd1fd7f2a3052e9d4eac2",
+    "sdk.json": "e8f6b12f2772ae71aabae2a10616ffc8eb999d33698084522ab8afe82d52e1b9",
     "scripts/metadata.mjs": "dd794ba154b147ee37ce10926fb6fae2bb1f60b3c32c10c14b4b498b8a49d589",
     "webgpu-dependencies.json": "99fd5b4763f3621ffe72290ca5ddaa9c26f8d2404b54c9158f20f6fd29a403c2",
     "scripts/build-webgpu.mjs": "919d40e78b7f5d3e2a7de6d5d2e46ca4a26bcce18f98abc1220c59f8cb79ebdd",
