@@ -19,6 +19,15 @@ constexpr uint32_t hello_keyed_mutex = 1;
  */
 constexpr uint32_t hello_transferable = 2;
 /**
+ * Every handle a producer names belongs to the producer: on Windows frame.resource is a handle value in the producer's
+ * process, which the receiver duplicates from that process. Receivers refuse producers without it, and ready.stride
+ * echoes the hello capabilities the receiver accepted, so producers refuse receivers that would read the value as a
+ * handle of their own.
+ */
+constexpr uint32_t hello_producer_local_handles = 4;
+/** The hello capabilities a receiver of these sources accepts and echoes in ready.stride. */
+constexpr uint32_t hello_capabilities = hello_keyed_mutex | hello_transferable | hello_producer_local_handles;
+/**
  * frame.max_frames carries per-frame flags; zero is an ordered frame. A replaceable frame may be dropped before
  * presentation once a newer replaceable frame of the same view is ready; receivers that ignore the flag present it.
  */
@@ -26,6 +35,7 @@ constexpr uint32_t frame_replaceable = 1;
 /** goodbye.text of a candidate the receiver refuses before it receives a connection identifier. */
 constexpr const char* reject_busy = "channel-busy";
 constexpr const char* reject_capability = "transferable-tx-required";
+constexpr const char* reject_local_handles = "producer-local-handles-required";
 constexpr const char* reject_credential = "invalid-credential";
 constexpr const char* reject_closed = "channel-closed";
 /** Prefix of a refusal that names the producer's and the receiver's protocol versions. */
@@ -52,11 +62,14 @@ class Channel {
   uint64_t connection() const { return connection_; }
   /** The last receive closed because a packet named another connection. */
   bool foreign_packet() const { return foreign_; }
+  /** The last receive closed because a packet named a handle its live sender does not own. */
+  bool invalid_resource() const { return invalid_resource_; }
   virtual void interrupt() = 0;
   virtual uint32_t peer_pid() const = 0;
  protected:
   virtual int receive_packet(Received&, uint32_t timeout_ms) = 0;
   virtual bool send_packet(const Packet&, uintptr_t resource) = 0;
+  bool invalid_resource_ = false;
  private:
   uint64_t connection_ = 0;
   char connection_text_[65] = {};

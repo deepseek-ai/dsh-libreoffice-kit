@@ -7,7 +7,7 @@ export function frameForwardingSdkFiles(root) {
   const receipt = JSON.parse(readFileSync(join(root, directory, 'receipt.json'), 'utf8'));
   const sdk = JSON.parse(readFileSync(join(root, directory, 'sdk.json'), 'utf8'));
   if (receipt.package !== '@deepseek-ai/libreoffice-kit' || receipt.version !== sdk.version || receipt.protocolVersion !== sdk.protocolVersion
-    || !Array.isArray(sdk.capabilities) || !sdk.capabilities.includes('transferable-tx')
+    || !Array.isArray(sdk.capabilities) || !['transferable-tx', 'producer-local-handles'].every(capability => sdk.capabilities.includes(capability))
     || JSON.stringify(receipt.capabilities) !== JSON.stringify(sdk.capabilities))
     throw new Error('Unsupported frame-forwarding SDK source receipt');
   const files = Object.keys(receipt.files);

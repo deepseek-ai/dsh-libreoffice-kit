@@ -210,6 +210,9 @@ public:
                     viewportVersion = version; dpr = scale;
                     tools::JsonWriter ack; ack.put("type", "viewport-applied"); ack.put("version", static_cast<int64_t>(version));
                     ack.put("requestId", value.get<std::string>("requestId")); emit(ack);
+                    // A hidden view returns its idle surfaces to the window budget; the next visible frame allocates
+                    // again. A trim that cannot reach the receiver records the failure, which polling reports.
+                    if (!visible) dsh_frame_forwarding_trim(client);
                 } else if (type == "input" || type == "cancel-input") {
                     requireInputDevice();
                     const auto next = value.get<uint64_t>("sequence");

@@ -1,6 +1,6 @@
 // Separate-process producer for transport tests: connects with the TX credential in argv[1], optionally within the
-// timeout in argv[2] milliseconds, submits a 64x64 frame per "render", and answers "ack". It writes "connected" to
-// stdout once ready and the connection error to stderr.
+// timeout in argv[2] milliseconds, submits a 64x64 frame per "render", answers "ack", and returns its idle surfaces on
+// "trim" before answering. It writes "connected" to stdout once ready and the connection error to stderr.
 #include "dsh_frame_forwarding.h"
 #include <cstdio>
 #include <cstdlib>
@@ -34,6 +34,7 @@ int main(int argc, char** argv) {
       if (std::strcmp(event.text, "exit") == 0) break;
       if (std::strcmp(event.text, "render") == 0) requested = true;
       if (std::strcmp(event.text, "ack") == 0) dsh_frame_forwarding_send(client, "{\"applied\":1}");
+      if (std::strcmp(event.text, "trim") == 0 && dsh_frame_forwarding_trim(client)) dsh_frame_forwarding_send(client, "{\"trimmed\":1}");
     }
   }
   dsh_frame_forwarding_close(client); return 0;

@@ -24,7 +24,7 @@ export type FrameForwardingEvent =
   /** GPU completion is unknown, so the connection keeps its resources and budget and its drain waits. */
   | { type: 'drain-blocked'; connectionId: FrameForwardingConnectionId; text: string }
   /**
-   * A candidate was refused: channel-busy, transferable-tx-required, invalid-credential, channel-closed, protocol-mismatch
+   * A candidate was refused: channel-busy, transferable-tx-required, producer-local-handles-required, invalid-credential, channel-closed, protocol-mismatch
    * naming both protocol versions, or a setup failure.
    */
   | { type: 'rejected'; text: string }

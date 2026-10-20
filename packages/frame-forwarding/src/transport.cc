@@ -336,9 +336,14 @@ int wait_pipe(HANDLE pipe, OVERLAPPED& operation, HANDLE stop, HANDLE deadline, 
   }
   return GetOverlappedResult(pipe, &operation, &count, FALSE) ? 1 : -1;
 }
-/** One connected pipe instance: the producer's client handle, or one instance the listener accepted. */
+/**
+ * One connected pipe instance: the producer's client handle, or one instance the listener accepted. A producer sends
+ * its own handle values, and the receiving instance duplicates each one from the producer's process.
+ */
 class PipeChannel final : public Channel {
   HANDLE pipe_ = INVALID_HANDLE_VALUE, stop_ = nullptr, deadline_ = nullptr;
+  /** The producer process a receiving instance duplicates handles from; null on the producer side. */
+  HANDLE producer_ = nullptr;
   std::atomic<uint32_t> peer_{0};
   std::mutex writes_;
   void open_events() {
@@ -350,7 +355,8 @@ class PipeChannel final : public Channel {
     if (pipe_ != INVALID_HANDLE_VALUE) CloseHandle(pipe_);
     if (stop_) CloseHandle(stop_);
     if (deadline_) CloseHandle(deadline_);
-    pipe_ = INVALID_HANDLE_VALUE; stop_ = nullptr; deadline_ = nullptr;
+    if (producer_) CloseHandle(producer_);
+    pipe_ = INVALID_HANDLE_VALUE; stop_ = nullptr; deadline_ = nullptr; producer_ = nullptr;
   }
  public:
   /** Producer side: connect to the receiver's pipe and check its process identity. */
@@ -371,8 +377,8 @@ class PipeChannel final : public Channel {
       peer_ = pid;
     } catch (...) { close_handles(); throw; }
   }
-  /** Receiver side: adopt an instance whose client connected. */
-  PipeChannel(HANDLE pipe, uint32_t pid) : pipe_(pipe) {
+  /** Receiver side: adopt an instance whose client connected, with that client's process for handle duplication. */
+  PipeChannel(HANDLE pipe, uint32_t pid, HANDLE producer) : pipe_(pipe), producer_(producer) {
     try { open_events(); } catch (...) { close_handles(); throw; }
     peer_ = pid;
   }
@@ -380,27 +386,15 @@ class PipeChannel final : public Channel {
   uint32_t peer_pid() const override { return peer_; }
   void interrupt() override { if (stop_) SetEvent(stop_); if (pipe_ != INVALID_HANDLE_VALUE) CancelIoEx(pipe_, nullptr); }
  protected:
+  /** The sender keeps a sent handle open until the receiver releases its frame, so the receiver can duplicate it. */
   bool send_packet(const Packet& source, uintptr_t resource) override {
     std::lock_guard<std::mutex> lock(writes_);
     if (WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) return false;
-    Packet packet = source;
-    HANDLE remote_handle = nullptr, target = nullptr;
-    if (resource) {
-      target = OpenProcess(PROCESS_DUP_HANDLE, FALSE, peer_);
-      if (!target || !DuplicateHandle(GetCurrentProcess(), reinterpret_cast<HANDLE>(resource), target, &remote_handle, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-        if (target) CloseHandle(target); return false;
-      }
-      packet.resource = reinterpret_cast<uintptr_t>(remote_handle);
-    }
+    Packet packet = source; packet.resource = static_cast<uint64_t>(resource);
     OVERLAPPED operation{}; operation.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr); DWORD count = 0;
     bool ok = WriteFile(pipe_, &packet, sizeof(packet), &count, &operation) != FALSE;
     if (!ok && GetLastError() == ERROR_IO_PENDING) ok = wait_pipe(pipe_, operation, stop_, deadline_, INFINITE, count) == 1;
     CloseHandle(operation.hEvent);
-    if (!ok && remote_handle) {
-      HANDLE reclaimed = nullptr;
-      if (DuplicateHandle(target, remote_handle, GetCurrentProcess(), &reclaimed, 0, FALSE, DUPLICATE_CLOSE_SOURCE | DUPLICATE_SAME_ACCESS)) CloseHandle(reclaimed);
-    }
-    if (target) CloseHandle(target);
     return ok && count == sizeof(packet);
   }
   int receive_packet(Received& out, uint32_t timeout) override {
@@ -411,7 +405,18 @@ class PipeChannel final : public Channel {
     CloseHandle(operation.hEvent);
     if (result == 0) return WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0 ? -1 : 0;
     if (result < 0 || count != sizeof(Packet)) return -1;
-    out.pid = peer_; out.resource = static_cast<uintptr_t>(out.packet.resource);
+    out.pid = peer_; out.resource = 0;
+    // Only a receiving instance takes handles, and only from the producer's own handle table.
+    if (producer_ && out.packet.resource) {
+      HANDLE local = nullptr;
+      if (!DuplicateHandle(producer_, reinterpret_cast<HANDLE>(static_cast<uintptr_t>(out.packet.resource)), GetCurrentProcess(), &local, 0, FALSE,
+          DUPLICATE_SAME_ACCESS)) {
+        // An exited producer took its handles with it; a live one named a handle it does not own.
+        if (WaitForSingleObject(producer_, 0) != WAIT_OBJECT_0) invalid_resource_ = true;
+        interrupt(); return -1;
+      }
+      out.resource = reinterpret_cast<uintptr_t>(local);
+    }
     return 1;
   }
 };
@@ -493,9 +498,11 @@ class PipeListener final : public Listener {
     HANDLE pipe = instance_; instance_ = INVALID_HANDLE_VALUE;
     ULONG pid = 0;
     if (!GetNamedPipeClientProcessId(pipe, &pid)) { CloseHandle(pipe); return 0; }
-    auto channel = std::make_unique<PipeChannel>(pipe, static_cast<uint32_t>(pid));
+    HANDLE producer = OpenProcess(PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, pid);
+    if (!producer) { CloseHandle(pipe); return 0; }
+    auto channel = std::make_unique<PipeChannel>(pipe, static_cast<uint32_t>(pid), producer);
     Received hello;
-    if (channel->receive(hello, handshake_ms_) != 1) { release_resource(hello.resource); return 0; }
+    if (channel->receive(hello, handshake_ms_) != 1 || hello.resource) { release_resource(hello.resource); return 0; }
     candidate.hello = hello; candidate.channel = std::move(channel);
     return 1;
   }

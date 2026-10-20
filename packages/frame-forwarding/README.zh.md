@@ -26,6 +26,8 @@ shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等�
 
 协议版本 1 的生产者与接收端在握手中声明可转交通道。接收端以 `transferable-tx-required` 拒绝未声明该能力的生产者，生产者拒绝 ready 中不含连接 ID 的接收端，因此按 PID 绑定生产者的旧构建无法与这些源码互通。其他协议版本的生产者以 `protocol-mismatch` 被拒绝，拒绝原因写明双方版本。
 
+生产者还声明它指名的每个句柄都属于自己。在 Windows 上，帧携带的是生产者进程中的句柄值，接收端用生产者连接时打开的访问权限从该进程复制它；值若不对应仍在运行的生产者的任何句柄，连接即结束，且不触碰接收端的任何句柄；已退出的生产者带走了自己的句柄，其连接以丢失结束。接收端以 `producer-local-handles-required` 拒绝未作此声明的生产者，ready 回显接收端接受的声明，因此生产者拒绝会把其句柄值当作自身句柄读取的接收端。0.2.2 及更早的构建因此在两个方向上都无法与这些源码互通。为生产者加沙箱的接收端可以沿用该方案，因为只有接收端需要访问另一进程。
+
 Windows CPU 中继按分配保留已导入纹理，供不同 staging 槽使用。仅在 NT 句柄指向同一对象且尺寸一致时复用；每帧复制前仍获取 key 0。分配退役时，先清除缓存导入再返还额度，未完成的复制仍持有其活动源纹理直至完成。不提供 `CompareObjectHandles` 的系统仍逐帧打开并验证纹理。
 
 ## Node/TypeScript 生产者
@@ -46,6 +48,8 @@ CPU 上传借用非共享的 Node Buffer，直到返回的 promise 完成。在�
 
 在 Windows 上，`dsh_frame_forwarding_connect_with_device` 接受应用的 `ID3D11Device`，并保留引用至关闭。传入空值或使用 `dsh_frame_forwarding_connect` 会创建默认设备。所有连接函数都接受通道的 TX 凭据。`dsh_frame_forwarding_connect_with_options` 还限制连接及握手时长（包括等待前一个生产者排空），并接受在连接线程执行的取消回调；通道忙时以 `channel-busy` 开头的文本失败。应用自行选择 GPU，DSH 选择传输方式。使用被接管设备的即时上下文时须与 SDK 写入串行执行。macOS 要求传入空设备。
 
+`dsh_frame_forwarding_trim` 把所有空闲表面归还接收端的共享字节预算：可用表面、排队中的最新帧、已获批但尚未创建的分配以及尚在申请中的分配；已获取和已提交的表面保留。在视图停止显示帧时调用它，例如应用不可见视口之后，下一次获取会重新申请分配。Office 引擎在确认不可见视口后执行收缩。
+
 首次获取表面时返回空值，等待接收端授予分配额度。轮询后在所属应用适合的时机重试，不得忙等。分配请求进入共享 FIFO 预算队列。额度同时覆盖闲置池和显示中的帧。其他获取空值表示额度不足；终止性分配错误由轮询返回 `kind = -1` 和说明文本。轮询返回负数时停止处理，并在关闭前保留诊断信息。消费者必须限制操作总时长，超时后断开连接。
 
 纹理采用左上原点、sRGB、BGRA8 预乘像素。Windows 表面带有使用 key 0 的 keyed mutex。获取租约不加锁：SDK CPU 上传持有写锁；外部 GPU 写入方通过 `dsh_frame_forwarding_surface_keyed_mutex` 或导入 API 自行持锁。写入方将命令排队后释放 key 0，并在提交或归还前释放导入对象和视图。CPU 上传在返回前复制输入，不等待 GPU 完成；`dsh_frame_forwarding_write_bgra_with_timeout` 限制锁获取时间。`AcquireSync` 可能阻塞 CPU。macOS 写入方必须在提交或归还前完成 GPU 工作。复用表面需要重新获取租约，Windows 上还必须取得写锁。GPU 访问释放失败时，应关闭连接，不得复用表面。
@@ -60,7 +64,7 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_frame_forw
 
 ## 构建与验证
 
-在目标平台运行 `node scripts/build.mjs`，并提供完整且匹配的 Node 头文件。SDK 版本读取公开 Kit 包元数据。需要时显式设置 `DSH_NODE_INCLUDE`；Windows 还需要开发者工具链环境和 `DSH_NODE_LIB`。构建产出预编译 Node-API 插件、静态 SDK 及 SHA-256 回执。正常安装不调用编译器。公开 Kit 打包必须包含同一源码提交的四个平台，不能打包局部产物。校验同时检查插件和静态库架构、二进制和源码哈希、版本、协议及 `transferable-tx` 能力。Desktop 运行时仅保留目标平台插件和必要元数据、许可证。
+在目标平台运行 `node scripts/build.mjs`，并提供完整且匹配的 Node 头文件。SDK 版本读取公开 Kit 包元数据。需要时显式设置 `DSH_NODE_INCLUDE`；Windows 还需要开发者工具链环境和 `DSH_NODE_LIB`。构建产出预编译 Node-API 插件、静态 SDK 及 SHA-256 回执。正常安装不调用编译器。公开 Kit 打包必须包含同一源码提交的四个平台，不能打包局部产物。校验同时检查插件和静态库架构、二进制和源码哈希、版本、协议及 `transferable-tx` 与 `producer-local-handles` 能力。Desktop 运行时仅保留目标平台插件和必要元数据、许可证。
 
 构建后在本目录运行 `pnpm test`。测试沿用串行范围，覆盖 C 传输、Node 生产者、异步关闭及 Worker 终止。`DSH_FRAME_FORWARDING_PACKAGE_ROOT` 可选择已安装 SDK，`DSH_FRAME_FORWARDING_DIAGNOSTICS` 可将失败诊断保留到包外目录。性能及 Electron 共享纹理导入仍需实际 GPU 验证。
 
@@ -80,4 +84,4 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_frame_forw
 
 浏览器绘制器、display、Electron 适配器探测及通用纹理所有权测试源自 DeepSeek Harness 提交 `21261bee8b9a820c62c9e42cade3ff644b747a29` 的 `packages/client/frame-forwarding` 与 `apps/desktop`。单元测试随实现维护；DSH 保留产品集成测试。
 
-MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 1 保持不变；`sdk.json`、`receipt.json` 与各预构建清单的 `capabilities` 字段记录 `transferable-tx`，用以区分当前构建与早期协议 1 构建。
+MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 1 保持不变；`sdk.json`、`receipt.json` 与各预构建清单的 `capabilities` 字段记录 `transferable-tx` 与 `producer-local-handles`，用以区分当前构建与早期协议 1 构建。

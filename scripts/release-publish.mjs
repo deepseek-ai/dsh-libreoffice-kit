@@ -10,6 +10,7 @@ import { enginePrefix, isMain, kitPackageName, readJson, releaseRepository, rele
 import { verifyEngineArchiveRecord } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
+import { capabilities as frameForwardingCapabilities } from '../packages/frame-forwarding/scripts/metadata.mjs';
 
 /** Read package metadata from qualified bytes, never from a candidate's executable scripts. */
 export function candidateAdapter(directory, release) {
@@ -69,7 +70,7 @@ function validateQualification(directory, release, source, env) {
     if (platform !== 'wasm') {
       const sdk = conversion.frameForwarding;
       assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
-        && JSON.stringify(sdk.capabilities) === JSON.stringify(['transferable-tx'])
+        && JSON.stringify(sdk.capabilities) === JSON.stringify(frameForwardingCapabilities)
         && sdk.lifecycle === true && sdk.typescriptConsumer === true && sdk.officeEnginesInstalled === 0
         && sdk.target === platform && /^[a-f0-9]{64}$/.test(sdk.sha256 ?? ''), `Missing installed frame-forwarding evidence: ${platform}`);
     }

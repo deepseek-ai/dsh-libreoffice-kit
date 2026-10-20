@@ -11,6 +11,7 @@ import { hostTarget, isMain, kitDirectory, readJson, root, supportsNativePreview
 import { materializeEngineArchive } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
 import { installOffline } from './install-offline.mjs';
+import { capabilities as frameForwardingCapabilities } from '../packages/frame-forwarding/scripts/metadata.mjs';
 
 /**
  * Resolve the adapter tarball the rehearsal installs: the candidate directory's
@@ -82,7 +83,7 @@ export function verifyPackedInstall(directory, options = {}) {
         [join(root, 'packages/frame-forwarding/scripts/verify-installed.mjs'), installedKit, platform],
         { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
       assert(frameForwarding.version === release.version && frameForwarding.protocolVersion === 1
-        && JSON.stringify(frameForwarding.capabilities) === JSON.stringify(['transferable-tx'])
+        && JSON.stringify(frameForwarding.capabilities) === JSON.stringify(frameForwardingCapabilities)
         && frameForwarding.sourceCommit === release.source.commit && frameForwarding.target === platform,
       'Installed frame-forwarding identity differs from the candidate');
       const typecheck = JSON.parse(run(process.execPath,

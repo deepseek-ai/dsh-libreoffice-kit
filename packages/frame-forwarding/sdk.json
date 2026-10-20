@@ -2,7 +2,8 @@
   "version": "0.2.2",
   "protocolVersion": 1,
   "capabilities": [
-    "transferable-tx"
+    "transferable-tx",
+    "producer-local-handles"
   ],
   "header": "include/dsh_frame_forwarding.h",
   "sources": [

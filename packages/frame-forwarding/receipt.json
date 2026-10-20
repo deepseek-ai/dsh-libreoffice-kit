@@ -3,21 +3,22 @@
   "version": "0.2.2",
   "protocolVersion": 1,
   "capabilities": [
-    "transferable-tx"
+    "transferable-tx",
+    "producer-local-handles"
   ],
   "files": {
     "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
     "CMakeLists.txt": "90e821d3718037a60d989b80bc156cb4cc267d66487139e81cf568cb8a54d344",
-    "sdk.json": "e8f6b12f2772ae71aabae2a10616ffc8eb999d33698084522ab8afe82d52e1b9",
-    "scripts/metadata.mjs": "dd794ba154b147ee37ce10926fb6fae2bb1f60b3c32c10c14b4b498b8a49d589",
+    "sdk.json": "f713855a3f3a2526d25fce68c02b8d25db7cd8314010bc721f235e1ec10c1648",
+    "scripts/metadata.mjs": "a4848f50df31eb905dba1feb5d7df9fed60af4213c14f6ace7f40c5d066ab20c",
     "webgpu-dependencies.json": "99fd5b4763f3621ffe72290ca5ddaa9c26f8d2404b54c9158f20f6fd29a403c2",
     "scripts/build-webgpu.mjs": "919d40e78b7f5d3e2a7de6d5d2e46ca4a26bcce18f98abc1220c59f8cb79ebdd",
-    "include/dsh_frame_forwarding.h": "b60cb71c80d0401b89990f8faeb19416ec553b231d9f84c7f06a71d0fe0acd02",
+    "include/dsh_frame_forwarding.h": "b2362960ce08c95653b4b6bd04af95305bf2b711df03496be662491f4e566924",
     "src/graphite-interop-internal.hxx": "012bba82e8e0e49f8ed9e62a357d61d5932d248582eafbcd914358d46711bfab",
-    "src/producer.cc": "df01da4048d8e7849407708be978e98232a5090fed59afbba617e896f6fad156",
+    "src/producer.cc": "3cf710e9d64730c8d1ce1cf72a3b7966dc4f072cd4b847797ebf99417185c13a",
     "src/producer-internal.h": "7ebe4756fa7d693567be6fbff3b25e6c29a3be474f0ac42fd51986ecdd14bc72",
-    "src/transport.cc": "c3e752f6213eeeb4070e1885a1fc4b15e9307041834ab8a0f907018107224a8f",
-    "src/transport.h": "e844c1ef2efdc490ad0be400d1f45dc31b9b071d9258bca3ca4b27e12ce8b069",
+    "src/transport.cc": "6927d4f7424ae80b155fb5b83cf4455c17c132cf292437b6c3e8a6b3caceadcc",
+    "src/transport.h": "4ca800c74069e11d3a58ef9261cc003af115ea7b6cfcfa2950473e82e0f79a1e",
     "src/relay-transport.inc": "3e96b42414c3397ed59fc3323ee29de040f9889c0c474c277e02fd077a92c607",
     "src/graphite-interop.cc": "4f2de8e9ad4bd1aef9220c95d3660937980893f12af006116bed720e7dfaf013"
   }
