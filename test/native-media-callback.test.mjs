@@ -44,7 +44,7 @@ test('MFPlay callbacks retain their own identity after the UNO owner detaches', 
     mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, excerpt);
   }
-  const applied = command('git', ['apply', join(root, patch)], directory);
+  const applied = command('git', ['-c', 'core.autocrlf=false', 'apply', join(root, patch)], directory);
   assert.equal(applied.status, 0, applied.stderr);
   const definitions = callbackDefinitions(
     readFileSync(join(directory, 'avmedia/source/win/player.hxx'), 'utf8'),
