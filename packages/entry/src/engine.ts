@@ -7,17 +7,17 @@ import { dirname, isAbsolute, resolve, relative, sep, join } from 'node:path'
 const require = createRequire(import.meta.url)
 
 /** Node API release version returned by runtime discovery. */
-export const ENGINE_VERSION = '0.2.2'
+export const ENGINE_VERSION = '0.2.3-rc.1'
 
 /** Exact compatible engine versions; unchanged platforms retain their published packages. */
 export const ENGINE_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
-  'darwin-arm64': '0.2.2',
-  'darwin-x64': '0.2.2',
+  'darwin-arm64': '0.2.3-rc.1',
+  'darwin-x64': '0.2.3-rc.1',
   'linux-arm64-glibc': '0.1.1',
   'linux-x64-glibc': '0.1.1',
-  'win32-arm64': '0.2.2',
-  'win32-x64': '0.2.2',
-  wasm: '0.2.2',
+  'win32-arm64': '0.2.3-rc.1',
+  'win32-x64': '0.2.3-rc.1',
+  wasm: '0.2.3-rc.1',
 })
 
 /** npm scope and name prefix shared by the engine packages this adapter installs. */
