@@ -2,9 +2,10 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { buildSources, targets } from './scripts/metadata.mjs';
+import { buildSources, capabilities, targets } from './scripts/metadata.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const sameCapabilities = value => JSON.stringify(value) === JSON.stringify(capabilities);
 function verifyObject(bytes, target, subject, archive = false) {
   if (target.platform === 'win32') {
     let machine;
@@ -49,53 +50,54 @@ function verifyArchive(bytes, target, subject) {
 
 /**
  * Check one target's addon, static SDK, and source files against its build receipt.
- * @param {string} directory Native-render SDK directory.
+ * @param {string} directory Frame-forwarding SDK directory.
  * @param {{platform:string,arch:string}} target Operating system and CPU architecture.
  * @returns {Promise<void>} Resolves only for a complete matching SDK target.
  */
 export async function verifyFrameForwardingPackage(directory, target) {
   const name = `${target.platform}-${target.arch}`;
-  if (!targets.includes(name)) throw new Error(`Native rendering has no packaged backend for ${name}`);
+  if (!targets.includes(name)) throw new Error(`Frame forwarding has no packaged backend for ${name}`);
   const root = join(directory, 'prebuilds', name);
   const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
   const sdk = JSON.parse(await readFile(join(directory, 'sdk.json'), 'utf8'));
   if (typeof sdk.version !== 'string' || !sdk.version || sdk.protocolVersion !== 1
+    || !sameCapabilities(sdk.capabilities) || !sameCapabilities(manifest.capabilities)
     || JSON.stringify(sdk.platforms) !== JSON.stringify(targets)
     || JSON.stringify(sdk.buildSources) !== JSON.stringify(buildSources)
     || manifest.platform !== name || manifest.protocolVersion !== sdk.protocolVersion || manifest.version !== sdk.version
-    || !/^[a-f0-9]{40}$/.test(manifest.sourceCommit) || typeof manifest.sourceDirty !== 'boolean') throw new Error(`Native rendering build receipt does not match ${name}`);
+    || !/^[a-f0-9]{40}$/.test(manifest.sourceCommit) || typeof manifest.sourceDirty !== 'boolean') throw new Error(`Frame-forwarding build receipt does not match ${name}`);
   const library = target.platform === 'win32' ? 'dsh_frame_forwarding_sdk.lib' : 'libdsh_frame_forwarding_sdk.a';
-  if (sdk.staticLibraries?.[name] !== `prebuilds/${name}/${library}`) throw new Error(`Native rendering library metadata differs: ${name}`);
-  if (Object.keys(manifest.files ?? {}).sort().join(',') !== [library, 'frame-forwarding.node'].sort().join(',')) throw new Error(`Native rendering artifact inventory differs: ${name}`);
+  if (sdk.staticLibraries?.[name] !== `prebuilds/${name}/${library}`) throw new Error(`Frame-forwarding library metadata differs: ${name}`);
+  if (Object.keys(manifest.files ?? {}).sort().join(',') !== [library, 'frame-forwarding.node'].sort().join(',')) throw new Error(`Frame-forwarding artifact inventory differs: ${name}`);
   for (const filename of ['frame-forwarding.node', library]) {
     const bytes = await readFile(join(root, filename));
-    if (digest(bytes) !== manifest.files[filename]) throw new Error(`Native rendering artifact hash mismatch: ${name}/${filename}`);
-    if (filename === 'frame-forwarding.node') verifyObject(bytes, target, 'Native renderer');
-    else verifyArchive(bytes, target, 'Native producer SDK');
+    if (digest(bytes) !== manifest.files[filename]) throw new Error(`Frame-forwarding artifact hash mismatch: ${name}/${filename}`);
+    if (filename === 'frame-forwarding.node') verifyObject(bytes, target, 'Frame-forwarding addon');
+    else verifyArchive(bytes, target, 'Frame-forwarding producer SDK');
   }
-  if (Object.keys(manifest.sources ?? {}).sort().join(',') !== [...buildSources].sort().join(',')) throw new Error(`Native rendering source inventory differs: ${name}`);
+  if (Object.keys(manifest.sources ?? {}).sort().join(',') !== [...buildSources].sort().join(',')) throw new Error(`Frame-forwarding source inventory differs: ${name}`);
   for (const source of buildSources) {
-    if (digest(await readFile(join(directory, source))) !== manifest.sources[source]) throw new Error(`Native source receipt differs: ${name}/${source}`);
+    if (digest(await readFile(join(directory, source))) !== manifest.sources[source]) throw new Error(`Frame-forwarding source receipt differs: ${name}/${source}`);
   }
 }
 
 /**
  * Require all four payloads to share the expected package version and source commit.
- * @param {string} directory Native-render SDK directory.
+ * @param {string} directory Frame-forwarding SDK directory.
  * @param {{version?:string,sourceCommit?:string}} expected Release identity, when known by the caller.
- * @returns {Promise<{version:string,protocolVersion:number,sourceCommit:string}>} Shared build identity.
+ * @returns {Promise<{version:string,protocolVersion:number,capabilities:string[],sourceCommit:string}>} Shared build identity.
  */
 export async function verifyFrameForwardingPrebuilds(directory, expected = {}) {
   const sdk = JSON.parse(await readFile(join(directory, 'sdk.json'), 'utf8'));
-  if (expected.version !== undefined && sdk.version !== expected.version) throw new Error('Native render version differs from the Kit package');
+  if (expected.version !== undefined && sdk.version !== expected.version) throw new Error('Frame-forwarding version differs from the Kit package');
   let sourceCommit = expected.sourceCommit;
   for (const name of targets) {
     const [platform, arch] = name.split('-');
     await verifyFrameForwardingPackage(directory, { platform, arch });
     const manifest = JSON.parse(await readFile(join(directory, 'prebuilds', name, 'manifest.json'), 'utf8'));
-    if (manifest.sourceDirty) throw new Error(`Native render artifact was built from dirty SDK sources: ${name}`);
+    if (manifest.sourceDirty) throw new Error(`Frame-forwarding artifact was built from dirty SDK sources: ${name}`);
     sourceCommit ??= manifest.sourceCommit;
-    if (sourceCommit !== manifest.sourceCommit) throw new Error(`Native render source commit differs: ${name}`);
+    if (sourceCommit !== manifest.sourceCommit) throw new Error(`Frame-forwarding source commit differs: ${name}`);
   }
-  return { version: sdk.version, protocolVersion: sdk.protocolVersion, sourceCommit };
+  return { version: sdk.version, protocolVersion: sdk.protocolVersion, capabilities: sdk.capabilities, sourceCommit };
 }

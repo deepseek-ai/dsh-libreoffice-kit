@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/libreoffice-kit-frame-forwarding-source",
-  "version": "0.2.1",
-  "description": "Native rendering sources and tests for LibreOffice Kit",
+  "version": "0.2.2",
+  "description": "Frame-forwarding SDK sources and tests for LibreOffice Kit",
   "type": "module",
   "license": "MIT",
   "exports": {
@@ -17,7 +17,7 @@
   },
   "scripts": {
     "build:native": "node scripts/build.mjs",
-    "test": "node --test --test-concurrency=1 test/transport.test.mjs test/c-consumer.test.mjs test/node-producer.test.mjs test/receiver-fault.test.mjs test/stream-engine.test.mjs test/relay-credit.test.mjs test/keyed-producer.test.mjs",
+    "test": "node --test --test-concurrency=1 test/transport.test.mjs test/c-consumer.test.mjs test/node-producer.test.mjs test/receiver-fault.test.mjs test/relay-credit.test.mjs test/keyed-producer.test.mjs test/latest-producer.test.mjs test/readback-import.test.mjs",
     "build:js": "node scripts/build-js.mjs",
     "test:verify": "node --test test/verify.test.mjs test/source-identity.test.mjs test/packed-contract.test.mjs",
     "test:installed-presentation": "node --test test/installed-presentation.test.mjs"

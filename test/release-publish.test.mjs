@@ -56,7 +56,7 @@ function fixture(t, platforms = releaseTargets([]), version = readJson(join(root
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
   const evidence = { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
     platform, source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
-    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, hiddenAnnotations: true, adapter, nativeRender: { version, protocolVersion: 1, sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
+    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, hiddenAnnotations: true, adapter, frameForwarding: { version, protocolVersion: 1, capabilities: ['transferable-tx'], sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
       rendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
@@ -170,11 +170,11 @@ test('Windows ARM64 publication requires Office preview and current SDK qualific
   }
   save('verification.json', evidence);
   assert.doesNotThrow(() => validatePublication(directory, env));
-  const sdk = arm.native.nativeRender;
-  delete arm.native.nativeRender;
+  const sdk = arm.native.frameForwarding;
+  delete arm.native.frameForwarding;
   save('verification.json', evidence);
   assert.throws(() => validatePublication(directory, env), /Missing installed frame-forwarding evidence: win32-arm64/);
-  arm.native.nativeRender = sdk;
+  arm.native.frameForwarding = sdk;
   arm.passed = false;
   save('verification.json', evidence);
   assert.doesNotThrow(() => validatePublication(directory, env));
@@ -495,16 +495,16 @@ test('trusted publication tools validate candidate versions independently of the
 
 test('native SDK qualification requires installed communication, lifecycle and the matching source', t => {
   const { directory, env, evidence, save } = fixture(t);
-  for (const field of ['version', 'protocolVersion', 'sourceCommit', 'target', 'sha256', 'lifecycle', 'typescriptConsumer', 'officeEnginesInstalled']) {
+  for (const field of ['version', 'protocolVersion', 'capabilities', 'sourceCommit', 'target', 'sha256', 'lifecycle', 'typescriptConsumer', 'officeEnginesInstalled']) {
     const changed = structuredClone(evidence);
-    delete changed.platforms.find(record => record.nativeInstalled).native.nativeRender[field];
+    delete changed.platforms.find(record => record.nativeInstalled).native.frameForwarding[field];
     save('verification.json', changed);
     assert.throws(() => validatePublication(directory, env), /installed frame-forwarding evidence/);
   }
-  for (const invalid of [{ version: '0.0.0' }, { protocolVersion: 2 }, { sourceCommit: '9'.repeat(40) },
+  for (const invalid of [{ version: '0.0.0' }, { protocolVersion: 2 }, { capabilities: [] }, { sourceCommit: '9'.repeat(40) },
     { target: 'linux-x64' }, { sha256: 'invalid' }, { lifecycle: false }, { typescriptConsumer: false }, { officeEnginesInstalled: 1 }]) {
     const changed = structuredClone(evidence);
-    Object.assign(changed.platforms.find(record => record.nativeInstalled).native.nativeRender, invalid);
+    Object.assign(changed.platforms.find(record => record.nativeInstalled).native.frameForwarding, invalid);
     save('verification.json', changed);
     assert.throws(() => validatePublication(directory, env), /installed frame-forwarding evidence/);
   }

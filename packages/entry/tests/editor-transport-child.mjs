@@ -53,4 +53,4 @@ process.stdin.on('end', () => {
     ]))
   }
 })
-process.stdout.write(frame({ kind: 'ready', protocol: 4, nativeRenderProtocol: 1, pid: process.pid }))
+process.stdout.write(frame({ kind: 'ready', protocol: 4, frameForwardingProtocol: 1, frameForwardingTransferable: true, pid: process.pid }))

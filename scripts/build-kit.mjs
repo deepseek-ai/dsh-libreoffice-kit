@@ -22,7 +22,7 @@ export function buildKitSources() {
   pnpm(['exec', 'tsdown'], { cwd: directory });
   const sdk = spawnSync(process.execPath, [join(root, 'packages/frame-forwarding/scripts/stage.mjs'), '--sources-only'], { cwd: root, stdio: 'inherit' });
   if (sdk.error) throw sdk.error;
-  assert(sdk.status === 0 && sdk.signal === null, 'Native render staging failed');
+  assert(sdk.status === 0 && sdk.signal === null, 'Frame-forwarding staging failed');
   for (const entry of BUILT_ENTRIES) assert(existsSync(join(directory, entry)), `The adapter build produced no ${entry}`);
   return { directory, manifest: kitManifest() };
 }

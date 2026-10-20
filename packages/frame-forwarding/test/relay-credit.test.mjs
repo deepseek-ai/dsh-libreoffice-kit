@@ -1,4 +1,4 @@
-/** GPU relay ownership, latest-frame replacement, and independent resource budgets. */
+/** GPU relay ownership and independent resource budgets; fixture compilation has a separate budget. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 test('relay returns source credits independently of held presentation textures', {
-  timeout: 90000, skip: process.platform !== 'win32',
+  timeout: 120000, skip: process.platform !== 'win32',
 }, async t => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const temporary = await mkdtemp(join(tmpdir(), 'dsh-render-relay-credit-'));
@@ -30,7 +30,7 @@ test('relay returns source credits independently of held presentation textures',
     'test/relay-credit.cc', 'src/node-producer.cc', 'src/producer.cc', 'src/transport.cc', 'src/win-delay-load.cc',
     `/Fo${temporary}/`, '/link', '/DELAYLOAD:node.exe', 'delayimp.lib', `/OUT:${join(output, 'frame-forwarding.node')}`,
     process.env.DSH_NODE_LIB, 'd3d11.lib', 'dxgi.lib', 'advapi32.lib', 'bcrypt.lib', 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'ole32.lib', 'windowscodecs.lib'],
-  { cwd: root, encoding: 'utf8', timeout: 30000, windowsHide: true });
+  { cwd: root, encoding: 'utf8', timeout: 60000, windowsHide: true });
   assert.equal(build.error, undefined, `${build.error}\n${build.stdout}\n${build.stderr}`);
   assert.equal(build.signal, null, build.stdout + build.stderr);
   assert.equal(build.status, 0, build.stdout + build.stderr);

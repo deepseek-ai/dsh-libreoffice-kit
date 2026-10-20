@@ -8,14 +8,14 @@
 
 二进制 `.doc`、`.xls`、`.ppt` 输入必须是 OLE 复合文档，例如 Office 97–2003 文件。不支持改后缀的 RTF/HTML 和 `.wps`。二进制输入的 `missingFonts` 为空，因为其字体表由 LibreOffice 读取，而不是由 OOXML 检查器读取。
 
-Node API 与各平台引擎独立指定版本。0.2.1 candidate 指定 0.2.1 的 macOS 与 Windows ARM64/x64 引擎，并使用重新编译的通用 0.2.1 WASM 引擎。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。`discoverRuntime().nativePreview` 区分原生预览与 PDF 转换能力。缺少原生包时选择 WASM；已安装的包损坏时拒绝。
+Node API 与各平台引擎独立指定版本。0.2.2 candidate 指定 0.2.2 的 macOS 与 Windows ARM64/x64 引擎，并使用重新编译的通用 0.2.2 WASM 引擎。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。`discoverRuntime().nativePreview` 区分原生预览与 PDF 转换能力。缺少原生包时选择 WASM；已安装的包损坏时拒绝。
 
 ## 安装与使用
 
-使用 Node.js 22.19.0 或更新版本。0.2.1 发布后可使用以下命令安装；未发布的候选包需先从源码构建并验证：
+使用 Node.js 22.19.0 或更新版本。0.2.2 发布后可使用以下命令安装；未发布的候选包需先从源码构建并验证：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.1
+npm install @deepseek-ai/libreoffice-kit@0.2.2
 ```
 
 npm 安装共享 WASM 引擎和匹配平台的原生引擎。转换器优先使用已安装且兼容的原生引擎；平台没有原生包或可选原生包未安装时选择 WASM。已安装的包损坏时以 `unavailable` 拒绝。转换失败不会切换引擎。
@@ -96,7 +96,7 @@ Graphite 后端不可用的设备会拒绝初始化；Linux 原生开发引擎�
 
 `input()` 和 `dispatch()` 按顺序提交输入与允许的编辑命令；`exportSnapshot()` 返回包含格式和修订号的原格式字节，调用方负责保存。打开时会复制输入字节，编辑和导出不会覆盖调用方源文件。只读文档拒绝修改和快照导出。取消信号结束文档生命周期；即使操作失败，也应调用 `close()` 等待清理。
 
-需要共享图像的桌面应用可通过 `processId` 绑定可信原生接收端，再调用 `attachSurfaceTransport()`、`renderSurface()` 或 `presentationSurface()`。回复只包含关联信息，图像由独立 SDK 传输；接收端在显示消费者完成使用后释放帧。`waitForInput()` 可让命令或导出等待对应输入序号；`detachSurfaceTransport()` 保留文档；设备健康时可继续请求 RGBA 输出，但它不会更换后端，Graphite 的像素请求仍需要回读。Raster 将 tile 回读到 CPU 缓冲区，再上传到 SDK 纹理。Ganesh 复用 LibreOffice 的 GPU 上下文，通过 Metal blit 或 Vulkan 外部内存复制将最终图像送入 SDK 纹理；Windows 在与 Vulkan 设备匹配的 D3D11 适配器上分配纹理。Ganesh 和 Graphite 的共享输出均跳过最终目标的 CPU 回读。文档功能仍可能要求内部位图回读或素材上传。
+需要共享图像的桌面应用将帧转发通道的 TX 凭据传给 `attachSurfaceTransport(tx, { timeoutMs })`，再调用 `renderSurface()` 或 `presentationSurface()`。`timeoutMs` 限制连接时长（包括等待该通道前一个生产者排空），且必须短于文档操作超时；通道忙时以 `channel-busy` 开头的消息拒绝。`detachSurfaceTransport()` 或进程退出后，另一个文档进程可使用同一凭据连接同一通道。回复只包含关联信息，图像由独立 SDK 传输；接收端在显示消费者完成使用后释放帧。`waitForInput()` 可让命令或导出等待对应输入序号；`detachSurfaceTransport()` 保留文档；设备健康时可继续请求 RGBA 输出，但它不会更换后端，Graphite 的像素请求仍需要回读。Raster 将 tile 回读到 CPU 缓冲区，再上传到 SDK 纹理。Ganesh 复用 LibreOffice 的 GPU 上下文，通过 Metal blit 或 Vulkan 外部内存复制将最终图像送入 SDK 纹理；Windows 在与 Vulkan 设备匹配的 D3D11 适配器上分配纹理。Ganesh 和 Graphite 的共享输出均跳过最终目标的 CPU 回读。文档功能仍可能要求内部位图回读或素材上传。
 
 连续放映流仅在幻灯片请求 canvas 更新时申请并提交帧。静止或暂停时保留最后一张图像，不消耗额外帧额度。等待可用额度期间会保留变化，下一次成功提交包含最新状态及动画末帧。启动流或更改视口会强制输出一帧。显式调用 `presentationFrame()` 和 `presentationSurface()` 仍每次返回一帧；文档视图仅在显式请求时绘制。
 
@@ -148,6 +148,6 @@ Node WASM 的图像降采样使用 LibreOffice 的 CPU 图像过滤器。文本�
 - Windows 需要系统安装与 Node.js 架构一致的 Microsoft Visual C++ v14 Redistributable（x64 或 ARM64）；包中不捆绑该运行库。Windows ARM64 引擎需要使用 ARM64 Node.js。
 - 预览版声明 macOS 和 Windows 的 ARM64、x64 原生引擎，以及供 Linux 使用的共享 Node WASM 引擎；其他原生平台仅保留开发构建配方。
 
-## 原生渲染 SDK
+## 帧转发 SDK
 
 `@deepseek-ai/libreoffice-kit/frame-forwarding` 提供独立的 Node 生产者、接收者和 C/C++ SDK，支持 macOS、Windows 的 x64/ARM64。不需要 LibreOffice 引擎时可使用 `--omit=optional` 安装。四套插件及静态库均随 Kit 主包分发。`./frame-forwarding/sdk` 描述源码与库路径，`./frame-forwarding/verify` 校验完整 SDK。正常安装和运行不编译或下载原生二进制。资源所有权与显式诊断构建见 [SDK 文档](../frame-forwarding/README.zh.md)。

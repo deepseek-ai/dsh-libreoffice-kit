@@ -1,10 +1,18 @@
+/**
+ * Frame-forwarding receiver for a Node host process. One receiver is one logical channel: a stable listener and the
+ * TX credential producers present. It serves one authenticated producer connection at a time; each connection owns
+ * its frames, allocations, credits, send queue and GPU relay state. After a connection ends, its frames drain before
+ * the next producer holding the credential receives ready, and credit never crosses connections. Host-local texture
+ * handles reach JavaScript, which hands them on and releases each delivery. Node-API only.
+ */
 #include "transport.h"
 #include <node_api.h>
-#include <uv.h>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <deque>
+#include <algorithm>
 #include <thread>
 #include <cmath>
 #if defined(__APPLE__)
@@ -14,8 +22,8 @@
 #include <windows.h>
 #include <bcrypt.h>
 #endif
-using namespace dsh_frame_forwarding;
 void register_node_producer(napi_env env, napi_value exports);
+using namespace dsh_frame_forwarding;
 namespace {
 enum class PresentationPath { iosurface, shared_texture, gpu_copy, cpu_relay };
 PresentationPath resolve_presentation_path(const std::string& producer, const std::string& display, bool keyed_mutex = false) {
@@ -40,10 +48,13 @@ uint64_t source_byte_budget(PresentationPath path, uint32_t frames, uint64_t byt
   return path == PresentationPath::cpu_relay ? bytes / (2 * frames + 2) * frames : bytes / allocation_bytes_factor(path);
 }
 struct FrameLedger;
+struct Connection;
 struct Event {
   std::string type, text, adapter, presentation_adapter;
-  Packet packet; uintptr_t resource = 0; uint32_t pid = 0; uint64_t delivery = 0;
+  Packet packet; uintptr_t resource = 0; uint32_t pid = 0; uint64_t delivery = 0, connection = 0;
   std::shared_ptr<FrameLedger> ledger;
+  /** The connection a frame came from; a frame that cannot be delivered ends it. */
+  std::weak_ptr<Connection> source;
   bool delivered = false, source_keyed_mutex = false;
   std::chrono::steady_clock::time_point deadline;
   ~Event();
@@ -115,6 +126,12 @@ template<class Texture> struct RelayStorage {
 using RelayTarget = RelayStorage<RelayTexture>;
 using RelayStaging = RelayStorage<RelayReadback>;
 #endif
+/** Wakes a disconnected connection waiting for its drain whenever one of its frames is released. */
+struct DrainSignal {
+  std::mutex mutex;
+  std::condition_variable changed;
+  void notify() { std::lock_guard<std::mutex> lock(mutex); changed.notify_all(); }
+};
 struct HeldFrame {
   uintptr_t resource; uint64_t bytes, allocation, source_id;
 #if defined(_WIN32)
@@ -128,9 +145,12 @@ struct FrameLedger {
   std::map<uint64_t, HeldFrame> frames;
   std::map<uint64_t, std::shared_ptr<Reservation>> allocations;
   std::shared_ptr<Budget> budget;
+  std::shared_ptr<DrainSignal> drain;
   uint64_t bytes = 0;
   std::atomic<bool> connected{false};
   std::atomic<bool> accepting_frames{true};
+  /** No frame of this connection remains: every delivery was released and every undispatched frame discarded. */
+  bool empty() { std::lock_guard<std::mutex> lock(mutex); return frames.empty(); }
   ~FrameLedger() {
     for (auto& frame : frames) if (frame.second.resource) release_resource(frame.second.resource);
     frames.clear();
@@ -163,6 +183,7 @@ struct FrameLedger {
     if (!released) return false;
     if (resource) release_resource(resource);
     if (!connected) retire_idle();
+    if (drain) drain->notify();
     return true;
   }
   uint64_t release_source(uint64_t delivery) {
@@ -179,7 +200,6 @@ Event::~Event() {
   // A frame discarded before its callback has no JavaScript owner to return its credit.
   if (ledger && !delivered) ledger->release(delivery);
 }
-struct Dispatcher { std::atomic<bool> failed{false}; };
 struct GpuJob {
   std::unique_ptr<Event> event;
   uint64_t allocation = 0;
@@ -191,21 +211,18 @@ struct GpuJob {
 #endif
   bool ready = false;
 };
-struct CloseWork { napi_deferred deferred = nullptr; napi_ref keep = nullptr; };
-struct Receiver {
-  napi_env env = nullptr;
-  napi_async_cleanup_hook_handle cleanup = nullptr;
-  uv_async_t done{};
-  std::atomic<bool> ended{false};
-  bool environment_closing = false, closing_handle = false;
-  bool main_released = false, worker_released = false, dispatcher_closed = false;
-  std::mutex dispatch_mutex;
-  std::unique_ptr<CloseWork> close_work;
+struct Receiver;
+/**
+ * One producer connection of a channel and every resource it owns. Its thread reads the producer, then drains: the
+ * connection stays current until each of its frames is released, so its credit and GPU state never reach a successor.
+ */
+struct Connection : std::enable_shared_from_this<Connection> {
+  Receiver& owner;
+  const uint64_t id;
+  const uint32_t pid;
   std::unique_ptr<Channel> channel;
-  Endpoint endpoint;
   uint32_t max_frames;
   uint64_t max_bytes;
-  uint64_t next_delivery = 1;
   PresentationPath presentation_path = PresentationPath::iosurface;
   uint32_t readback_timeout = 0, allocation_factor = allocation_bytes_factor(presentation_path);
   std::string display_adapter, producer_adapter;
@@ -219,20 +236,19 @@ struct Receiver {
   HANDLE jobs_event = nullptr, retry_timer = nullptr;
   bool wait_failed = false;
 #endif
-  std::atomic<uint32_t> expected_pid{0};
   std::atomic<bool> stopped{false};
-  std::condition_variable bound;
   std::shared_ptr<FrameLedger> ledger = std::make_shared<FrameLedger>();
-  napi_threadsafe_function callback = nullptr;
-  std::shared_ptr<Dispatcher> dispatcher = std::make_shared<Dispatcher>();
-  std::thread worker, writer, copier;
+  std::thread thread, writer, copier;
   std::mutex jobs_mutex;
   std::condition_variable jobs_ready;
   std::deque<GpuJob> jobs;
   bool input_done = false;
   std::shared_ptr<GrantWake> output = std::make_shared<GrantWake>();
-  bool closing = false;
-  ~Receiver() {
+  /** Why the connection ended; empty after the producer's goodbye. */
+  std::mutex failure_mutex;
+  std::string failure;
+  Connection(Receiver& receiver, uint64_t connection, uint32_t producer, std::unique_ptr<Channel> link);
+  ~Connection() {
 #if defined(_WIN32)
     if (jobs_event) CloseHandle(jobs_event);
     if (retry_timer) CloseHandle(retry_timer);
@@ -251,9 +267,10 @@ struct Receiver {
       ledger->accepting_frames = false;
       stopped = true;
       output->closed = true;
+      // Any thread may stop a connection; run() releases the channel under the same lock.
+      if (channel) channel->interrupt();
     }
-    bound.notify_all(); output->ready.notify_all(); notify_jobs();
-    if (channel) channel->interrupt();
+    output->ready.notify_all(); notify_jobs();
   }
   bool enqueue(const Packet& packet) {
     std::lock_guard<std::mutex> lock(output->mutex);
@@ -274,25 +291,14 @@ struct Receiver {
       if (have_packet && !stopped && !channel->send(packet)) { stop(); break; }
     }
   }
-  bool emit(Event* event) {
-    {
-      std::lock_guard<std::mutex> lock(dispatch_mutex);
-      if (dispatcher_closed || worker_released) { delete event; return false; }
-      const auto result = napi_call_threadsafe_function(callback, event, napi_tsfn_nonblocking);
-      if (result == napi_ok) return true;
-      // napi_closing relinquishes the native thread's TSFN reference.
-      if (result != napi_closing) napi_release_threadsafe_function(callback, napi_tsfn_release);
-      worker_released = true; dispatcher_closed = true;
-    }
-    delete event; stop(); return false;
+  bool emit(Event* event);
+  /** End this connection with a reason; the first reason is kept. */
+  void fail_connection(const std::string& text) {
+    { std::lock_guard<std::mutex> lock(failure_mutex); if (failure.empty()) failure = text; }
+    stop();
   }
-  void close_dispatcher() {
-    std::lock_guard<std::mutex> lock(dispatch_mutex);
-    dispatcher_closed = true;
-    if (!worker_released) { worker_released = true; napi_release_threadsafe_function(callback, napi_tsfn_release); }
-    if (!main_released) { main_released = true; napi_release_threadsafe_function(callback, napi_tsfn_abort); }
-  }
-  void fail(const char* text) { auto event = new Event; event->type = "error"; event->text = text; emit(event); }
+  /** GPU completion is unknown: resources and budget stay retained and the drain waits, so report it without timing out. */
+  void report_blocked(const std::string& text);
   void grants() {
     std::lock_guard<std::mutex> lock(ledger->mutex);
     for (auto& allocation : ledger->allocations) {
@@ -339,21 +345,19 @@ struct Receiver {
     auto& event = *job.event;
     std::string diagnostic, adapter;
     if (stopped) return;
-    if (std::chrono::steady_clock::now() >= event.deadline) throw std::runtime_error("Native frame expired in GPU queue");
+    if (std::chrono::steady_clock::now() >= event.deadline) throw std::runtime_error("Frame-forwarding frame expired in GPU queue");
     const auto& packet = event.packet;
-    if (!resource_dimensions(event.resource, packet.width, packet.height, packet.stride, diagnostic, adapter, &event.source_keyed_mutex)) throw std::runtime_error(diagnostic);
-    if (!producer_adapter.empty() && producer_adapter != adapter) throw std::runtime_error("Native texture adapter differs from producer handshake");
+    if (!resource_dimensions(event.resource, packet.width, packet.height, packet.stride, event.deadline, diagnostic, adapter, &event.source_keyed_mutex)) throw std::runtime_error(diagnostic);
+    if (!producer_adapter.empty() && producer_adapter != adapter) throw std::runtime_error("Frame-forwarding texture adapter differs from producer handshake");
     event.adapter = adapter;
 #if defined(_WIN32)
     switch (presentation_path) {
     case PresentationPath::shared_texture:
       if (!event.source_keyed_mutex) throw std::runtime_error("Producer declared keyed mutex support but supplied a legacy texture");
-      if (!resource_ready(event.resource, event.deadline, diagnostic)) throw std::runtime_error(diagnostic);
       job.ready = true;
       break;
     case PresentationPath::gpu_copy: {
       if (event.source_keyed_mutex) {
-        if (!resource_ready(event.resource, event.deadline, diagnostic)) throw std::runtime_error(diagnostic);
         job.ready = true;
         break;
       }
@@ -377,13 +381,13 @@ struct Receiver {
   }
   void deliver_frame(std::unique_ptr<Event> event) {
     if (stopped) return;
-    if (std::chrono::steady_clock::now() >= event->deadline) throw std::runtime_error("Native frame expired before delivery");
+    if (std::chrono::steady_clock::now() >= event->deadline) throw std::runtime_error("Frame-forwarding frame expired before delivery");
     emit(event.release());
   }
   void process_frame(std::unique_ptr<Event> event) {
     GpuJob job; job.event = std::move(event);
     try { prepare_frame(job); deliver_frame(std::move(job.event)); }
-    catch (const std::exception& exception) { fail(exception.what()); stop(); }
+    catch (const std::exception& exception) { fail_connection(exception.what()); }
   }
 #if defined(_WIN32)
   bool gpu_idle(std::string& diagnostic) {
@@ -410,12 +414,12 @@ struct Receiver {
     if (wait_ns != INT64_MAX) {
       LARGE_INTEGER due; due.QuadPart = -std::max<int64_t>(1, wait_ns / 100);
       if (!SetWaitableTimer(retry_timer, &due, 0, nullptr, nullptr, FALSE)) {
-        wait_failed = true; fail("Native GPU retry timer failed; retaining unfinished GPU resources"); stop(); return;
+        wait_failed = true; fail_connection("Frame-forwarding GPU retry timer failed; retaining unfinished GPU resources"); return;
       }
       waits.push_back(retry_timer);
     }
     if (WaitForMultipleObjects(static_cast<DWORD>(waits.size()), waits.data(), FALSE, INFINITE) == WAIT_FAILED) {
-      wait_failed = true; fail("Native GPU worker wait failed; retaining unfinished GPU resources"); stop();
+      wait_failed = true; fail_connection("Frame-forwarding GPU worker wait failed; retaining unfinished GPU resources");
     }
   }
   bool advance(GpuJob& job) {
@@ -471,15 +475,16 @@ struct Receiver {
     if (wait_ns != INT64_MAX) {
       LARGE_INTEGER due; due.QuadPart = -std::max<int64_t>(1, wait_ns / 100);
       if (!SetWaitableTimer(retry_timer, &due, 0, nullptr, nullptr, FALSE)) {
-        wait_failed = true; fail("Native GPU retry timer failed; retaining unfinished GPU resources"); stop(); return;
+        wait_failed = true; fail_connection("Frame-forwarding GPU retry timer failed; retaining unfinished GPU resources"); return;
       }
       waits.push_back(retry_timer);
     }
     if (WaitForMultipleObjects(static_cast<DWORD>(waits.size()), waits.data(), FALSE, INFINITE) == WAIT_FAILED) {
-      wait_failed = true; fail("Native GPU worker wait failed; retaining unfinished GPU resources"); stop();
+      wait_failed = true; fail_connection("Frame-forwarding GPU worker wait failed; retaining unfinished GPU resources");
     }
   }
   void relay_loop() {
+    std::map<uint64_t, std::shared_ptr<RelaySource>> sources;
     std::unique_ptr<GpuJob> reading, uploading;
     std::deque<GpuJob> pending;
     bool retiring = false, stalled_reported = false;
@@ -490,11 +495,11 @@ struct Receiver {
         std::string diagnostic;
         if (!relay_idle(diagnostic)) {
           if (!stalled_reported && std::chrono::steady_clock::now() >= cleanup_deadline) {
-            stalled_reported = true; fail("Native GPU cleanup is stalled; close is pending and resources and budget remain retained");
+            stalled_reported = true; report_blocked("Frame-forwarding GPU cleanup is stalled; resources and budget remain retained");
           }
           wait_relay(reading.get(), uploading.get(), pending, true); continue;
         }
-        reading.reset(); uploading.reset(); pending.clear();
+        reading.reset(); uploading.reset(); pending.clear(); sources.clear();
         std::deque<GpuJob> remaining;
         { std::lock_guard<std::mutex> lock(jobs_mutex); remaining.swap(jobs); }
         for (auto& job : remaining) if (job.retirement) ledger->budget->release(job.retirement);
@@ -506,19 +511,24 @@ struct Receiver {
           deliver_frame(std::move(uploading->event)); uploading.reset();
         }
         if (reading) {
-          if (std::chrono::steady_clock::now() >= reading->event->deadline) throw std::runtime_error("Native source readback timed out");
+          if (std::chrono::steady_clock::now() >= reading->event->deadline) throw std::runtime_error("Frame-forwarding source readback timed out");
           const auto complete = relay_readback_ready(reading->staging->texture, false, diagnostic);
           if (complete < 0) throw std::runtime_error(diagnostic);
           if (complete > 0) {
             Packet packet; packet.kind = dsh_frame_forwarding::release; packet.frame_id = ledger->release_source(reading->event->delivery);
-            if (!enqueue(packet)) throw std::runtime_error("Cannot return native source credit");
+            if (!enqueue(packet)) throw std::runtime_error("Cannot return frame-forwarding source credit");
             if (latest) pending.clear();
+            // A staged replaceable frame supersedes older staged replaceable frames; ordered frames stay queued.
+            else if (reading->event->packet.max_frames & frame_replaceable) {
+              pending.erase(std::remove_if(pending.begin(), pending.end(),
+                [](const GpuJob& job) { return (job.event->packet.max_frames & frame_replaceable) != 0; }), pending.end());
+            }
             pending.push_back(std::move(*reading)); reading.reset();
           }
         }
         if (!uploading && !pending.empty()) {
           auto& job = pending.front();
-          if (std::chrono::steady_clock::now() >= job.event->deadline) throw std::runtime_error("Native frame expired before upload");
+          if (std::chrono::steady_clock::now() >= job.event->deadline) throw std::runtime_error("Frame-forwarding frame expired before upload");
           auto target = available_slot(relay_targets);
           if (target) {
             const auto& packet = job.event->packet;
@@ -543,19 +553,22 @@ struct Receiver {
           }
         }
         if (found) {
-          if (job.retirement) ledger->budget->release(job.retirement);
+          if (job.retirement) {
+            sources.erase(job.allocation);
+            ledger->budget->release(job.retirement);
+          }
           else {
             auto& event = *job.event; const auto& packet = event.packet;
-            if (std::chrono::steady_clock::now() >= event.deadline) throw std::runtime_error("Native frame expired in source queue");
-            if (!resource_dimensions(event.resource, packet.width, packet.height, packet.stride, diagnostic, event.adapter, &event.source_keyed_mutex)) throw std::runtime_error(diagnostic);
-            if (producer_adapter != event.adapter) throw std::runtime_error("Native texture adapter differs from producer handshake");
+            if (std::chrono::steady_clock::now() >= event.deadline) throw std::runtime_error("Frame-forwarding frame expired in source queue");
             job.staging = staging;
-            if (!relay_readback_begin(event.resource, packet.width, packet.height, staging->texture, diagnostic, event.deadline)) throw std::runtime_error(diagnostic);
+            if (!relay_readback_begin(event.resource, packet.width, packet.height, packet.stride, staging->texture, sources[packet.allocation_id], diagnostic,
+                event.adapter, &event.source_keyed_mutex, event.deadline)) throw std::runtime_error(diagnostic);
+            if (producer_adapter != event.adapter) throw std::runtime_error("Frame-forwarding texture adapter differs from producer handshake");
             reading = std::make_unique<GpuJob>(std::move(job));
           }
           continue;
         }
-      } catch (const std::exception& exception) { if (!stopped) fail(exception.what()); stop(); continue; }
+      } catch (const std::exception& exception) { fail_connection(exception.what()); continue; }
       wait_relay(reading.get(), uploading.get(), pending, false);
     }
     { std::lock_guard<std::mutex> lock(ledger->mutex); relay_staging.clear(); relay_targets.clear(); }
@@ -583,7 +596,7 @@ struct Receiver {
         if (!gpu_idle(diagnostic)) {
           if (!stalled_reported && std::chrono::steady_clock::now() >= cleanup_deadline) {
             stalled_reported = true;
-            fail("Native GPU cleanup is stalled; close is pending and resources and budget remain retained");
+            report_blocked("Frame-forwarding GPU cleanup is stalled; resources and budget remain retained");
           }
           wait_gpu(active, true); continue;
         }
@@ -599,7 +612,7 @@ struct Receiver {
             advance(active[index]);
           }
           deliver_ready(active);
-        } catch (const std::exception& exception) { if (!stopped) fail(exception.what()); stop(); continue; }
+        } catch (const std::exception& exception) { fail_connection(exception.what()); continue; }
       }
 #endif
       GpuJob job; bool found = false, finished;
@@ -625,7 +638,7 @@ struct Receiver {
             else
 #endif
             deliver_frame(std::move(job.event));
-          } catch (const std::exception& exception) { if (!stopped) fail(exception.what()); stop(); }
+          } catch (const std::exception& exception) { fail_connection(exception.what()); }
         }
         continue;
       }
@@ -642,38 +655,28 @@ struct Receiver {
     relay_textures.clear(); relay_device.reset();
 #endif
   }
+  uint64_t next_delivery();
   void read_loop() {
-    bool authenticated = false;
-    while (!stopped && !dispatcher->failed) {
+    while (!stopped) {
       Received received;
       int result = channel->receive(received, 100);
       if (result == 0) continue;
-      if (result < 0) break;
+      if (result < 0) {
+        if (channel->foreign_packet()) fail_connection("Frame-forwarding producer sent a packet for another connection");
+        else if (!stopped) fail_connection("Frame-forwarding producer connection lost");
+        break;
+      }
       const auto received_at = std::chrono::steady_clock::now();
       auto& packet = received.packet;
-      if (packet.marker != magic || packet.version != DSH_FRAME_FORWARDING_PROTOCOL_VERSION || !std::memchr(packet.text, 0, sizeof(packet.text))) {
-        release_resource(received.resource); fail("Native render protocol mismatch"); break;
+      if (packet.marker != magic || !std::memchr(packet.text, 0, sizeof(packet.text))) {
+        release_resource(received.resource); fail_connection("Frame-forwarding producer sent an invalid packet"); break;
       }
-      if (!authenticated) {
-        if (packet.kind != hello || received.resource || std::strncmp(packet.token, endpoint.token.c_str(), sizeof(packet.token)) != 0) {
-          release_resource(received.resource); fail("Native render producer authentication failed"); break;
-        }
-        {
-          std::unique_lock<std::mutex> lock(ledger->mutex);
-          while (!stopped && !expected_pid) bound.wait_for(lock, std::chrono::milliseconds(100));
-        }
-        if (stopped) break;
-        if (received.pid != expected_pid) { fail("Native render producer identity mismatch"); break; }
-        producer_adapter = packet.text;
-        presentation_path = resolve_presentation_path(producer_adapter, display_adapter, (packet.max_frames & hello_keyed_mutex) != 0);
-        allocation_factor = allocation_bytes_factor(presentation_path);
-        Packet response; response.kind = ready; response.max_frames = max_frames; response.max_bytes = source_byte_budget(presentation_path, max_frames, max_bytes);
-        if (!channel->send(response)) break;
-        authenticated = true; ledger->connected = true;
-        auto event = new Event; event->type = "connected"; event->pid = received.pid; emit(event);
-        continue;
+      if (packet.version != DSH_FRAME_FORWARDING_PROTOCOL_VERSION) {
+        release_resource(received.resource);
+        fail_connection("Frame-forwarding protocol mismatch: producer version " + std::to_string(packet.version)
+          + ", receiver version " + std::to_string(DSH_FRAME_FORWARDING_PROTOCOL_VERSION));
+        break;
       }
-      if (received.pid != expected_pid) { release_resource(received.resource); fail("Native render sender identity changed"); break; }
       if (packet.kind == allocate && !received.resource) {
         bool valid;
         {
@@ -690,7 +693,7 @@ struct Receiver {
 #endif
           if (valid) ledger->allocations.emplace(packet.allocation_id, ledger->budget->request(packet.allocation_id, packet.max_bytes * allocation_factor, output));
         }
-        if (!valid) { fail("Invalid native render allocation request"); break; }
+        if (!valid) { fail_connection("Invalid frame-forwarding allocation request"); break; }
       } else if (packet.kind == deallocate && !received.resource) {
         bool used = false;
         std::shared_ptr<Reservation> reservation;
@@ -702,13 +705,13 @@ struct Receiver {
             reservation = allocation->second; ledger->allocations.erase(allocation);
           }
         }
-        if (used) { fail("Producer released an in-use native render allocation"); break; }
+        if (used) { fail_connection("Producer released an in-use frame-forwarding allocation"); break; }
         if (reservation) {
           GpuJob job{{}, packet.allocation_id, std::move(reservation)};
           if (!post(std::move(job))) {
             // Close retires this reservation after the worker has drained its GPU resources.
             { std::lock_guard<std::mutex> lock(ledger->mutex); ledger->allocations.emplace(packet.allocation_id, std::move(job.retirement)); }
-            fail("Native GPU job queue rejected allocation retirement"); break;
+            fail_connection("Frame-forwarding GPU job queue rejected allocation retirement"); break;
           }
         }
         if (presentation_path == PresentationPath::iosurface) clear_validation_device();
@@ -721,7 +724,7 @@ struct Receiver {
 #else
             packet.stride != packet.width * 4) {
 #endif
-          release_resource(received.resource); fail("Invalid native render frame fields"); break;
+          release_resource(received.resource); fail_connection("Invalid frame-forwarding frame fields"); break;
         }
 #if defined(__APPLE__)
         const auto size = resource_bytes(received.resource);
@@ -729,7 +732,7 @@ struct Receiver {
         const auto size = static_cast<uint64_t>(packet.stride) * packet.height;
 #endif
         bool accepted;
-        const auto delivery = next_delivery++;
+        const auto delivery = next_delivery();
         {
           std::lock_guard<std::mutex> lock(ledger->mutex);
           auto allocation = ledger->allocations.find(packet.allocation_id);
@@ -739,46 +742,278 @@ struct Receiver {
           for (auto& frame : ledger->frames) if (frame.second.resource && (frame.second.allocation == packet.allocation_id || frame.second.source_id == packet.frame_id)) accepted = false;
           if (accepted) { ledger->frames.emplace(delivery, HeldFrame{received.resource, size, packet.allocation_id, packet.frame_id}); ledger->bytes += size; }
         }
-        if (!accepted) { release_resource(received.resource); fail("Native render frame budget or identifier violated"); break; }
+        if (!accepted) { release_resource(received.resource); fail_connection("Frame-forwarding frame budget or identifier violated"); break; }
         auto event = std::make_unique<Event>(); event->type = "frame"; event->packet = packet; event->resource = received.resource; event->delivery = delivery;
-        event->ledger = ledger; event->deadline = received_at + std::chrono::milliseconds(readback_timeout);
+        event->ledger = ledger; event->source = weak_from_this(); event->deadline = received_at + std::chrono::milliseconds(readback_timeout);
         if (presentation_path == PresentationPath::iosurface) process_frame(std::move(event));
         else {
           GpuJob job; job.event = std::move(event);
-          if (!post(std::move(job))) { fail("Native GPU job queue rejected frame"); break; }
+          if (!post(std::move(job))) { fail_connection("Frame-forwarding GPU job queue rejected frame"); break; }
         }
       } else if (packet.kind == message && !received.resource) {
         auto event = new Event; event->type = "message"; event->text = packet.text; if (!emit(event)) break;
       } else if (packet.kind == goodbye && !received.resource) break;
-      else { release_resource(received.resource); fail("Unexpected native render message"); break; }
+      else { release_resource(received.resource); fail_connection("Unexpected frame-forwarding message"); break; }
     }
   }
-  void run() {
+  void run();
+};
+struct CloseWork { napi_deferred deferred = nullptr; napi_ref keep = nullptr; };
+/** Constant-time comparison of a presented TX secret. */
+bool same_secret(const char (&presented)[65], const std::string& expected) {
+  if (!std::memchr(presented, 0, sizeof(presented)) || std::strlen(presented) != expected.size()) return false;
+  unsigned char difference = 0;
+  for (size_t index = 0; index < expected.size(); ++index) difference |= static_cast<unsigned char>(presented[index] ^ expected[index]);
+  return difference == 0;
+}
+/**
+ * One logical channel: Idle, Active(N) and Draining(N) while it accepts producers, then Closed. While connection N is
+ * active, other candidates are refused as busy; while it drains, one authenticated successor waits and others are
+ * refused. The successor receives ready once N's frames are released.
+ */
+struct Receiver {
+  napi_env env = nullptr;
+  napi_async_cleanup_hook_handle cleanup = nullptr;
+  // Signals worker completion to the JavaScript thread; its finalizer frees the owning holder.
+  napi_threadsafe_function done = nullptr;
+  std::atomic<bool> ended{false};
+  bool environment_closing = false, closing_handle = false;
+  bool main_released = false, worker_released = false, dispatcher_closed = false;
+  std::mutex dispatch_mutex;
+  std::unique_ptr<CloseWork> close_work;
+  std::unique_ptr<Listener> listener;
+  Endpoint endpoint;
+  uint32_t max_frames = 0;
+  uint64_t max_bytes = 0;
+  uint32_t readback_timeout = 0;
+  std::string display_adapter;
+  bool latest = false;
+  std::shared_ptr<Budget> budget;
+  std::shared_ptr<DrainSignal> drain = std::make_shared<DrainSignal>();
+  std::atomic<uint64_t> deliveries{1};
+  std::mutex state_mutex;
+  uint64_t next_connection = 1;
+  /** The active or draining connection. */
+  std::shared_ptr<Connection> current;
+  /** An authenticated successor waiting for the current connection to drain. */
+  std::unique_ptr<Candidate> waiting;
+  /** Ended connections whose threads have not been joined, or whose frames are still held after close. */
+  std::vector<std::shared_ptr<Connection>> retired;
+  std::atomic<bool> stopped{false};
+  /** A failed dispatch requests a stop without taking state_mutex. */
+  std::atomic<bool> stopping{false};
+  napi_threadsafe_function callback = nullptr;
+  std::thread worker;
+  bool closing = false;
+  bool emit(Event* event) {
+    {
+      std::lock_guard<std::mutex> lock(dispatch_mutex);
+      if (dispatcher_closed || worker_released) { delete event; return false; }
+      const auto result = napi_call_threadsafe_function(callback, event, napi_tsfn_nonblocking);
+      if (result == napi_ok) return true;
+      // napi_closing relinquishes the native thread's TSFN reference.
+      if (result != napi_closing) napi_release_threadsafe_function(callback, napi_tsfn_release);
+      worker_released = true; dispatcher_closed = true;
+    }
+    // Callers may hold state_mutex; the listener performs the stop this requests.
+    delete event; stopping = true; drain->notify(); return false;
+  }
+  void close_dispatcher() {
+    std::lock_guard<std::mutex> lock(dispatch_mutex);
+    dispatcher_closed = true;
+    if (!worker_released) { worker_released = true; napi_release_threadsafe_function(callback, napi_tsfn_release); }
+    if (!main_released) { main_released = true; napi_release_threadsafe_function(callback, napi_tsfn_abort); }
+  }
+  /** Close the channel: the listener stops, a waiting successor is refused and the current connection ends. */
+  void stop() {
+    std::shared_ptr<Connection> active;
+    std::unique_ptr<Candidate> successor;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex);
+      if (stopped.exchange(true)) return;
+      active = current; successor = std::move(waiting);
+      if (listener) listener->interrupt();
+    }
+    if (successor) refuse(*successor, reject_closed);
+    if (active) active->stop();
+    drain->notify();
+  }
+  void fail_channel(const std::string& text) {
+    auto event = new Event; event->type = "failed"; event->text = text; emit(event); stop();
+  }
+  void refuse(Candidate& candidate, const std::string& reason) {
+    Packet refusal; refusal.kind = goodbye; std::snprintf(refusal.text, sizeof(refusal.text), "%s", reason.c_str());
+    candidate.channel->send(refusal);
+    candidate.channel.reset();
+    auto event = new Event; event->type = "rejected"; event->text = reason; emit(event);
+  }
+  /** @returns The refusal reason, or empty for a producer holding the credential that supports transferable channels. */
+  std::string authenticate(const Candidate& candidate) const {
+    const auto& packet = candidate.hello.packet;
+    if (packet.marker != magic || packet.kind != hello || !std::memchr(packet.text, 0, sizeof(packet.text))) return reject_credential;
+    if (packet.version != DSH_FRAME_FORWARDING_PROTOCOL_VERSION)
+      return std::string(reject_protocol) + ": producer version " + std::to_string(packet.version)
+        + ", receiver version " + std::to_string(DSH_FRAME_FORWARDING_PROTOCOL_VERSION);
+    if (!same_secret(packet.token, endpoint.token)) return reject_credential;
+    if (!(packet.max_frames & hello_transferable)) return reject_capability;
+    return {};
+  }
+  /** Promote an authenticated candidate to the current connection; the caller holds state_mutex. */
+  void start(std::unique_ptr<Candidate> candidate) {
+    std::shared_ptr<Connection> connection;
     try {
-      writer = std::thread([this] { write_loop(); });
-      copier = std::thread([this] { copy_loop(); });
-      read_loop();
-    } catch (const std::exception& exception) { fail(exception.what()); }
+      connection = std::make_shared<Connection>(*this, next_connection++, candidate->hello.pid, std::move(candidate->channel));
+    } catch (const std::exception& exception) {
+      auto event = new Event; event->type = "rejected"; event->text = exception.what(); emit(event); return;
+    }
+    const auto& hello_packet = candidate->hello.packet;
+    connection->producer_adapter = hello_packet.text;
+    connection->presentation_path = resolve_presentation_path(connection->producer_adapter, display_adapter, (hello_packet.max_frames & hello_keyed_mutex) != 0);
+    connection->allocation_factor = allocation_bytes_factor(connection->presentation_path);
+    connection->channel->bind_connection(connection->id);
+    Packet response; response.kind = ready; response.max_frames = max_frames;
+    response.max_bytes = source_byte_budget(connection->presentation_path, max_frames, max_bytes);
+    // A candidate that vanished while waiting takes no connection.
+    if (!connection->channel->send(response)) return;
+    connection->ledger->connected = true;
+    current = connection;
+    auto event = new Event; event->type = "connected"; event->pid = connection->pid; event->connection = connection->id; emit(event);
+    connection->thread = std::thread([raw = connection.get()] { raw->run(); });
+  }
+  void admit(std::unique_ptr<Candidate> candidate) {
+    if (const auto reason = authenticate(*candidate); !reason.empty()) { refuse(*candidate, reason); return; }
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (stopped) refuse(*candidate, reject_closed);
+    else if (!current) start(std::move(candidate));
+    else if (!current->ledger->connected && !waiting) waiting = std::move(candidate);
+    else refuse(*candidate, reject_busy);
+  }
+  /** A waiting successor that disconnected, or spoke before ready, gives up its place; the caller holds state_mutex. */
+  void probe_waiting() {
+    if (!waiting) return;
+    Received early;
+    const auto result = waiting->channel->receive(early, 0);
+    if (result == 0) return;
+    if (result == 1) { release_resource(early.resource); refuse(*waiting, reject_credential); }
+    waiting.reset();
+  }
+  void join_retired() {
+    std::vector<std::shared_ptr<Connection>> ended_connections;
+    { std::lock_guard<std::mutex> lock(state_mutex); ended_connections = retired; }
+    for (auto& connection : ended_connections) if (connection->thread.joinable()) connection->thread.join();
+    std::lock_guard<std::mutex> lock(state_mutex);
+    retired.erase(std::remove_if(retired.begin(), retired.end(), [](const std::shared_ptr<Connection>& connection) {
+      return !connection->thread.joinable() && connection->ledger->empty();
+    }), retired.end());
+  }
+  void listen_loop() {
+    try {
+      while (!stopped && !stopping) {
+        join_retired();
+        { std::lock_guard<std::mutex> lock(state_mutex); probe_waiting(); }
+        auto candidate = std::make_unique<Candidate>();
+        const auto result = listener->accept(*candidate, 100);
+        if (result < 0) { if (!stopped && !stopping) fail_channel("Frame-forwarding channel listener failed"); break; }
+        if (result == 1) admit(std::move(candidate));
+      }
+    } catch (const std::exception& exception) { fail_channel(exception.what()); }
     stop();
-    { std::lock_guard<std::mutex> lock(jobs_mutex); input_done = true; }
-    notify_jobs();
-    if (copier.joinable()) copier.join();
-    if (writer.joinable()) writer.join();
-    clear_validation_device();
-    ledger->connected = false;
-    Packet closing; closing.kind = goodbye; channel->send(closing);
-    ledger->retire_idle();
-    auto event = new Event; event->type = "disconnected"; emit(event);
-    stop();
+    std::shared_ptr<Connection> active;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex);
+      // Dropping the listener withdraws the endpoint, so the TX credential no longer connects.
+      listener.reset();
+      active = current;
+    }
+    if (active && active->thread.joinable()) active->thread.join();
+    join_retired();
     {
       std::lock_guard<std::mutex> lock(dispatch_mutex);
       if (!worker_released) { worker_released = true; napi_release_threadsafe_function(callback, napi_tsfn_release); }
     }
-    ended = true; uv_async_send(&done);
+    ended = true;
+    // A closing environment finishes through its async cleanup hook instead.
+    napi_call_threadsafe_function(done, nullptr, napi_tsfn_nonblocking);
+  }
+  /** Release one delivery of whichever connection owns it; credit returns only to that connection while it is connected. */
+  bool release(uint64_t delivery) {
+    std::vector<std::shared_ptr<Connection>> owners;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex);
+      if (current) owners.push_back(current);
+      owners.insert(owners.end(), retired.begin(), retired.end());
+    }
+    for (auto& connection : owners) {
+      uint64_t source_id = 0;
+      if (!connection->ledger->release(delivery, true, &source_id)) continue;
+      connection->notify_jobs();
+      if (source_id) {
+        Packet packet; packet.kind = dsh_frame_forwarding::release; packet.frame_id = source_id;
+        if (connection->ledger->connected && !connection->enqueue(packet)) connection->stop();
+      }
+      return true;
+    }
+    return false;
+  }
+  /** Queue control JSON for one connection; false when that connection is not the current, connected one. */
+  bool send(uint64_t connection_id, const Packet& packet) {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    return current && current->id == connection_id && current->ledger->connected && current->enqueue(packet);
   }
 };
-void receiver_done_closed(uv_handle_t* handle) {
-  auto holder = static_cast<std::shared_ptr<Receiver>*>(handle->data);
+Connection::Connection(Receiver& receiver, uint64_t connection, uint32_t producer, std::unique_ptr<Channel> link)
+    : owner(receiver), id(connection), pid(producer), channel(std::move(link)), max_frames(receiver.max_frames),
+      max_bytes(receiver.max_bytes), readback_timeout(receiver.readback_timeout), display_adapter(receiver.display_adapter),
+      latest(receiver.latest) {
+  ledger->budget = receiver.budget; ledger->drain = receiver.drain;
+#if defined(_WIN32)
+  jobs_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  retry_timer = reinterpret_cast<HANDLE>(create_gpu_retry_timer());
+  if (!jobs_event || !retry_timer) {
+    if (jobs_event) CloseHandle(jobs_event);
+    if (retry_timer) CloseHandle(retry_timer);
+    throw std::runtime_error("Cannot create frame-forwarding GPU worker wake event or retry timer");
+  }
+#endif
+}
+bool Connection::emit(Event* event) { event->connection = id; return owner.emit(event); }
+void Connection::report_blocked(const std::string& text) {
+  auto event = new Event; event->type = "drain-blocked"; event->text = text; emit(event);
+}
+uint64_t Connection::next_delivery() { return owner.deliveries.fetch_add(1); }
+void Connection::run() {
+  try {
+    writer = std::thread([this] { write_loop(); });
+    copier = std::thread([this] { copy_loop(); });
+    read_loop();
+  } catch (const std::exception& exception) { fail_connection(exception.what()); }
+  stop();
+  { std::lock_guard<std::mutex> lock(jobs_mutex); input_done = true; }
+  notify_jobs();
+  if (copier.joinable()) copier.join();
+  if (writer.joinable()) writer.join();
+  clear_validation_device();
+  ledger->connected = false;
+  // Releasing the channel closes the producer's connection port or pipe instance.
+  { std::lock_guard<std::mutex> lock(output->mutex); channel.reset(); }
+  ledger->retire_idle();
+  {
+    auto event = new Event; event->type = "disconnected";
+    { std::lock_guard<std::mutex> lock(failure_mutex); event->text = failure; }
+    emit(event);
+  }
+  {
+    std::unique_lock<std::mutex> lock(owner.drain->mutex);
+    owner.drain->changed.wait(lock, [&] { return owner.stopped.load() || owner.stopping.load() || ledger->empty(); });
+  }
+  const bool drained = ledger->empty();
+  if (drained) { auto event = new Event; event->type = "drained"; emit(event); }
+  std::lock_guard<std::mutex> lock(owner.state_mutex);
+  if (owner.current.get() == this) { owner.retired.push_back(owner.current); owner.current.reset(); }
+  if (drained && !owner.stopped && owner.waiting) owner.start(std::move(owner.waiting));
+}
+void receiver_done_finalized(napi_env, void* data, void*) {
+  auto holder = static_cast<std::shared_ptr<Receiver>*>(data);
   if ((*holder)->cleanup) napi_remove_async_cleanup_hook((*holder)->cleanup);
   delete holder;
 }
@@ -800,33 +1035,37 @@ void receiver_finish_on_main(Receiver* self) {
   self->closing_handle = true;
   // The reader joins both I/O helpers and drains submitted GPU work before setting ended.
   if (self->worker.joinable()) self->worker.join();
-  self->channel.reset();
   settle_close(self);
   {
     std::lock_guard<std::mutex> lock(self->dispatch_mutex);
     if (!self->main_released) { self->main_released = true; napi_release_threadsafe_function(self->callback, napi_tsfn_release); }
   }
-  uv_close(reinterpret_cast<uv_handle_t*>(&self->done), receiver_done_closed);
+  napi_release_threadsafe_function(self->done, napi_tsfn_release);
 }
-void receiver_abandon_setup(Receiver* self, bool handle_initialized) {
+void receiver_abandon_setup(Receiver* self, std::shared_ptr<Receiver>* holder) {
   self->stop(); self->ended = true; self->environment_closing = true; self->closing_handle = true;
   if (self->callback) self->close_dispatcher();
-  if (handle_initialized) uv_close(reinterpret_cast<uv_handle_t*>(&self->done), receiver_done_closed);
-  else { delete static_cast<std::shared_ptr<Receiver>*>(self->done.data); self->done.data = nullptr; }
+  if (self->done) napi_release_threadsafe_function(self->done, napi_tsfn_abort);
+  else delete holder;
 }
 napi_value string(napi_env env, const std::string& value) { napi_value result; napi_create_string_utf8(env, value.data(), value.size(), &result); return result; }
 napi_value number(napi_env env, double value) { napi_value result; napi_create_double(env, value, &result); return result; }
 void property(napi_env env, napi_value object, const char* name, napi_value value) { napi_set_named_property(env, object, name, value); }
-void dispatch(napi_env env, napi_value callback, void* context, void* data) {
+/** End the connection of a frame that cannot be delivered; the frame's ledger entry is released with the event. */
+void undeliverable(const Event& event, const char* text) {
+  if (auto connection = event.source.lock()) connection->fail_connection(text);
+}
+void dispatch(napi_env env, napi_value callback, void*, void* data) {
   std::unique_ptr<Event> event(static_cast<Event*>(data));
   if (!env || !callback) return;
-  auto& dispatcher = **static_cast<std::shared_ptr<Dispatcher>*>(context);
-  if (event->type == "frame" && (dispatcher.failed || !event->ledger->accepting_frames)) return;
+  // A frame of a stopped connection is released undelivered; one that outlived its deadline ends its connection.
+  if (event->type == "frame" && !event->ledger->accepting_frames) return;
   if (event->type == "frame" && std::chrono::steady_clock::now() >= event->deadline) {
-    dispatcher.failed = true; event->type = "error"; event->text = "Native frame expired in JavaScript delivery queue";
+    undeliverable(*event, "Frame-forwarding frame expired in the JavaScript delivery queue"); return;
   }
   napi_value object; napi_create_object(env, &object);
   property(env, object, "type", string(env, event->type));
+  if (event->connection) property(env, object, "connectionId", number(env, static_cast<double>(event->connection)));
   if (event->type == "frame") {
     property(env, object, "frameId", number(env, static_cast<double>(event->packet.frame_id)));
     property(env, object, "deliveryId", number(env, static_cast<double>(event->delivery)));
@@ -838,36 +1077,26 @@ void dispatch(napi_env env, napi_value callback, void* context, void* data) {
     property(env, object, "sourceKeyedMutex", source_keyed_mutex);
     napi_value buffer;
     if (napi_create_buffer_copy(env, sizeof(event->resource), &event->resource, nullptr, &buffer) != napi_ok) {
-      dispatcher.failed = true;
       bool pending = false;
       napi_is_exception_pending(env, &pending);
       if (pending) { napi_value exception; napi_get_and_clear_last_exception(env, &exception); }
-      napi_create_object(env, &object);
-      property(env, object, "type", string(env, "error"));
-      property(env, object, "text", string(env, "Cannot allocate native render handle buffer"));
-    } else {
-      property(env, object, "handle", buffer);
-      napi_value presentation;
-      if (event->presentation_adapter.empty()) napi_get_null(env, &presentation);
-      else presentation = string(env, event->presentation_adapter);
-      property(env, object, "presentationAdapterId", presentation);
+      undeliverable(*event, "Cannot allocate frame-forwarding handle buffer"); return;
     }
+    property(env, object, "handle", buffer);
+    napi_value presentation;
+    if (event->presentation_adapter.empty()) napi_get_null(env, &presentation);
+    else presentation = string(env, event->presentation_adapter);
+    property(env, object, "presentationAdapterId", presentation);
     property(env, object, "adapterId", string(env, event->adapter));
-  } else if (event->type == "connected") property(env, object, "pid", number(env, event->pid));
-  else if (!event->text.empty()) property(env, object, "text", string(env, event->text));
-  if (event->type == "frame" && !dispatcher.failed) {
     std::lock_guard<std::mutex> lock(event->ledger->mutex);
     if (!event->ledger->accepting_frames) return;
     if (std::chrono::steady_clock::now() >= event->deadline) {
-      dispatcher.failed = true;
-      napi_create_object(env, &object);
-      property(env, object, "type", string(env, "error"));
-      property(env, object, "text", string(env, "Native frame expired during JavaScript delivery"));
-    } else {
-      event->ledger->frames.at(event->delivery).delivered = true;
-      event->delivered = true;
+      undeliverable(*event, "Frame-forwarding frame expired during JavaScript delivery"); return;
     }
-  }
+    event->ledger->frames.at(event->delivery).delivered = true;
+    event->delivered = true;
+  } else if (event->type == "connected") property(env, object, "pid", number(env, event->pid));
+  else if (!event->text.empty() || event->type == "message") property(env, object, "text", string(env, event->text));
   napi_value global, result; napi_get_global(env, &global); napi_call_function(env, global, callback, 1, &object, &result);
 }
 napi_value fail(napi_env env, const char* text) { napi_throw_error(env, nullptr, text); return nullptr; }
@@ -900,54 +1129,45 @@ napi_value create(napi_env env, napi_callback_info info) {
       napi_get_value_string_utf8(env, args[4], adapter, sizeof(adapter), &adapter_size) != napi_ok || adapter_size >= sizeof(adapter) - 1 ||
       napi_typeof(env, args[2], &callback_type) != napi_ok || callback_type != napi_function) return fail(env, "Invalid native receiver options");
 #if defined(_WIN32)
-  if (!adapter_size) return fail(env, "Native rendering unavailable: Windows requires a display adapter");
+  if (!adapter_size) return fail(env, "Frame forwarding unavailable: Windows requires a display adapter");
 #endif
   std::shared_ptr<Receiver> value;
-  bool handle_initialized = false;
+  // Owned by the completion function once it exists; freed by its finalizer.
+  std::shared_ptr<Receiver>* done_holder = nullptr;
   try {
     value = std::make_shared<Receiver>(); value->env = env;
-#if defined(_WIN32)
-    value->jobs_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    value->retry_timer = reinterpret_cast<HANDLE>(create_gpu_retry_timer());
-    if (!value->jobs_event || !value->retry_timer) return fail(env, "Cannot create GPU worker wake event or retry timer");
-#endif
     value->max_frames = static_cast<uint32_t>(max_frames); value->max_bytes = max_bytes;
     value->display_adapter = adapter; value->readback_timeout = static_cast<uint32_t>(timeout); value->latest = latest;
     void* budget_pointer = nullptr;
-    if (napi_get_value_external(env, args[3], &budget_pointer) != napi_ok || !budget_pointer) return fail(env, "Invalid native render budget");
-    value->ledger->budget = *static_cast<std::shared_ptr<Budget>*>(budget_pointer);
-    if (max_bytes > value->ledger->budget->limit) return fail(env, "View budget exceeds shared native render budget");
+    if (napi_get_value_external(env, args[3], &budget_pointer) != napi_ok || !budget_pointer) return fail(env, "Invalid frame-forwarding budget");
+    value->budget = *static_cast<std::shared_ptr<Budget>*>(budget_pointer);
+    if (max_bytes > value->budget->limit) return fail(env, "Channel budget exceeds shared frame-forwarding budget");
     value->endpoint.pid = process_id(); value->endpoint.token = token();
 #if defined(__APPLE__)
     value->endpoint.name = "ai.deepseek.render." + token();
 #else
     value->endpoint.name = "\\\\.\\pipe\\dsh-render-" + token();
 #endif
-    value->channel = listen_channel(value->endpoint);
-    auto endpoint = std::string("1|") + std::to_string(value->endpoint.pid) + "|" + value->endpoint.token + "|" + value->endpoint.name;
-    auto name = string(env, "DSH native render receiver");
-    auto dispatcher = std::make_unique<std::shared_ptr<Dispatcher>>(value->dispatcher);
-    if (napi_create_threadsafe_function(env, args[2], nullptr, name, 256, 2, dispatcher.get(), [](napi_env env, void* data, void*) {
-      std::unique_ptr<std::shared_ptr<Dispatcher>> dispatcher(static_cast<std::shared_ptr<Dispatcher>*>(data));
-    }, dispatcher.get(), dispatch, &value->callback) != napi_ok)
-      return fail(env, "Cannot create native render event dispatcher");
-    dispatcher.release();
-    uv_loop_t* loop;
-    if (napi_get_uv_event_loop(env, &loop) != napi_ok) {
-      receiver_abandon_setup(value.get(), false); return fail(env, "Cannot find native receiver event loop");
+    value->listener = listen(value->endpoint, value->readback_timeout);
+    // The TX credential: producers present its secret; it names the receiver process, never a producer.
+    auto tx = std::string("1|") + std::to_string(value->endpoint.pid) + "|" + value->endpoint.token + "|" + value->endpoint.name;
+    auto name = string(env, "DSH frame-forwarding receiver");
+    if (napi_create_threadsafe_function(env, args[2], nullptr, name, 256, 2, nullptr, nullptr, nullptr, dispatch, &value->callback) != napi_ok)
+      return fail(env, "Cannot create frame-forwarding event dispatcher");
+    done_holder = new std::shared_ptr<Receiver>(value);
+    auto done_name = string(env, "DSH frame-forwarding receiver completion");
+    if (napi_create_threadsafe_function(env, nullptr, nullptr, done_name, 0, 1, done_holder, receiver_done_finalized, value.get(),
+      [](napi_env, napi_value, void* context, void*) { receiver_finish_on_main(static_cast<Receiver*>(context)); }, &value->done) != napi_ok) {
+      receiver_abandon_setup(value.get(), done_holder); return fail(env, "Cannot create native receiver completion handle");
     }
-    value->done.data = new std::shared_ptr<Receiver>(value);
-    if (uv_async_init(loop, &value->done, [](uv_async_t* handle) {
-      receiver_finish_on_main(static_cast<std::shared_ptr<Receiver>*>(handle->data)->get());
-    }) != 0) {
-      receiver_abandon_setup(value.get(), false); return fail(env, "Cannot create native receiver completion handle");
-    }
-    handle_initialized = true;
     if (napi_add_async_cleanup_hook(env, [](napi_async_cleanup_hook_handle, void* data) {
       auto self = static_cast<Receiver*>(data); self->environment_closing = true;
-      self->stop(); self->close_dispatcher(); receiver_finish_on_main(self);
+      self->stop(); self->close_dispatcher();
+      // Node closes the completion function during teardown, so wait for the worker here instead of relying on its signal.
+      if (self->worker.joinable()) self->worker.join();
+      receiver_finish_on_main(self);
     }, value.get(), &value->cleanup) != napi_ok) {
-      receiver_abandon_setup(value.get(), true); return fail(env, "Cannot register native receiver cleanup");
+      receiver_abandon_setup(value.get(), done_holder); return fail(env, "Cannot register native receiver cleanup");
     }
     napi_value external, result;
     auto raw = value.get();
@@ -956,35 +1176,26 @@ napi_value create(napi_env env, napi_callback_info info) {
       std::unique_ptr<std::shared_ptr<Receiver>> holder(static_cast<std::shared_ptr<Receiver>*>(data));
       (*holder)->stop(); (*holder)->close_dispatcher();
     }, nullptr, &external) != napi_ok) {
-      receiver_abandon_setup(raw, true); return fail(env, "Cannot create native receiver owner");
+      receiver_abandon_setup(raw, done_holder); return fail(env, "Cannot create native receiver owner");
     }
     holder.release();
-    napi_create_object(env, &result); property(env, result, "native", external); property(env, result, "endpoint", string(env, endpoint));
-    raw->worker = std::thread([raw] { raw->run(); });
+    napi_create_object(env, &result); property(env, result, "native", external); property(env, result, "tx", string(env, tx));
+    raw->worker = std::thread([raw] { raw->listen_loop(); });
     return result;
   } catch (const std::exception& exception) {
-    if (value && value->callback) receiver_abandon_setup(value.get(), handle_initialized);
+    if (value && value->callback) receiver_abandon_setup(value.get(), done_holder);
     return fail(env, exception.what());
   }
 }
-napi_value bind(napi_env env, napi_callback_info info) {
-  napi_value args[2]; size_t count = 2; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
-  if (count != 2) return fail(env, "Expected receiver and producer PID");
-  auto value = receiver(env, args[0]); uint64_t pid;
-  if (!value) return nullptr;
-  if (!uint_value(env, args[1], pid) || pid > UINT32_MAX || value->stopped || value->expected_pid) return fail(env, "Producer can only be bound once to a live receiver");
-  { std::lock_guard<std::mutex> lock(value->ledger->mutex); value->expected_pid = static_cast<uint32_t>(pid); }
-  value->bound.notify_all();
-  napi_value result; napi_get_undefined(env, &result); return result;
-}
 napi_value send(napi_env env, napi_callback_info info) {
-  napi_value args[2]; size_t count = 2; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
-  if (count != 2) return fail(env, "Expected receiver and control JSON");
-  auto value = receiver(env, args[0]); if (!value) return nullptr;
+  napi_value args[3]; size_t count = 3; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  if (count != 3) return fail(env, "Expected receiver, connection ID and control JSON");
+  auto value = receiver(env, args[0]); uint64_t connection; if (!value) return nullptr;
+  if (!uint_value(env, args[1], connection)) return fail(env, "Invalid frame-forwarding connection ID");
   Packet packet; packet.kind = message; size_t length;
-  if (napi_get_value_string_utf8(env, args[1], nullptr, 0, &length) != napi_ok || length >= sizeof(packet.text)) return fail(env, "Control message exceeds native render limit");
-  napi_get_value_string_utf8(env, args[1], packet.text, sizeof(packet.text), &length);
-  if (!value->enqueue(packet)) return fail(env, "Native render producer is disconnected");
+  if (napi_get_value_string_utf8(env, args[2], nullptr, 0, &length) != napi_ok || length >= sizeof(packet.text)) return fail(env, "Control message exceeds frame-forwarding limit");
+  napi_get_value_string_utf8(env, args[2], packet.text, sizeof(packet.text), &length);
+  if (!value->send(connection, packet)) return fail(env, "Frame-forwarding connection is not active");
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 napi_value release(napi_env env, napi_callback_info info) {
@@ -992,14 +1203,7 @@ napi_value release(napi_env env, napi_callback_info info) {
   if (count != 2) return fail(env, "Expected receiver and delivery ID");
   auto value = receiver(env, args[0]); uint64_t id; if (!value) return nullptr;
   if (!uint_value(env, args[1], id)) return fail(env, "Invalid delivery ID");
-  uint64_t source_id = 0;
-  const bool released = value->ledger->release(id, true, &source_id);
-  if (released) value->notify_jobs();
-  if (source_id) {
-    Packet packet; packet.kind = dsh_frame_forwarding::release; packet.frame_id = source_id;
-    if (value->ledger->connected && !value->enqueue(packet)) value->stop();
-  }
-  napi_value result; napi_get_boolean(env, released, &result); return result;
+  napi_value result; napi_get_boolean(env, value->release(id), &result); return result;
 }
 napi_value close(napi_env env, napi_callback_info info) {
   napi_value args[1]; size_t count = 1; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
@@ -1018,7 +1222,7 @@ napi_value close(napi_env env, napi_callback_info info) {
 napi_value create_budget(napi_env env, napi_callback_info info) {
   napi_value args[1]; size_t count = 1; napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   uint64_t bytes;
-  if (count != 1 || !uint_value(env, args[0], bytes)) return fail(env, "Invalid shared native render byte budget");
+  if (count != 1 || !uint_value(env, args[0], bytes)) return fail(env, "Invalid shared frame-forwarding byte budget");
   auto budget = new std::shared_ptr<Budget>(std::make_shared<Budget>(bytes));
   napi_value result;
   napi_create_external(env, budget, [](napi_env, void* data, void*) { delete static_cast<std::shared_ptr<Budget>*>(data); }, nullptr, &result);
@@ -1034,17 +1238,17 @@ napi_value get_adapter(napi_env env, napi_callback_info info) {
   return string(env, resource_adapter(handle));
 }
 napi_value initialize(napi_env env, napi_value exports) {
-  register_node_producer(env, exports);
   const napi_property_descriptor methods[] = {
     {"createBudget", nullptr, create_budget, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"getAdapter", nullptr, get_adapter, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"create", nullptr, create, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"bind", nullptr, bind, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"send", nullptr, send, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"release", nullptr, release, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"close", nullptr, close, nullptr, nullptr, nullptr, napi_default, nullptr}
   };
-  napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods); return exports;
+  napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods);
+  register_node_producer(env, exports);
+  return exports;
 }
 }
 NAPI_MODULE(NODE_GYP_MODULE_NAME, initialize)

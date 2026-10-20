@@ -33,6 +33,7 @@ std::unique_ptr<skgpu::graphite::Context> context;
 std::unique_ptr<skgpu::graphite::Recorder> recorder;
 std::mutex failureMutex;
 bool failed = false;
+bool shuttingDown = false;
 std::string failureDetail;
 std::string lastDeviceError;
 size_t surfaces = 0;
@@ -99,6 +100,10 @@ void initialize(WGPUInstance instance, WGPUDevice device, WGPUQueue queue, size_
     require(bool(recorder), "create recorder");
 }
 void shutdown() {
+    {
+        std::lock_guard lock(failureMutex);
+        shuttingDown = true;
+    }
     recorder.reset();
     context.reset();
 }
@@ -110,13 +115,17 @@ std::string failure() {
 }
 void deviceError(const char* message) {
     if (!message || !*message) return;
-    std::lock_guard lock(failureMutex);
-    lastDeviceError = message;
+    {
+        std::lock_guard lock(failureMutex);
+        lastDeviceError = message;
+    }
+    recordFailure(std::string("WebGPU device error: ") + message);
 }
 void deviceLost(WGPUDeviceLostReason reason, const char* message) {
     std::string detail;
     {
         std::lock_guard lock(failureMutex);
+        if (shuttingDown && reason == WGPUDeviceLostReason_Destroyed) return;
         detail = std::string("WebGPU device lost (") + deviceLostReasonName(reason) + ")";
         // A device can be lost without a message; the last uncaptured error then names the cause.
         const char* cause = message && *message ? message : lastDeviceError.c_str();
@@ -145,20 +154,23 @@ bool flush(bool wait) {
     if (!context) return true;
     if (isFailed()) return false;
     auto recording = recorder->snap();
-    if (recording) {
-        skgpu::graphite::InsertRecordingInfo insert;
-        insert.fRecording = recording.get();
-        if (context->insertRecording(insert) != skgpu::graphite::InsertStatus::kSuccess) {
-            recordFailure("inserting a Graphite recording failed");
-            return false;
-        }
+    if (!recording) {
+        recordFailure("recording Graphite work failed");
+        return false;
+    }
+    if (isFailed()) return false;
+    skgpu::graphite::InsertRecordingInfo insert;
+    insert.fRecording = recording.get();
+    if (context->insertRecording(insert) != skgpu::graphite::InsertStatus::kSuccess) {
+        recordFailure("inserting a Graphite recording failed");
+        return false;
     }
     if (!context->submit(wait ? skgpu::graphite::SyncToCpu::kYes : skgpu::graphite::SyncToCpu::kNo)) {
         recordFailure("submitting Graphite work failed");
         return false;
     }
     ++submissions;
-    return true;
+    return !isFailed();
 }
 sk_sp<SkImage> rasterImage(sk_sp<SkImage> image) {
     if (!isGraphite(image)) return image;

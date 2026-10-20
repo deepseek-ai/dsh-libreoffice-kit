@@ -36,7 +36,7 @@ async function fixture(t) {
     const output = join(directory, 'prebuilds', target); await mkdir(output, { recursive: true });
     const files = { 'frame-forwarding.node': object(target, true), [target.startsWith('win32-') ? 'dsh_frame_forwarding_sdk.lib' : 'libdsh_frame_forwarding_sdk.a']: archive(target) };
     for (const [file, bytes] of Object.entries(files)) await writeFile(join(output, file), bytes);
-    await writeFile(join(output, 'manifest.json'), JSON.stringify({ version: sdk.version, protocolVersion: 1,
+    await writeFile(join(output, 'manifest.json'), JSON.stringify({ version: sdk.version, protocolVersion: 1, capabilities: ['transferable-tx'],
       sourceCommit: 'a'.repeat(40), sourceDirty: false, platform: target, sources, files: Object.fromEntries(Object.entries(files).map(([file, bytes]) => [file, hash(bytes)])) }));
   }
   return { directory, version: sdk.version };
@@ -49,7 +49,7 @@ async function receipt(directory, target, change) {
 test('a complete four-target package has one source, protocol, and Kit version', async t => {
   const { directory, version } = await fixture(t);
   assert.deepEqual(await verifyFrameForwardingPrebuilds(directory, { version, sourceCommit: 'a'.repeat(40) }),
-    { version, protocolVersion: 1, sourceCommit: 'a'.repeat(40) });
+    { version, protocolVersion: 1, capabilities: ['transferable-tx'], sourceCommit: 'a'.repeat(40) });
 });
 for (const target of targets) {
   test(`missing ${target} prevents complete release verification`, async t => {
@@ -74,6 +74,7 @@ for (const [name, change, error] of [
   ['mixed source commits', value => { value.sourceCommit = 'b'.repeat(40); }, /source commit differs/],
   ['different versions', value => { value.version = '0.0.0'; }, /build receipt does not match/],
   ['different protocols', value => { value.protocolVersion = 2; }, /build receipt does not match/],
+  ['protocol 1 builds without transferable channels', value => { delete value.capabilities; }, /build receipt does not match/],
   ['omitted source hashes', value => { delete value.sources['src/node-producer.cc']; }, /source inventory differs/],
   ['unrecorded artifacts', value => { value.files['other.node'] = '0'.repeat(64); }, /artifact inventory differs/],
 ]) {
@@ -90,7 +91,7 @@ test('binary modification is rejected before attempting to load the addon', asyn
 test('SDK source modification is rejected', async t => {
   const { directory } = await fixture(t);
   await writeFile(join(directory, 'include/dsh_frame_forwarding.h'), 'changed');
-  await assert.rejects(verifyFrameForwardingPrebuilds(directory), /Native source receipt differs/);
+  await assert.rejects(verifyFrameForwardingPrebuilds(directory), /Frame-forwarding source receipt differs/);
 });
 test('the containing Kit version and requested source commit are checked', async t => {
   const { directory } = await fixture(t);

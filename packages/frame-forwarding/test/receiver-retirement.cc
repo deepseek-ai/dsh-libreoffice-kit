@@ -154,7 +154,8 @@ struct CopierProbe {
   std::shared_ptr<RelayDevice> relay_device = std::make_shared<RelayDevice>();
   std::atomic<unsigned> events_destroyed{0}, textures_destroyed{0};
   void stop() { stopped = true; }
-  void fail(const char*) { assert(false && "Unexpected cleanup error"); }
+  void fail_connection(const char*) { assert(false && "Unexpected cleanup error"); }
+  void report_blocked(const char*) { assert(false && "Unexpected stalled cleanup"); }
   bool gpu_idle(std::string&) { std::lock_guard<std::mutex> lock(completion_mutex); return completed; }
   void wait_gpu(const std::deque<GpuJob>& active, bool retiring) {
     assert(retiring && active.size() == 1);

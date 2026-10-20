@@ -67,7 +67,7 @@ export function verifyPackedInstall(directory, options = {}) {
     }
     const macOS = !wasmOnly && process.platform === 'darwin' ? auditMacOS(join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`)) : undefined;
     verifyKitPackage(join(consumer, 'node_modules', ...adapter.manifest.name.split('/')), true);
-    let nativeRender;
+    let frameForwarding;
     if (!wasmOnly) {
       const sdkConsumer = join(work, 'sdk-consumer');
       installOffline(sdkConsumer, adapter, archives, work, { omitOptional: true });
@@ -78,26 +78,27 @@ export function verifyPackedInstall(directory, options = {}) {
       const sdkEnvironment = { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' };
       for (const key of Object.keys(sdkEnvironment)) if (key.toLowerCase() === 'path') delete sdkEnvironment[key];
       sdkEnvironment.PATH = dirname(process.execPath);
-      nativeRender = JSON.parse(run(process.execPath,
+      frameForwarding = JSON.parse(run(process.execPath,
         [join(root, 'packages/frame-forwarding/scripts/verify-installed.mjs'), installedKit, platform],
         { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
-      assert(nativeRender.version === release.version && nativeRender.protocolVersion === 1
-        && nativeRender.sourceCommit === release.source.commit && nativeRender.target === platform,
+      assert(frameForwarding.version === release.version && frameForwarding.protocolVersion === 1
+        && JSON.stringify(frameForwarding.capabilities) === JSON.stringify(['transferable-tx'])
+        && frameForwarding.sourceCommit === release.source.commit && frameForwarding.target === platform,
       'Installed frame-forwarding identity differs from the candidate');
       const typecheck = JSON.parse(run(process.execPath,
         [join(root, 'packages/frame-forwarding/scripts/verify-installed-types.mjs'), installedKit],
         { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
       assert(typecheck.typescriptConsumer === true, 'Installed frame-forwarding TypeScript consumer failed');
-      nativeRender.typescriptConsumer = true;
-      nativeRender.officeEnginesInstalled = 0;
-      if (options.nativeRenderLifecycle) {
+      frameForwarding.typescriptConsumer = true;
+      frameForwarding.officeEnginesInstalled = 0;
+      if (options.frameForwardingLifecycle) {
         const sdkRoot = join(root, 'packages/frame-forwarding');
-        const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'stream-engine', 'relay-credit', 'keyed-producer', 'installed-presentation'];
+        const tests = ['transport', 'c-consumer', 'node-producer', 'receiver-fault', 'relay-credit', 'keyed-producer', 'installed-presentation'];
         run(process.execPath, ['--test', '--test-concurrency=1', ...tests.map(name => `test/${name}.test.mjs`)], {
           cwd: sdkRoot, timeout: 900_000, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '',
             DSH_FRAME_FORWARDING_PACKAGE_ROOT: join(installedKit, 'frame-forwarding') },
         });
-        nativeRender.lifecycle = true;
+        frameForwarding.lifecycle = true;
       }
     }
     cpSync(join(root, 'scripts/smoke-installed.mjs'), join(consumer, 'smoke.mjs'));
@@ -183,7 +184,7 @@ export function verifyPackedInstall(directory, options = {}) {
     // Record the installed adapter so a receipt proves which build converted.
     const adapterRecord = { name: adapter.manifest.name, version: adapter.manifest.version,
       file: basename(adapter.file), sha256: sha256(adapter.file) };
-    return { ...result, ...(windowsLongPaths ? { windowsLongPaths, windowsLongCli } : {}), ...(macOS ? { macOS } : {}), ...(nativeRender ? { nativeRender } : {}), adapter: adapterRecord, installedOutsideRepository: true, network: 'offline', installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, ...(keep ? { retainedInstallation: keep } : {}) };
+    return { ...result, ...(windowsLongPaths ? { windowsLongPaths, windowsLongCli } : {}), ...(macOS ? { macOS } : {}), ...(frameForwarding ? { frameForwarding } : {}), adapter: adapterRecord, installedOutsideRepository: true, network: 'offline', installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, ...(keep ? { retainedInstallation: keep } : {}) };
   } finally { rmSync(work, { recursive: true, force: true, maxRetries: 3 }); }
 }
 

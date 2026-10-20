@@ -67,7 +67,7 @@ async function until(predicate, label) {
   phase('renderer-ready');
   receiver = sdk.createReceiver({ maxFrames: 2, maxBytes: 1024 * 1024, budget: sdk.createBudget(1024 * 1024),
     displayAdapter: adapter, readbackTimeoutMs: 15000, presentation: 'shared-texture' }, event => {
-    if (event.type === 'error') report.errors.push(event.text);
+    if (event.type === 'failed' || (event.type === 'disconnected' && event.text)) report.errors.push(event.text);
     if (event.type === 'frame') {
       assert.equal(event.transport, 'shared-texture');
       const metadata = { viewId: event.frameId === 4 ? 'unobserved' : 'view', frameId: event.frameId,
@@ -81,10 +81,9 @@ async function until(predicate, label) {
       }).catch(error => { /* The failure callback records the error before releasing the delivery. */ });
     }
   });
-  producer = sdk.createProducer({ endpoint: receiver.endpoint, maxPendingOperations: 4, operationTimeoutMs: 15000 }, event => {
+  producer = sdk.createProducer({ tx: receiver.tx, maxPendingOperations: 4, operationTimeoutMs: 15000 }, event => {
     if (event.type === 'error') report.errors.push(event.text);
   });
-  receiver.bindProducer(process.pid);
   await producer.ready;
   for (const frameId of [1, 2, 3, 4]) {
     phase('frame-start', { frameId });

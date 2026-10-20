@@ -72,7 +72,7 @@ candidate pull request head, with the tag it should record:
 
 ```sh
 gh workflow run libreoffice-kit-candidate.yml --repo deepseek-harness/libreoffice-kit \
-  --ref master -f release_tag=libreoffice-kit-v0.2.1-alpha1
+  --ref master -f release_tag=libreoffice-kit-v0.2.2-alpha1
 ```
 
 A tag that does not exist yet is created at the commit of the selected build run; an
@@ -81,8 +81,8 @@ the candidate is assembled:
 
 ```sh
 git fetch origin
-git tag -a libreoffice-kit-v0.2.1-alpha1 -m "LibreOffice Kit 0.2.1-alpha1" <commit>
-git push origin libreoffice-kit-v0.2.1-alpha1
+git tag -a libreoffice-kit-v0.2.2-alpha1 -m "LibreOffice Kit 0.2.2-alpha1" <commit>
+git push origin libreoffice-kit-v0.2.2-alpha1
 ```
 
 That commit must belong to `master`, or be the exact head of one open same-repository pull
@@ -101,7 +101,7 @@ public npm packages with `pnpm release:prepare-npm`:
 
 ```sh
 gh workflow run libreoffice-kit-publish-release.yml --repo deepseek-harness/libreoffice-kit \
-  --ref master -f release_tag=libreoffice-kit-v0.2.1-alpha1 -f qualification_run=<run-id>
+  --ref master -f release_tag=libreoffice-kit-v0.2.2-alpha1 -f qualification_run=<run-id>
 ```
 
 Dispatch it from `master` with the run ID of the qualification dispatch
@@ -129,7 +129,7 @@ tag and the npm candidate SHA-256; no asset copying is needed:
 
 ```sh
 gh workflow run libreoffice-kit-publish-npm.yml --repo deepseek-harness/libreoffice-kit \
-  --ref master -f release_tag=libreoffice-kit-v0.2.1 -f npm_candidate_sha256=<sha256>
+  --ref master -f release_tag=libreoffice-kit-v0.2.2 -f npm_candidate_sha256=<sha256>
 ```
 
 The rest of this section publishes from the mirror. The mirror's `master` fast-forwards
@@ -151,8 +151,8 @@ git push origin <commit>:refs/heads/public
 A mirror maintainer then fast-forwards the mirror's `master` and pushes the same tag:
 
 ```sh
-git fetch https://github.com/deepseek-harness/libreoffice-kit public tag libreoffice-kit-v0.2.1
-git push https://github.com/deepseek-ai/dsh-libreoffice-kit FETCH_HEAD:refs/heads/master libreoffice-kit-v0.2.1
+git fetch https://github.com/deepseek-harness/libreoffice-kit public tag libreoffice-kit-v0.2.2
+git push https://github.com/deepseek-ai/dsh-libreoffice-kit FETCH_HEAD:refs/heads/master libreoffice-kit-v0.2.2
 ```
 
 Copy the candidate assets the workflow reads (`release.json`, the engine `.tar.xz`
@@ -161,10 +161,10 @@ version requires `--prerelease`; the release must not remain a draft, and it mus
 no other asset:
 
 ```sh
-gh release download libreoffice-kit-v0.2.1 --repo deepseek-harness/libreoffice-kit --dir mirror \
+gh release download libreoffice-kit-v0.2.2 --repo deepseek-harness/libreoffice-kit --dir mirror \
   --pattern 'deepseek-ai-libreoffice-kit*.tar.xz' --pattern 'deepseek-ai-libreoffice-kit*.tgz' --pattern release.json
-gh release create libreoffice-kit-v0.2.1 --repo deepseek-ai/dsh-libreoffice-kit --verify-tag \
-  --title 'LibreOffice Kit 0.2.1' --notes 'LibreOffice Kit 0.2.1 engines and Node API.' mirror/*
+gh release create libreoffice-kit-v0.2.2 --repo deepseek-ai/dsh-libreoffice-kit --verify-tag \
+  --title 'LibreOffice Kit 0.2.2' --notes 'LibreOffice Kit 0.2.2 engines and Node API.' mirror/*
 ```
 
 Dispatch the publication in the mirror with the npm candidate SHA-256 that the candidate
@@ -172,7 +172,7 @@ workflow prints in its summary and release notes:
 
 ```sh
 gh workflow run libreoffice-kit-publish-npm.yml --repo deepseek-ai/dsh-libreoffice-kit \
-  --ref master -f release_tag=libreoffice-kit-v0.2.1 -f npm_candidate_sha256=<sha256>
+  --ref master -f release_tag=libreoffice-kit-v0.2.2 -f npm_candidate_sha256=<sha256>
 ```
 
 The digest covers the `<sha256>  <file>` lines of `release.json`, every attached engine
@@ -255,7 +255,7 @@ Ganesh and Graphite qualification additionally need a matching macOS or Windows 
 
 Shared-output qualification compares four adjacent tiles with one render of the same rectangle at DPR 1, DPR 2 and 125% zoom. It retains both images and rejects displaced or repeated regions; edge rounding is limited to a mean absolute channel difference of 0.1 and at most 0.1% of channels differing by more than 16. The macOS observer also samples visible windows owned by the engine every 25 milliseconds throughout document loading, editing and slideshow playback; any observed native window fails qualification.
 
-Set `LIBREOFFICE_SHARED_BACKEND=ganesh` to qualify Ganesh GPU copies, final-surface readbacks and bitmap-extraction counters; the default qualifies Graphite direct targets. The Ganesh shared/CPU comparison permits at most one RGB byte value of sampler rounding and requires identical alpha; reports retain the exact differing-pixel count and maximum difference. Independent Raster document extents may differ from Ganesh by at most 15 twips (one 96-DPI pixel); each report records both extents. Graphite retains byte-exact shared/CPU comparison and identical document extents. `node --import tsx/esm scripts/verify-graphite-shared.mjs <sdk-root> <native-package> <output-parent> <node-include> [case]` exercises these shared targets and checks presentation streams before input, while paused, and after the final animation frame. Omit the optional case name for complete qualification. Each static interval lasts ten seconds and must publish zero frames; the same run checks stream restart, retained-frame backpressure and unconditional explicit frame requests. Sprite cases use the native stream to advance the animation independently of observer readback and retain ordered samples plus final idle checks. On Windows, set `DSH_FRAME_FORWARDING_DISPLAY_ADAPTER` to the observed receiver GPU LUID and `DSH_NODE_LIB` to the matching Node import library. The test builds the SDK's mutex-aware `test/texture-inspector.cc` as an in-process Node addon. macOS builds the repository's read-only IOSurface observer. Both addons require matching Node headers and sample without starting a process for each frame. Both readers require the receiver frame to remain retained until the synchronous read finishes. Their blocking readback measures functionality, and Node request-to-receiver timings include observer overhead. Desktop pixels, display latency, receiver CPU and PCIe traffic require separate hardware observation.
+Set `LIBREOFFICE_SHARED_BACKEND=ganesh` to qualify Ganesh GPU copies, final-surface readbacks and bitmap-extraction counters; the default qualifies Graphite direct targets. Ganesh and Graphite shared/CPU comparisons permit at most one RGB byte value of sampling or coverage rounding and require identical alpha; reports retain the exact differing-pixel count and maximum difference. Independent Raster document extents may differ from Ganesh by at most 15 twips (one 96-DPI pixel); each report records both extents. Graphite requires identical document extents. `node --import tsx/esm scripts/verify-graphite-shared.mjs <sdk-root> <native-package> <output-parent> <node-include> [case]` exercises these shared targets and checks presentation streams before input, while paused, and after the final animation frame. Omit the optional case name for complete qualification. Each static interval lasts ten seconds and must publish zero frames; the same run checks stream restart, retained-frame backpressure and unconditional explicit frame requests. Sprite cases use the native stream to advance the animation independently of observer readback and retain ordered samples plus final idle checks. On Windows, set `DSH_FRAME_FORWARDING_DISPLAY_ADAPTER` to the observed receiver GPU LUID and `DSH_NODE_LIB` to the matching Node import library. The test builds the SDK's mutex-aware `test/texture-inspector.cc` as an in-process Node addon. macOS builds the repository's read-only IOSurface observer. Both addons require matching Node headers and sample without starting a process for each frame. Both readers require the receiver frame to remain retained until the synchronous read finishes. Their blocking readback measures functionality, and Node request-to-receiver timings include observer overhead. Desktop pixels, display latency, receiver CPU and PCIe traffic require separate hardware observation.
 
 Exercise simultaneous producers, retained-frame backpressure, independent credit release, producer exit with a displayed frame and continued peer rendering. Release retained receiver frames by `deliveryId`; `frameId` identifies the producer's frame sequence. Device-loss recovery must verify the explicit raster replacement and preservation of accepted edits; terminating a document process does not exercise that path. Keep the exact source, engine, SDK and toolchain identities with observations. Frontend import, composition and display timing require their own measurements, and evidence from another helper or source revision cannot qualify these bytes.
 
@@ -284,13 +284,15 @@ Build Windows x64 and ARM64 on a Windows host, macOS ARM64 and x64 on an Apple S
 
 Build the four frame-forwarding targets from the same commit before packing the Node adapter. The adapter includes all four addons, producer static libraries, SDK metadata, headers and declared sources under `frame-forwarding/`. Its version and SDK receipts use the Kit version. `build:adapter` builds JavaScript and stages available SDK artifacts; its package `prepack` requires the complete four-platform set. Ordinary source CI checks built exports without creating a partial npm package. macOS addons use a relative `@rpath/frame-forwarding.node` installation name and receive an ad hoc signature before hashing. macOS SDK fixtures compile for the Node process architecture, including x64 Node on Apple Silicon. SDK compilation is separate from the Core recipes; SDK checks do not start a Core build.
 
+Version changes must update `ENGINE_VERSION` and the affected `ENGINE_VERSIONS` entries in `packages/entry/src/engine.ts` together with the package manifests. Run `pnpm exec vitest run packages/entry/tests/engine.spec.ts` to check those pins before packing; runtime discovery rejects an installed engine whose version differs.
+
 Collect the staged engines with `scripts/archive-engine.mjs` and `scripts/restore-artifacts.mjs`. Set `GITHUB_SHA` to the full candidate commit and, for a PR prerelease, `LIBREOFFICE_KIT_RELEASE_PR` to its PR number before `pnpm release:pack <candidate-directory>`. Pack the built Node adapter into the same directory. The workspace installs optional dependencies for Windows, macOS and Linux on x64 and ARM64; pack this complete dependency closure once. After changing `supportedArchitectures`, refresh an existing installation with `pnpm install --ignore-scripts --frozen-lockfile --optimistic-repeat-install=false`.
 
 Dispatch **LibreOffice Kit checks** with `sdk_prebuilds` enabled from the selected source branch to compile all four native SDK targets. Download its commit-named artifacts into the matching `packages/frame-forwarding/prebuilds/<target>` directories, then run `pnpm stage:frame-forwarding` to verify their source hashes and commit before packing the adapter. This workflow builds the SDK; Core engines use the native build recipes above.
 
 Create the matching `libreoffice-kit-v<version>` tag without moving an existing tag. Verify the source with `release-source-tag.mjs`, then manually attach the candidate engine `.tar.xz` archives, complete adapter `.tgz`, `release.json`, and a `dependencies.tar.gz` containing `dependencies/` to a GitHub Release at that commit. Prerelease versions require a GitHub prerelease. Existing same-named assets with different bytes must not be replaced.
 
-Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. The macOS x64 candidate job uses the `candidate_macos_x64_runner` JSON labels (default `["self-hosted", "macOS", "libreoffice-kit-native-macos"]`) to select a hardware-GPU host with Rosetta; it installs and executes x64 Node and Electron runtimes. The Intel hosted worker lacks a usable GPU for shared-texture presentation; ARM64 remains on the hosted macOS worker. Windows x64 uses the `candidate_windows_x64_runner` JSON labels (default `["self-hosted", "Windows", "X64", "libreoffice-kit-native-windows"]`) on an interactive hardware-GPU desktop; the hosted Windows ARM64 job retains its desktop preparation. Register short-lived runners on the local qualification hosts and remove them after the jobs complete. Its five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. All four native hosts consume the installed frame-forwarding API without an Office engine, verify communication and shutdown, and run the serialized transport, producer, Worker, timeout and credit tests, plus the installed browser/Main/sandboxed-preload shared-texture presentation chain. Windows ARM64 qualifies its 0.2.1 native preview engine with the same Office preview and GPU requirements as Windows x64. Windows retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
+Dispatch **LibreOffice Kit checks** with `candidate_tag`, either from `master` or from the exact candidate PR branch and commit. The macOS x64 candidate job uses the `candidate_macos_x64_runner` JSON labels (default `["self-hosted", "macOS", "libreoffice-kit-native-macos"]`) to select a hardware-GPU host with Rosetta; it installs and executes x64 Node and Electron runtimes. The Intel hosted worker lacks a usable GPU for shared-texture presentation; ARM64 remains on the hosted macOS worker. Windows x64 uses the `candidate_windows_x64_runner` JSON labels (default `["self-hosted", "Windows", "X64", "libreoffice-kit-native-windows"]`) on an interactive hardware-GPU desktop; the hosted Windows ARM64 job retains its desktop preparation. Register short-lived runners on the local qualification hosts and remove them after the jobs complete. Its five runtime jobs verify the source identity and GitHub asset digests, then install the same candidate offline. All four native hosts consume the installed frame-forwarding API without an Office engine, verify communication and shutdown, and run the serialized transport, producer, Worker, timeout and credit tests, plus the installed browser/Main/sandboxed-preload shared-texture presentation chain. Windows ARM64 qualifies its `0.2.2` native preview engine with the same Office preview and GPU requirements as Windows x64. Windows retains failure diagnostics outside the package. Tests may compile C/C++ consumers or fault fixtures in temporary directories; ordinary installation and SDK operation do not compile or download binaries.
 
 Qualification receipts require normal lifecycle installation, a compiler-free executable path, and preserved optional-dependency selection. The SDK-only installation declares only Kit and omits optional dependencies.
 
@@ -302,11 +304,11 @@ npm publication is a separate action. When requested, follow [Publishing to npm]
 
 An unpublished prerelease may use an immutable candidate revision tag, for example `libreoffice-kit-v0.2.0-alpha6+candidate.2`. Set `LIBREOFFICE_KIT_RELEASE_TAG` to that exact tag while packing. The source, receipts, publication inventory and workflow dispatch retain it; the npm package version remains `0.2.0-alpha6`. Never move an earlier tag or replace its assets. Retained engine versions must exist on npm and publication verifies their identical bytes before skipping them.
 
-All four native 0.2.1 candidates require the installed conversion, CLI, image, native preview and GPU SDK lifecycle checks. The portable WASM 0.2.1 package is compiled from the pinned Core and Emscripten recipe and requires fresh installed-package qualification. Native input-memory loading applies only to newer helpers; retained helpers use operation-owned private files.
+All four native `0.2.2` candidates require the installed conversion, CLI, image, native preview and GPU SDK lifecycle checks. The portable WASM `0.2.2` package is compiled from the pinned Core and Emscripten recipe and requires fresh installed-package qualification. Native input-memory loading applies only to newer helpers; retained helpers use operation-owned private files.
 
 ### Retained engine payloads
 
-The 0.2.1 candidate rebuilds all five engines; `retained-engines.json` is empty. Every engine is a new release attachment and publication input after matching host qualification. Native host qualification also removes the installed native package temporarily and runs the conversion, raster and CLI corpus through WASM. `--wasm-only` performs the same omission on hosts with a native package.
+The `0.2.2` release targets the npm `latest` dist-tag and rebuilds all five engines; `retained-engines.json` is empty. Every engine is a new release attachment and publication input after matching host qualification. Native host qualification also removes the installed native package temporarily and runs the conversion, raster and CLI corpus through WASM. `--wasm-only` performs the same omission on hosts with a native package.
 
 For a release that retains published engines, `retained-engines.json` pins each npm URL, SHA-512 integrity, archive size/SHA-256 and exact installation tar identity. Such engines remain external npm references and are not reattached or published again. Before offline qualification or publication audits, `node scripts/retained-engines.mjs <candidate-directory>` downloads and verifies those packages.
 

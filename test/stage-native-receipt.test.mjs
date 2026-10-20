@@ -6,7 +6,7 @@ import { auditBytes } from '../scripts/publication-privacy.mjs';
 test('published WebGPU receipt maps Python outside the build tree while retaining artifact identity', () => {
   for (const python of ['C:\\Users\\private-builder\\Python Runtime\\python.exe', '/Users/private-builder/tools/python3']) {
     const receipt = { configure: [`-DPython3_EXECUTABLE=${python}`, '-DCMAKE_INSTALL_PREFIX=C:/kit/build/dsh-webgpu'],
-      sources: { 'src/webgpu.cc': 'source-hash' }, artifacts: { 'lib/dawn.lib': 'artifact-hash' } };
+      sources: { 'src/graphite-interop.cc': 'source-hash' }, artifacts: { 'lib/dawn.lib': 'artifact-hash' } };
     const options = { identifiers: ['private-builder'], secrets: [] };
     assert.throws(() => auditBytes(Buffer.from(JSON.stringify(receipt)), 'receipt.json', options), /privacy check failed/);
     const published = publicWebGpuReceipt(receipt, { workspace: 'C:/kit', build: 'C:/kit/build' });

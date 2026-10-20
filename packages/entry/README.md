@@ -8,14 +8,14 @@ The conversion and native preview entry points can run together in one process, 
 
 Binary `.doc`, `.xls`, and `.ppt` inputs must be OLE compound documents, such as Office 97–2003 files. Renamed RTF/HTML and `.wps` inputs are unsupported. `missingFonts` is empty for binary inputs because their font tables are interpreted by LibreOffice rather than the OOXML inspector.
 
-The Node API version is independent of its platform engine versions. The 0.2.1 candidate selects 0.2.1 macOS and Windows ARM64/x64 engines and a rebuilt portable 0.2.1 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion. Missing native packages select WASM; malformed installed packages reject.
+The Node API version is independent of its platform engine versions. The 0.2.2 candidate selects 0.2.2 macOS and Windows ARM64/x64 engines and a rebuilt portable 0.2.2 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion. Missing native packages select WASM; malformed installed packages reject.
 
 ## Installation and usage
 
-Use Node.js 22.19.0 or newer. This command applies after 0.2.1 is published; unpublished candidates must be built and qualified from source first:
+Use Node.js 22.19.0 or newer. This command applies after 0.2.2 is published; unpublished candidates must be built and qualified from source first:
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.1
+npm install @deepseek-ai/libreoffice-kit@0.2.2
 ```
 
 npm installs the shared WASM engine and any matching native engine. The adapter prefers a compatible installed native engine, then selects WASM when no native package supports the host or the optional native package is absent. A corrupt installed package rejects with `unavailable`. Conversion failures never switch engines.
@@ -96,7 +96,7 @@ Opening requires editor protocol 4 and frame-forwarding protocol 1 from the inst
 
 `input()` and `dispatch()` submit ordered input and whitelisted editing commands. `exportSnapshot()` returns original-format bytes with their format and revision; the caller saves them. Opening copies the input bytes, and editing or exporting never overwrites the caller's source. Read-only documents reject mutations and snapshot export. An abort signal ends the document lifetime; call `close()` to await cleanup even after an operation fails.
 
-Desktop applications that need shared images can bind a trusted native receiver to `processId`, then use `attachSurfaceTransport()`, `renderSurface()`, or `presentationSurface()`. Replies carry correlation fields while the separate SDK transports the image; the receiver releases each frame after its display consumer finishes. `waitForInput()` orders commands or exports after the requested input sequence. `detachSurfaceTransport()` retains the document. A healthy device can still serve RGBA requests, but detaching does not change the backend and Graphite pixel requests require readback. Raster reads tiles into a CPU buffer and uploads them into the SDK texture. Ganesh reuses LibreOffice's existing GPU context and copies its final image into the SDK texture with Metal blits or Vulkan external-memory copies; Windows allocates that texture on the Vulkan device's matching D3D11 adapter. Ganesh and Graphite shared output skip final-target CPU readback; document features may still need internal bitmap reads or asset uploads.
+Desktop applications that need shared images pass a frame-forwarding channel's TX credential to `attachSurfaceTransport(tx, { timeoutMs })`, then use `renderSurface()` or `presentationSurface()`. `timeoutMs` bounds the connection, including a wait while a previous producer of the channel drains, and must be shorter than the document's operation timeout; a busy channel rejects with a message starting `channel-busy`. After `detachSurfaceTransport()` or process exit, another document process can connect to the same channel with the same credential. Replies carry correlation fields while the separate SDK transports the image; the receiver releases each frame after its display consumer finishes. `waitForInput()` orders commands or exports after the requested input sequence. `detachSurfaceTransport()` retains the document. A healthy device can still serve RGBA requests, but detaching does not change the backend and Graphite pixel requests require readback. Raster reads tiles into a CPU buffer and uploads them into the SDK texture. Ganesh reuses LibreOffice's existing GPU context and copies its final image into the SDK texture with Metal blits or Vulkan external-memory copies; Windows allocates that texture on the Vulkan device's matching D3D11 adapter. Ganesh and Graphite shared output skip final-target CPU readback; document features may still need internal bitmap reads or asset uploads.
 
 Continuous presentation streams acquire and publish only when the slideshow requests a canvas update. Static or paused slides retain their last image without consuming additional frame credits. A pending change survives unavailable credits; the next successful frame includes the latest state, including an animation's final frame. Starting a stream or changing its viewport forces a frame. Explicit `presentationFrame()` and `presentationSurface()` calls still return a frame on every request; document views paint only on explicit requests.
 
@@ -148,6 +148,6 @@ This package is licensed under [MPL-2.0](LICENSE). The engine packages include `
 - Windows requires the Microsoft Visual C++ v14 Redistributable matching the Node.js architecture (x64 or ARM64); it is not bundled. Use ARM64 Node.js for the Windows ARM64 engine.
 - The preview declares macOS and Windows native engines for ARM64 and x64 and a shared Node WASM engine for Linux. Other native platforms are development recipes.
 
-## Native rendering SDK
+## Frame forwarding SDK
 
 `@deepseek-ai/libreoffice-kit/frame-forwarding` provides the standalone Node producer/receiver and C/C++ SDK for macOS and Windows x64/ARM64. Install with `--omit=optional` when LibreOffice engines are not needed. All four addons and static libraries ship in the main Kit package. `./frame-forwarding/sdk` describes source and library paths, and `./frame-forwarding/verify` checks complete SDK payloads. Installation and normal runtime do not compile or download native code. See the [SDK documentation](../frame-forwarding/README.md) for ownership and explicit diagnostic builds.

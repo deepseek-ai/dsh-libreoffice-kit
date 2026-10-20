@@ -36,7 +36,7 @@
 #include "editor-pixels.hxx"
 #include "dsh_frame_forwarding.h"
 #ifdef SK_GRAPHITE
-#include "dsh_webgpu.h"
+#include "graphite-interop-internal.hxx"
 #include <skia/dsh_graphite.hxx>
 #include <skia/dsh_ganesh.hxx>
 #endif
@@ -53,7 +53,7 @@ extern "C" void dsh_native_paint_ganesh(LibreOfficeKitDocument*, const office_ga
 extern "C" int dsh_native_slideshow_ganesh(void*, const office_ganesh::Target*, int*);
 extern "C" void dsh_native_slideshow_draw_ganesh(void*, const office_ganesh::Target*);
 namespace {
-DshWebGPUContext* graphiteContext = nullptr;
+dsh::graphite::detail::InteropContext* graphiteContext = nullptr;
 /** Appends the recorded Graphite failure to a fixed message, when the backend recorded one. */
 std::string withGraphiteCause(std::string message)
 {
@@ -65,7 +65,7 @@ extern "C" void dsh_native_graphite_initialize(unsigned long long cacheBytes)
 {
     if (graphiteContext) throw std::runtime_error("Graphite is already initialized");
     char error[512]{};
-    DshWebGPUObjects objects{};
+    dsh::graphite::detail::DawnObjects objects{};
     WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
     descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
     descriptor.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message, void*, void*) {
@@ -78,16 +78,16 @@ extern "C" void dsh_native_graphite_initialize(unsigned long long cacheBytes)
         std::fprintf(stderr, "WebGPU: %s\n", text.c_str());
         office_graphite::deviceError(text.c_str());
     };
-    auto* context = dsh_webgpu_create_context(&descriptor, &objects, error, sizeof(error));
+    auto* context = dsh::graphite::detail::create_context(&descriptor, &objects, error, sizeof(error));
     if (!context) throw std::runtime_error(error);
     try { office_graphite::initialize(objects.instance, objects.device, objects.queue, static_cast<size_t>(cacheBytes)); }
-    catch (...) { dsh_webgpu_destroy_context(context); throw; }
+    catch (...) { dsh::graphite::detail::destroy_context(context); throw; }
     graphiteContext = context;
 }
 extern "C" void dsh_native_graphite_shutdown()
 {
     office_graphite::shutdown();
-    dsh_webgpu_destroy_context(graphiteContext);
+    dsh::graphite::detail::destroy_context(graphiteContext);
     graphiteContext = nullptr;
 }
 #else
@@ -419,7 +419,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
         settle(*state, document, output);
         diagnosticStage("editor-first-idle-ready");
         tools::JsonWriter ready;
-        ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("nativeRenderProtocol", DSH_FRAME_FORWARDING_PROTOCOL_VERSION); info(document, ready); send(output, ready);
+        ready.put("kind", "ready"); ready.put("protocol", 4); ready.put("frameForwardingProtocol", DSH_FRAME_FORWARDING_PROTOCOL_VERSION); ready.put("frameForwardingTransferable", true); info(document, ready); send(output, ready);
         modifications->suppressed = false;
         for (;;) {
             // Deferred view activation can outlive a background paint; input belongs to the primary view.
@@ -483,7 +483,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                             }
                             boost::property_tree::ptree metadata;
                             streamGeneration = render->generation(); metadata.put("generation", streamGeneration); metadata.put("requestId", streamId);
-                            render->submit(surface, pixels, width, height, metadata); surface = nullptr;
+                            render->submit(surface, pixels, width, height, metadata, true); surface = nullptr;
                             streamFrameRequired = false;
                         } else if (changed) nextStreamFrame = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
                         reportPresentation();
@@ -534,15 +534,16 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                 if (player && operation != "presentation" && operation != "presentationSurface" && operation != "attachSurfaceTransport" && operation != "detachSurfaceTransport" && operation != "inputBarrier" && operation != "info" && operation != "close")
                     throw std::runtime_error("Stop the slideshow before editing or changing views");
                 if (operation == "attachSurfaceTransport") {
-                    if (render) throw std::runtime_error("Native render transport is already attached");
-                    render = std::make_unique<RenderConnection>(value.get<std::string>("endpoint"), document, *state, output, writable, *modifications, [&] { return player != nullptr; });
+                    if (render) throw std::runtime_error("Frame-forwarding transport is already attached");
+                    const auto connectTimeout = bounded(value, "timeoutMs", 1, 2147483647);
+                    render = std::make_unique<RenderConnection>(value.get<std::string>("tx"), static_cast<uint32_t>(connectTimeout), document, *state, output, writable, *modifications, [&] { return player != nullptr; });
                 } else if (operation == "detachSurfaceTransport") { streamId.clear(); render.reset(); }
                 else if (operation == "inputBarrier") {
                     const auto sequence = value.get<uint64_t>("sequence");
                     if (!render && sequence) throw std::runtime_error("Native input transport is not attached");
                     if (render) render->barrier(sequence);
                 } else if (operation == "paintSurface" || operation == "presentationSurface") {
-                    if (!render) throw std::runtime_error("Native render transport is not attached");
+                    if (!render) throw std::runtime_error("Frame-forwarding transport is not attached");
                     const bool presentation = operation == "presentationSurface";
                     if (presentation && !player) throw std::runtime_error("Slideshow is not running");
                     const int width = presentation ? slideWidth : bounded(value, "pixelWidth", 1, 4096);
@@ -603,7 +604,7 @@ extern "C" SAL_DLLPUBLIC_EXPORT void dsh_native_editor_session(
                         if (!player) throw std::runtime_error("Slideshow is not running");
                         if (action == "stream") {
                             if (value.get<bool>("enabled")) {
-                                if (!render) throw std::runtime_error("Native render transport is not attached");
+                                if (!render) throw std::runtime_error("Frame-forwarding transport is not attached");
                                 const auto generation = value.get<uint64_t>("generation");
                                 if (generation != render->generation()) throw std::runtime_error("Native stream viewport is stale");
                                 const auto requestId = value.get<std::string>("requestId");

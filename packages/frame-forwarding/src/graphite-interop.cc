@@ -1,4 +1,4 @@
-#include "dsh_webgpu.h"
+#include "graphite-interop-internal.hxx"
 #include "dawn/native/DawnNative.h"
 #include <algorithm>
 #include <cstdio>
@@ -13,6 +13,7 @@
 #include <wrl/client.h>
 #endif
 
+namespace dsh::graphite::detail {
 namespace {
 void errorText(char* output, size_t size, const char* message) {
   if (output && size) std::snprintf(output, size, "%s", message);
@@ -24,7 +25,6 @@ struct Context {
   wgpu::Queue queue;
   bool failed = false;
 };
-#if !defined(_WIN32)
 bool completed(Context& context) {
   struct Result { bool called = false; WGPUQueueWorkDoneStatus status{}; };
   auto result = std::make_shared<Result>();
@@ -40,7 +40,6 @@ bool completed(Context& context) {
   return wgpuInstanceWaitAny(context.instance->Get(), 1, &wait, UINT64_MAX) == WGPUWaitStatus_Success
     && result->called && result->status == WGPUQueueWorkDoneStatus_Success;
 }
-#endif
 #if defined(_WIN32)
 LUID adapterId(ID3D11Device* device) {
   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
@@ -63,8 +62,8 @@ void compatible(Context& context, dsh_frame_forwarding_client* client) {
 #endif
 }
 
-struct DshWebGPUContext { std::shared_ptr<Context> state; };
-struct DshWebGPUFrame {
+struct InteropContext { std::shared_ptr<Context> state; };
+struct InteropFrame {
   std::shared_ptr<Context> context;
   dsh_frame_forwarding_client* client = nullptr;
   dsh_frame_forwarding_surface* surface = nullptr;
@@ -73,8 +72,8 @@ struct DshWebGPUFrame {
   bool active = false;
 };
 
-extern "C" DshWebGPUContext* dsh_webgpu_create_context(const WGPUDeviceDescriptor* requested,
-  DshWebGPUObjects* objects, char* error, size_t size) {
+InteropContext* create_context(const WGPUDeviceDescriptor* requested,
+  DawnObjects* objects, char* error, size_t size) {
   try {
     if (!objects) throw std::runtime_error("WebGPU object output is required");
     *objects = {};
@@ -111,6 +110,9 @@ extern "C" DshWebGPUContext* dsh_webgpu_create_context(const WGPUDeviceDescripto
     auto adapters = state->instance->EnumerateAdapters(&adapterOptions);
     if (adapters.empty()) throw std::runtime_error("Compatible hardware WebGPU adapter unavailable");
     state->adapter = wgpu::Adapter(adapters.front().Get());
+    // Without dual-source blending, Graphite coverage draws can allocate destination copies.
+    if (wgpuAdapterHasFeature(state->adapter.Get(), WGPUFeatureName_DualSourceBlending))
+      feature(WGPUFeatureName_DualSourceBlending);
     for (auto value : features) if (!wgpuAdapterHasFeature(state->adapter.Get(), value))
       throw std::runtime_error("WebGPU adapter lacks required shared-texture features");
     WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
@@ -126,12 +128,12 @@ extern "C" DshWebGPUContext* dsh_webgpu_create_context(const WGPUDeviceDescripto
     if (!state->device) throw std::runtime_error("WebGPU device creation failed");
     state->queue = state->device.GetQueue();
     *objects = {state->instance->Get(), state->adapter.Get(), state->device.Get(), state->queue.Get()};
-    return new DshWebGPUContext{std::move(state)};
+    return new InteropContext{std::move(state)};
   } catch (const std::exception& exception) { errorText(error, size, exception.what()); return nullptr; }
 }
 
-extern "C" int dsh_webgpu_acquire(DshWebGPUContext* context, dsh_frame_forwarding_client* client,
-  uint32_t width, uint32_t height, DshWebGPUFrame** output, char* error, size_t size) {
+int acquire(InteropContext* context, dsh_frame_forwarding_client* client,
+  uint32_t width, uint32_t height, InteropFrame** output, char* error, size_t size) {
   if (output) *output = nullptr;
   dsh_frame_forwarding_surface* acquired = nullptr;
   try {
@@ -142,7 +144,7 @@ extern "C" int dsh_webgpu_acquire(DshWebGPUContext* context, dsh_frame_forwardin
 #endif
     acquired = dsh_frame_forwarding_acquire(client, width, height);
     if (!acquired) return 0;
-    auto frame = std::make_unique<DshWebGPUFrame>();
+    auto frame = std::make_unique<InteropFrame>();
     frame->context = context->state; frame->client = client; frame->surface = acquired;
     wgpu::SharedTextureMemoryDescriptor descriptor{};
 #if defined(__APPLE__)
@@ -171,20 +173,16 @@ extern "C" int dsh_webgpu_acquire(DshWebGPUContext* context, dsh_frame_forwardin
   }
 }
 
-extern "C" WGPUTexture dsh_webgpu_texture(DshWebGPUFrame* frame) {
+WGPUTexture texture(InteropFrame* frame) {
   return frame && frame->active ? frame->texture.Get() : nullptr;
 }
 namespace {
-bool finish(DshWebGPUFrame* frame, char* error, size_t size) {
+bool finish(InteropFrame* frame, char* error, size_t size) {
   if (!frame || !frame->active) { errorText(error, size, "WebGPU frame is not acquired"); return false; }
   frame->active = false;
   wgpu::SharedTextureMemoryEndAccessState access{};
   const bool ended = frame->memory.EndAccess(frame->texture, &access) == wgpu::Status::Success;
-#if defined(_WIN32)
-  const bool done = true;
-#else
   const bool done = completed(*frame->context);
-#endif
   frame->texture.Destroy(); frame->texture = nullptr; frame->memory = nullptr;
   if (!ended || !done || dawn::native::IsDeviceLost(frame->context->device.Get())) {
     frame->context->failed = true;
@@ -195,20 +193,32 @@ bool finish(DshWebGPUFrame* frame, char* error, size_t size) {
   return true;
 }
 }
-extern "C" int dsh_webgpu_publish(DshWebGPUFrame* frame, uint64_t frameId,
-  const char* metadata, char* error, size_t size) {
+namespace {
+int submitFrame(InteropFrame* frame, uint64_t frameId, const char* metadata, char* error, size_t size,
+  int (*submit)(dsh_frame_forwarding_client*, dsh_frame_forwarding_surface*, uint64_t, const char*)) {
   if (!finish(frame, error, size)) return 0;
   auto* surface = frame->surface; frame->surface = nullptr;
-  if (dsh_frame_forwarding_submit(frame->client, surface, frameId, metadata)) return 1;
+  if (submit(frame->client, surface, frameId, metadata)) return 1;
   dsh_frame_forwarding_discard(frame->client, surface);
   errorText(error, size, "Display rejected WebGPU frame"); return 0;
 }
-extern "C" int dsh_webgpu_discard(DshWebGPUFrame* frame, char* error, size_t size) {
+}
+int publish(InteropFrame* frame, uint64_t frameId,
+  const char* metadata, char* error, size_t size) {
+  return submitFrame(frame, frameId, metadata, error, size, dsh_frame_forwarding_submit);
+}
+int publish_latest(InteropFrame* frame, uint64_t frameId,
+  const char* metadata, char* error, size_t size) {
+  return submitFrame(frame, frameId, metadata, error, size, dsh_frame_forwarding_submit_latest);
+}
+int discard(InteropFrame* frame, char* error, size_t size) {
   if (!finish(frame, error, size)) return 0;
   dsh_frame_forwarding_discard(frame->client, frame->surface); frame->surface = nullptr; return 1;
 }
-extern "C" void dsh_webgpu_release_frame(DshWebGPUFrame* frame) {
-  if (frame && frame->active) dsh_webgpu_discard(frame, nullptr, 0);
+void release_frame(InteropFrame* frame) {
+  if (frame && frame->active) discard(frame, nullptr, 0);
   delete frame;
 }
-extern "C" void dsh_webgpu_destroy_context(DshWebGPUContext* context) { delete context; }
+void destroy_context(InteropContext* context) { delete context; }
+
+} // namespace dsh::graphite::detail

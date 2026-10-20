@@ -347,7 +347,7 @@ export class SystemFontCatalog {
   }
   /**
      * Find installed faces covering the requested family or missing characters.
-     * Exact families precede configured alternatives, symbol families for missing symbols,
+     * Exact families precede configured alternatives, symbol families for requests without letters or numbers,
      * generic families, then other glyph-covering faces.
      * @param request - VCL family/style attributes and Unicode scalars missing from its current font.
      * @param signal - cancellation checked between synchronous font reads.
@@ -363,8 +363,9 @@ export class SystemFontCatalog {
             && !this.faces.some(face => face.aliases.includes(normalize(primary)))) {
       missingFamily = primary
     }
-    const priority = fontFamilyPriority(requested, this.options.fallbackFamilies, request.pitch,
-      request.codePoints.some(point => /\p{Symbol}/u.test(String.fromCodePoint(point)))).map(normalize)
+    const symbols = request.codePoints.some(point => /\p{Symbol}/u.test(String.fromCodePoint(point)))
+      && !request.codePoints.some(point => /[\p{Letter}\p{Number}]/u.test(String.fromCodePoint(point)))
+    const priority = fontFamilyPriority(requested, this.options.fallbackFamilies, request.pitch, symbols).map(normalize)
     const missing = new Set(request.codePoints)
     const ranked = this.faces.map((face) => {
       const rank = priority.findIndex(family => face.aliases.includes(family))

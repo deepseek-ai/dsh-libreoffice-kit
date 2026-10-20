@@ -10,7 +10,9 @@ kind: "package-library"
 
 ## 当前目标
 
-**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.1` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
+**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.2` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
+
+Windows Ganesh 共享输出要求 Vulkan 外部内存与 Win32 keyed mutex 支持。实测 Adreno X2-45 驱动 32.0.163.2 不具备这些能力：显式指定 `"ganesh"` 会报告不可用，`"auto"` 则解析为 `"raster"`。Graphite 使用 Dawn/WebGPU，已在该设备上单独验证。
 
 当前优先保证文档排版和文字可读，让调用方能明确控制可用字体与替换策略，并让应用可以打包引擎、离线运行。精简也服务于这个目标：保留文档导入、排版、绘图和 PDF 导出所需的能力，移除与转换无关的桌面功能和资源。
 
@@ -20,10 +22,10 @@ API 支持 Office 导出与重算，以及 Office/PDF 输入的直接 PNG 渲染
 
 ## 快速开始
 
-需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.1` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
+需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.2` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.1
+npm install @deepseek-ai/libreoffice-kit@0.2.2
 ```
 
 此包安装 `dsoffice` 命令。使用本地安装的命令：
@@ -61,13 +63,13 @@ try {
 
 原生 Word、Excel 和 PowerPoint 视图在只读和编辑模式下均隐藏批注正文、锚点、标签、单元格角标和悬浮提示。原格式快照保留批注正文、作者和回复关系；编辑器不提供批注查看界面。
 
-在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。0.2.1 candidate 为 macOS 和 Windows 的 ARM64/x64 平台指定 0.2.1 原生预览引擎；WASM 使用重新编译的 0.2.1 引擎。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
+在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。Graphite 录制失败或 WebGPU 设备报错时停止 GPU 输出，并报告首次失败原因。0.2.2 candidate 为 macOS 和 Windows 的 ARM64/x64 平台指定 0.2.2 原生预览引擎；WASM 使用重新编译的 0.2.2 引擎。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
 
 ## 字体控制
 
 - **使用环境中可用的字体。** 默认发现常规系统和用户字体目录，也可通过 `fontDirectories` 指定扫描目录；自定义目录会替换默认列表。`fontkit` 读取字体元数据和字形覆盖，将选中的原始字体文件交给引擎。
 - **优先保留文档指定的字体。** 已安装的同名字体族优先，包括书法和装饰字体。WASM 字体请求还携带字重、斜体信息，以便选择已安装的对应字面；缺字时可以继续从字体目录中选择补充字体。
-- **允许配置替换顺序。** 默认 `fontFallbacks` 覆盖常见西文和简体中文字体，例如 Calibri 缺失时选择 Carlito、Cambria 缺失时选择 Caladea。调用方传入的分组会替换默认值。这些规则只选择可用字体，不会安装字体；具体见[默认分组](packages/entry/src/options.ts)。
+- **允许配置替换顺序。** 默认 `fontFallbacks` 覆盖常见西文和简体中文字体，例如 Calibri 缺失时选择 Carlito、Cambria 缺失时选择 Caladea。调用方传入的分组会替换默认值。文字与符号混排时优先选用正文字体作为替代字体；纯符号请求可以优先选用符号字体。这些规则只选择可用字体，不会安装字体；具体见[默认分组](packages/entry/src/options.ts)。
 - **提供缺失字体诊断和资源预算。** `missingFonts` 报告可读文档 XML 中声明但不可用的字体族；`maxFontFiles`、`maxFontFileBytes` 和 `maxLoadedFontBytes` 限制索引及显式导入。每次操作重新发现并验证字体，未变化文件的元数据通过进程内共享和有界用户级磁盘缓存复用；见[缓存选项与失效规则](packages/entry/README.zh.md#字体元数据缓存)。
 
 引擎不捆绑或下载字体集合。部署方根据文档需求和再分发权限提供字体；最小化容器需要安装字体或指定字体目录。WASM 仅使用导入的字体，没有可用字体时以 `unavailable` 拒绝转换。macOS 和 Windows 原生引擎还可使用操作系统管理的字体。

@@ -60,12 +60,13 @@ int main(int argc, char** argv) {
     ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
     check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
       D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
-    Packet greeting; greeting.kind = hello; greeting.max_frames = advertised ? hello_keyed_mutex : 0;
+    Packet greeting; greeting.kind = hello; greeting.max_frames = (advertised ? hello_keyed_mutex : 0) | hello_transferable;
     std::strcpy(greeting.token, endpoint.token.c_str());
     std::strcpy(greeting.text, device_adapter(device.Get()).c_str());
     send(*channel, greeting);
     const auto accepted = receive(*channel);
-    if (accepted.kind != ready) throw std::runtime_error("Fixture handshake rejected");
+    if (accepted.kind != ready || !parse_connection(accepted.token)) throw std::runtime_error("Fixture handshake rejected");
+    channel->bind_connection(parse_connection(accepted.token));
     Packet budget; budget.kind = message;
     std::snprintf(budget.text, sizeof(budget.text), "{\"sourceBudget\":%llu}",
       static_cast<unsigned long long>(accepted.max_bytes));

@@ -170,6 +170,7 @@ export async function buildWebGPU({ root = defaultRoot, arch = process.arch, out
     }
   }
   await cp(join(root, 'LICENSE'), join(output, 'licenses', 'DSH-LICENSE'));
+  await rm(join(output, 'include/dsh_webgpu.h'), { force: true });
   const artifacts = await tree(output);
   delete artifacts['receipt.json'];
   for (const [file, hash] of Object.entries(sources))

@@ -83,7 +83,7 @@ jobs:
 
   published-render:
     if: github.event_name == 'workflow_dispatch' && inputs.render_version != ''
-    name: Published native render / ${{ matrix.arch }}
+    name: Published native rendering / ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:

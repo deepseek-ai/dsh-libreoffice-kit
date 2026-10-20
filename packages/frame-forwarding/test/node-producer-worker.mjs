@@ -2,7 +2,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { createProducer } from './sdk-fixture.mjs';
 
-const producer = createProducer({ endpoint: workerData.endpoint, maxPendingOperations: 4, operationTimeoutMs: 10000 }, () => {});
+const producer = createProducer({ tx: workerData.tx, maxPendingOperations: 4, operationTimeoutMs: 10000 }, () => {});
 void producer.ready.catch(() => {});
 parentPort.postMessage('created');
 if (workerData.holdSurface) {

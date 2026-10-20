@@ -2,23 +2,25 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
-export function renderSdkFiles(root) {
+export function frameForwardingSdkFiles(root) {
   const directory = 'packages/frame-forwarding';
   const receipt = JSON.parse(readFileSync(join(root, directory, 'receipt.json'), 'utf8'));
   const sdk = JSON.parse(readFileSync(join(root, directory, 'sdk.json'), 'utf8'));
-  if (receipt.package !== '@deepseek-ai/libreoffice-kit' || receipt.version !== sdk.version || receipt.protocolVersion !== sdk.protocolVersion)
-    throw new Error('Unsupported native render SDK source receipt');
+  if (receipt.package !== '@deepseek-ai/libreoffice-kit' || receipt.version !== sdk.version || receipt.protocolVersion !== sdk.protocolVersion
+    || !Array.isArray(sdk.capabilities) || !sdk.capabilities.includes('transferable-tx')
+    || JSON.stringify(receipt.capabilities) !== JSON.stringify(sdk.capabilities))
+    throw new Error('Unsupported frame-forwarding SDK source receipt');
   const files = Object.keys(receipt.files);
   for (const file of files) {
-    if (!/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(file) || file.split('/').some(part => part === '.' || part === '..')) throw new Error('Invalid native render SDK receipt path');
+    if (!/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(file) || file.split('/').some(part => part === '.' || part === '..')) throw new Error('Invalid frame-forwarding SDK receipt path');
     const bytes = readFileSync(join(root, directory, file));
-    if (createHash('sha256').update(bytes).digest('hex') !== receipt.files[file]) throw new Error(`Native render SDK source hash differs: ${file}`);
+    if (createHash('sha256').update(bytes).digest('hex') !== receipt.files[file]) throw new Error(`Frame-forwarding SDK source hash differs: ${file}`);
   }
   return [`${directory}/receipt.json`, ...files.map(file => `${directory}/${file}`)];
 }
 
 /** Require the complete current SDK recipe; LICENSE is recorded as an installed artifact. */
-export function verifyRenderSdkBuildSources(root, receipt) {
+export function verifyFrameForwardingSdkBuildSources(root, receipt) {
   if (!receipt.sources || Object.keys(receipt.sources).length === 0) throw new Error('WebGPU build has no SDK source hashes');
   const directory = join(root, 'packages/frame-forwarding');
   const source = JSON.parse(readFileSync(join(directory, 'receipt.json'), 'utf8'));
@@ -33,7 +35,7 @@ export function verifyRenderSdkBuildSources(root, receipt) {
 }
 
 /** Keep the SDK recipe and hashes while removing host-specific tool/cache paths. */
-export function publicRenderSdkBuildReceipt(receipt) {
+export function publicFrameForwardingSdkBuildReceipt(receipt) {
   const configure = receipt.configure;
   if (!Array.isArray(configure)) throw new Error('WebGPU build has no CMake recipe');
   const argument = flag => {

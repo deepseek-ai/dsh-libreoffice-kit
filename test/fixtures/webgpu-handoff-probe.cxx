@@ -38,7 +38,7 @@ struct Memory {
   }
   void operator=(std::nullptr_t) { context->events += "memory-release;"; }
 };
-struct DshWebGPUFrame {
+struct InteropFrame {
   std::shared_ptr<Context> context = std::make_shared<Context>();
   bool active = true;
   int allocation = 1;
@@ -48,19 +48,14 @@ struct DshWebGPUFrame {
 };
 // HANDOFF_FUNCTION
 int main() {
-#if defined(_WIN32)
-  constexpr int waits = 0;
-  const char* expected = "end;destroy;texture-release;memory-release;";
-#else
   constexpr int waits = 1;
   const char* expected = "end;wait;destroy;texture-release;memory-release;";
-#endif
   for (int scenario = 0; scenario < 4; ++scenario) {
-    DshWebGPUFrame frame;
+    InteropFrame frame;
     frame.memory.ended = scenario != 1;
     frame.context->lost = scenario == 2;
     frame.context->completion = scenario != 3;
-    const bool success = scenario == 0 || (scenario == 3 && waits == 0);
+    const bool success = scenario == 0;
     char error[128]{};
     if (finish(&frame, error, sizeof(error)) != success) return 10 + scenario;
     if (frame.active || frame.context->waits != waits || frame.context->events != expected) return 20 + scenario;

@@ -1,6 +1,9 @@
 {
-  "version": "0.2.1",
+  "version": "0.2.2",
   "protocolVersion": 1,
+  "capabilities": [
+    "transferable-tx"
+  ],
   "header": "include/dsh_frame_forwarding.h",
   "sources": [
     "src/transport.cc",
@@ -21,9 +24,7 @@
   },
   "buildSources": [
     "include/dsh_frame_forwarding.h",
-    "include/dsh_frame_forwarding_engine.h",
-    "include/dsh_frame_forwarding_node.h",
-    "include/dsh_webgpu.h",
+    "src/graphite-interop-internal.hxx",
     "src/node-producer.cc",
     "src/producer-internal.h",
     "src/transport.h",
@@ -33,7 +34,7 @@
     "src/receiver.cc",
     "src/win-delay-load.cc",
     "src/win-delay-load.LICENSE",
-    "src/webgpu.cc",
+    "src/graphite-interop.cc",
     "CMakeLists.txt",
     "sdk.json",
     "scripts/build.mjs",

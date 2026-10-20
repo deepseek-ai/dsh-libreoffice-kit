@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/libreoffice-kit",
   "description": "Convert, recalculate, and render Office documents with prebuilt LibreOffice",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publishConfig": {
     "access": "public"
   },
@@ -69,9 +69,7 @@
     "frame-forwarding/README.md",
     "frame-forwarding/README.zh.md",
     "frame-forwarding/include/dsh_frame_forwarding.h",
-    "frame-forwarding/include/dsh_frame_forwarding_engine.h",
-    "frame-forwarding/include/dsh_frame_forwarding_node.h",
-    "frame-forwarding/include/dsh_webgpu.h",
+    "frame-forwarding/src/graphite-interop-internal.hxx",
     "frame-forwarding/src/node-producer.cc",
     "frame-forwarding/src/producer-internal.h",
     "frame-forwarding/src/transport.h",
@@ -81,7 +79,7 @@
     "frame-forwarding/src/receiver.cc",
     "frame-forwarding/src/win-delay-load.cc",
     "frame-forwarding/src/win-delay-load.LICENSE",
-    "frame-forwarding/src/webgpu.cc",
+    "frame-forwarding/src/graphite-interop.cc",
     "frame-forwarding/CMakeLists.txt",
     "frame-forwarding/sdk.json",
     "frame-forwarding/scripts/build.mjs",

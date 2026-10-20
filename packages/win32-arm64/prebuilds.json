@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "platform": "win32-arm64",
   "status": "unbuilt",
   "engine": {

@@ -13,19 +13,21 @@ export function createBudget(maxBytes) {
   budgets.set(budget, loadBinding().createBudget(maxBytes));
   return budget;
 }
-/** Create a private native receiver. Calls onEvent only on the JavaScript thread. */
+/**
+ * Create a frame-forwarding channel and publish its listener. Calls onEvent only on the JavaScript thread. The returned
+ * TX credential lets any producer holding it connect; the channel serves one connection at a time.
+ */
 export function createReceiver({ maxFrames, maxBytes, budget, displayAdapter, readbackTimeoutMs, framePolicy = 'ordered' }, onEvent) {
   loadBinding();
   const allocationBudget = budgets.get(budget);
   if (!allocationBudget) throw new TypeError("Receiver requires a budget from createBudget()");
   if (framePolicy !== 'ordered' && framePolicy !== 'latest') throw new TypeError('Invalid native frame policy');
-  const { native, endpoint } = binding.create(maxFrames, maxBytes, onEvent, allocationBudget, displayAdapter === null ? '' : displayAdapter,
+  const { native, tx } = binding.create(maxFrames, maxBytes, onEvent, allocationBudget, displayAdapter === null ? '' : displayAdapter,
     readbackTimeoutMs, framePolicy === 'latest');
   let closed;
   return {
-    endpoint,
-    bindProducer(pid) { binding.bind(native, pid); },
-    send(json) { binding.send(native, json); },
+    tx,
+    send(connectionId, json) { binding.send(native, connectionId, json); },
     release(deliveryId) { return binding.release(native, deliveryId); },
     close() { return closed ??= binding.close(native); },
   };
@@ -35,17 +37,17 @@ export function getAdapter(handle) {
   return loadBinding().getAdapter(handle) || null;
 }
 
-/** Create a producer whose transport and engine callbacks run on one native thread. */
-export function createProducer({ endpoint, maxPendingOperations, operationTimeoutMs, engine }, onEvent) {
+/** Create a producer whose transport and surface operations run on one native thread. */
+export function createProducer({ tx, maxPendingOperations, operationTimeoutMs }, onEvent) {
   const api = loadBinding();
-  const { native, ready, closed } = api.createProducer(endpoint, maxPendingOperations, operationTimeoutMs, engine, onEvent);
+  const { native, ready, closed } = api.createProducer(tx, maxPendingOperations, operationTimeoutMs, onEvent);
   const command = (kind, ...args) => api.producerCommand(native, kind, ...args);
   return Object.freeze({
     ready,
     closed,
     async acquire(width, height) {
       const surface = await command(0, width, height);
-      const discard = async () => command(4, surface);
+      const discard = async () => command(3, surface);
       return Object.freeze({
         width, height,
         async writeBgra(pixels, stride) {
@@ -54,18 +56,13 @@ export function createProducer({ endpoint, maxPendingOperations, operationTimeou
           }
           await command(1, surface, pixels, stride);
         },
-        async render() { await command(2, surface); },
-        async submit(frameId, metadata) { await command(3, surface, frameId, metadata); },
+        async submit(frameId, metadata) { await command(2, surface, frameId, metadata); },
+        async submitLatest(frameId, metadata) { await command(5, surface, frameId, metadata); },
         discard,
         close: discard,
       });
     },
-    async send(json) { await command(5, json); },
-    async start({ width, height, generation, frameIntervalMs }) {
-      await command(6, width, height, generation, frameIntervalMs);
-    },
-    async update(json, inputSequence) { await command(7, json, inputSequence); },
-    async stop() { await command(8); },
+    async send(json) { await command(4, json); },
     close() { api.closeProducer(native); return closed; },
   });
 }

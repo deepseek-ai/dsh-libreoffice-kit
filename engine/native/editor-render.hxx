@@ -11,8 +11,8 @@ public:
         office_ganesh::Target ganeshTarget(int width, int height) const {
             return { dsh_frame_forwarding_surface_native(raster), dsh_frame_forwarding_surface_shared_handle(raster), width, height };
         }
-        DshWebGPUFrame* graphite = nullptr;
-        WGPUTexture texture() const { return graphite ? dsh_webgpu_texture(graphite) : nullptr; }
+        dsh::graphite::detail::InteropFrame* graphite = nullptr;
+        WGPUTexture texture() const { return graphite ? dsh::graphite::detail::texture(graphite) : nullptr; }
 #else
         WGPUTexture texture() const { return nullptr; }
 #endif
@@ -43,7 +43,7 @@ private:
     void emit(tools::JsonWriter& json)
     {
         const OString message = json.finishAndGetAsOString();
-        if (!dsh_frame_forwarding_send(client, message.getStr())) throw std::runtime_error("Native render control channel closed");
+        if (!dsh_frame_forwarding_send(client, message.getStr())) throw std::runtime_error("Frame-forwarding control channel closed");
     }
     void clearInput()
     {
@@ -131,7 +131,8 @@ private:
         settle(state, document, output);
     }
 public:
-    RenderConnection(const std::string& endpoint, LibreOfficeKitDocument* doc, State& queue, FILE* stream, bool canWrite, ModificationListener& listener, std::function<bool()> playback)
+    /** Connect with a channel's TX credential; waiting for a previous producer to drain is bounded by timeoutMs. */
+    RenderConnection(const std::string& tx, uint32_t timeoutMs, LibreOfficeKitDocument* doc, State& queue, FILE* stream, bool canWrite, ModificationListener& listener, std::function<bool()> playback)
         : document(doc), state(queue), output(stream), writable(canWrite), modifications(listener), playing(std::move(playback))
     {
         char error[256] = {};
@@ -139,7 +140,9 @@ public:
 #ifdef SK_GRAPHITE
         if (std::strcmp(dsh_frame_forwarding_backend(), "ganesh") == 0) device = office_ganesh::producerDevice();
 #endif
-        client = dsh_frame_forwarding_connect_with_device(endpoint.c_str(), device, error, sizeof(error));
+        dsh_frame_forwarding_connect_options options{};
+        options.device = device; options.timeout_ms = timeoutMs;
+        client = dsh_frame_forwarding_connect_with_options(tx.c_str(), &options, error, sizeof(error));
         if (!client) throw std::runtime_error(error);
         reader = std::thread([this] {
             while (!stopping) {
@@ -147,7 +150,7 @@ public:
                 const int result = dsh_frame_forwarding_poll(client, 100, &event);
                 {
                     std::lock_guard lock(mutex);
-                    if (result < 0) { if (!stopping) failure = event.text[0] ? event.text : "Native render producer disconnected"; break; }
+                    if (result < 0) { if (!stopping) failure = event.text[0] ? event.text : "Frame-forwarding producer disconnected"; break; }
                     if (event.kind == 1) {
                         const auto length = std::strlen(event.text);
                         if (incomingBytes + length > MaxQueuedBytes) { failure = "Native input queue exceeded its byte limit"; break; }
@@ -168,7 +171,7 @@ public:
     void discard(Frame* frame)
     {
 #ifdef SK_GRAPHITE
-        if (frame->graphite) dsh_webgpu_release_frame(frame->graphite);
+        if (frame->graphite) dsh::graphite::detail::release_frame(frame->graphite);
         else
 #endif
         dsh_frame_forwarding_discard(client, frame->raster);
@@ -257,7 +260,7 @@ public:
         frame->ganesh = !graphiteContext && std::strcmp(dsh_frame_forwarding_backend(), "ganesh") == 0;
         if (graphiteContext) {
             char error[512]{};
-            const auto result = dsh_webgpu_acquire(graphiteContext, client, width, height, &frame->graphite, error, sizeof(error));
+            const auto result = dsh::graphite::detail::acquire(graphiteContext, client, width, height, &frame->graphite, error, sizeof(error));
             if (result < 0) throw std::runtime_error(error);
             if (result == 0) return nullptr;
         } else
@@ -284,8 +287,9 @@ public:
             std::unique_lock lock(state.mutex); state.changed.wait_for(lock, std::chrono::milliseconds(5));
         }
     }
+    // A latest-frame submission never waits for receiver credit; the SDK keeps only the newest unsent frame.
     void submit(Frame* surface, std::vector<unsigned char>& pixels, int width, int height,
-        const boost::property_tree::ptree& metadata)
+        const boost::property_tree::ptree& metadata, bool latest = false)
     {
         const auto drawingFinished = diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const auto generation = metadata.get<uint64_t>("generation");
@@ -300,13 +304,13 @@ public:
 #ifdef SK_GRAPHITE
         if (surface->graphite) {
             char error[512]{};
-            if (!dsh_webgpu_publish(surface->graphite, ++frameId, text.getStr(), error, sizeof(error)))
+            if (!(latest ? dsh::graphite::detail::publish_latest : dsh::graphite::detail::publish)(surface->graphite, ++frameId, text.getStr(), error, sizeof(error)))
                 throw std::runtime_error(error);
-            dsh_webgpu_release_frame(surface->graphite);
+            dsh::graphite::detail::release_frame(surface->graphite);
         } else
 #endif
         if ((!surface->ganesh && !dsh_frame_forwarding_write_bgra(surface->raster, pixels.data(), static_cast<size_t>(width) * 4))
-            || !dsh_frame_forwarding_submit(client, surface->raster, ++frameId, text.getStr()))
+            || !(latest ? dsh_frame_forwarding_submit_latest : dsh_frame_forwarding_submit)(client, surface->raster, ++frameId, text.getStr()))
             throw std::runtime_error("Native shared frame submission failed");
         if (diagnostics) {
             const auto published = std::chrono::steady_clock::now();
