@@ -1,4 +1,4 @@
-/** Receiver delivery failures, ownership retirement, and environment cleanup. */
+/** Receiver delivery failures, ownership retirement, and cleanup; fixture compilation has a separate budget. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 test('failed handle delivery returns budget while displayed frames survive receiver closure', {
-  timeout: 60000, skip: process.platform !== 'win32',
+  timeout: 90000, skip: process.platform !== 'win32',
 }, async t => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const temporary = await mkdtemp(join(tmpdir(), 'dsh-render-receiver-fault-'));
@@ -26,7 +26,9 @@ test('failed handle delivery returns budget while displayed frames survive recei
     'test/receiver-fault.cc', 'src/node-producer.cc', 'src/producer.cc', 'src/transport.cc', 'src/win-delay-load.cc',
     `/Fo${temporary}/`, '/link', '/DELAYLOAD:node.exe', 'delayimp.lib', `/OUT:${join(output, 'frame-forwarding.node')}`,
     nodeLib, 'd3d11.lib', 'dxgi.lib', 'advapi32.lib', 'bcrypt.lib', 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'ole32.lib', 'windowscodecs.lib',
-  ], { cwd: root, encoding: 'utf8', timeout: 30000 });
+  ], { cwd: root, encoding: 'utf8', timeout: 60000 });
+  assert.equal(build.error, undefined, `${build.error}\n${build.stdout}\n${build.stderr}`);
+  assert.equal(build.signal, null, build.stdout + build.stderr);
   assert.equal(build.status, 0, build.stdout + build.stderr);
   await copyFile(join(root, 'index.mjs'), join(temporary, 'index.mjs'));
   const env = { ...process.env };
@@ -34,6 +36,8 @@ test('failed handle delivery returns budget while displayed frames survive recei
   const result = spawnSync(process.execPath, [join(root, 'test/receiver-fault-runner.mjs'), temporary], {
     cwd: root, env, encoding: 'utf8', timeout: 25000,
   });
+  assert.equal(result.error, undefined, `${result.error}\n${result.stdout}\n${result.stderr}`);
+  assert.equal(result.signal, null, result.stdout + result.stderr);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
