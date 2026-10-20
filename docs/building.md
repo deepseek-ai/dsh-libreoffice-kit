@@ -114,14 +114,14 @@ never replaced, collect every host receipt before dispatching it: a later receip
 
 ### Publishing to npm
 
-`libreoffice-kit-publish-npm.yml` publishes from this repository or from the public mirror
+`libreoffice-kit-publish-npm.yml` stages packages from this repository or from the public mirror
 [`deepseek-ai/dsh-libreoffice-kit`](https://github.com/deepseek-ai/dsh-libreoffice-kit).
 npm records provenance only for a public repository built on a GitHub-hosted runner, and
 only when `repository.url` names that repository; every package manifest names the mirror.
 A mirror publication therefore carries provenance, and a publication from this internal
-repository runs with `--provenance=false`. Each Kit package on npm has two trusted
-publishers, one per repository, both naming workflow `libreoffice-kit-publish-npm.yml` and
-environment `npm-publish` and both permitted to publish directly. A newly added trusted
+repository runs with `--provenance=false`. Each Kit package needs a trusted publisher
+for the dispatching repository, naming workflow `libreoffice-kit-publish-npm.yml` and
+environment `npm-publish`. Only `npm stage publish` permission is required; direct publication and dist-tag management permissions are not required. A newly added trusted
 publisher expires unless its first publication succeeds within two days.
 
 To publish from this repository, dispatch the workflow on `master` with the candidate's
@@ -136,10 +136,10 @@ The rest of this section publishes from the mirror. The mirror's `master` fast-f
 from this repository's `public` branch, so a released commit has the same SHA in both
 repositories.
 
-npm publication depends only on the candidate that `libreoffice-kit-candidate.yml`
+npm staging depends only on the candidate that `libreoffice-kit-candidate.yml`
 uploads. Host qualification (**LibreOffice Kit checks** and
 `libreoffice-kit-publish-release.yml`) is a separate manual review: its receipts neither
-select nor block a package, and every attached engine plus the Node API is published.
+select nor block a package, and every attached engine plus the Node API is staged. A maintainer reviews and approves the stages before they become public.
 
 After the candidate exists, move the `public` branch to the candidate commit. The push is
 rejected unless it fast-forwards:
@@ -180,10 +180,12 @@ archive and the Node API archive, in that order. In either repository the workfl
 verifies the tag there (in the mirror it must identify a commit on `master`), checks
 every downloaded asset against that release's digests, requires exactly those assets and the dispatched digest, then
 audits and derives the npm archives, verifies that each package can obtain an npm OIDC
-token, and runs `npm publish` in engine-first order with an explicit `--provenance` value. Before the first upload
-it checks every version against the registry, so a conflict publishes nothing; a version
-that already carries the validated bytes is skipped, so a rerun after a partial failure
-completes the family without uploading a package twice.
+token, and runs `npm stage publish` in engine-first order with an explicit `--provenance` value. Before the first upload
+it checks every version against the public registry, so a conflict uploads nothing;
+an already-published version with matching bytes is skipped. Pending stages require
+reviewing the saved receipts before retrying.
+
+The npm workflow records each successful stage ID immediately in its job summary and `npm-stage.json`, and uploads partial receipts even when a later stage fails. Inspect these receipts before retrying a partially completed run. Review each staged package with `npm stage view <stage-id>` and approve engines before the Node API with `npm stage approve <stage-id>`. Approval requires a maintainer's authentication; the workflow never approves stages or falls back to direct publishing. After approval, verify the six registry versions and the requested dist-tag.
 
 ### Native printer policy
 
@@ -300,7 +302,7 @@ Run `scripts/verify-release-host.mjs` on matching local hosts as well (`--wasm-o
 
 With `GITHUB_REF=refs/tags/libreoffice-kit-v<version>` and the candidate `GITHUB_SHA`, run `pnpm release:publish <candidate-directory> --validate-only`, then `--publish` to attach checksums and qualification records. `pnpm release:prepare-npm <candidate-directory> <new-output-directory>` derives the standard engine `.tgz` files from that qualified candidate and copies the unchanged adapter archive. Upload those tarballs and `npm-publication.json` to the same Release without replacing existing assets. Application tests download these exact assets, verify the external manifest digest, source identity, `releaseManifestSha256`, and every package size/hash, then install from their local cache. Qualification of a different source, archive or package version does not cover them.
 
-npm publication is a separate action. When requested, follow [Publishing to npm](#publishing-to-npm) and dispatch **LibreOffice Kit publish npm** on `master`, in this repository or in the public mirror, with `release_tag`, `npm_candidate_sha256` and the intended `dist_tag`. The workflow runs publication tools from its trusted master commit; it reads candidate manifests and archives as data and never executes an unmerged PR's scripts with OIDC credentials. The mirror carries master commits only, so a prerelease built from an open PR can be published from the mirror only after its commit reaches `public`. The workflow rechecks the tag in the dispatching repository before publishing the complete candidate family through npm OIDC; only the mirror's publication carries provenance, and host qualification receipts are not inputs. A request limited to GitHub candidates or application testing stops before this npm action.
+npm publication is a separate action. When requested, follow [Publishing to npm](#publishing-to-npm) and dispatch **LibreOffice Kit stage npm** on `master`, in this repository or in the public mirror, with `release_tag`, `npm_candidate_sha256` and the intended `dist_tag`. The workflow runs publication tools from its trusted master commit; it reads candidate manifests and archives as data and never executes an unmerged PR's scripts with OIDC credentials. The mirror carries master commits only, so a prerelease built from an open PR can be published from the mirror only after its commit reaches `public`. The workflow rechecks the tag in the dispatching repository before staging the complete candidate family through npm OIDC; only the mirror's publication carries provenance, and host qualification receipts are not inputs. A request limited to GitHub candidates or application testing stops before this npm action.
 
 An unpublished prerelease may use an immutable candidate revision tag, for example `libreoffice-kit-v0.2.0-alpha6+candidate.2`. Set `LIBREOFFICE_KIT_RELEASE_TAG` to that exact tag while packing. The source, receipts, publication inventory and workflow dispatch retain it; the npm package version remains `0.2.0-alpha6`. Never move an earlier tag or replace its assets. Retained engine versions must exist on npm and publication verifies their identical bytes before skipping them.
 
@@ -314,7 +316,7 @@ For a release that retains published engines, `retained-engines.json` pins each 
 
 ### Qualification receipts and npm publication
 
-Host qualification does not select npm packages: every attached engine and the Node API are published. All candidate archive identities, hashes, source records and privacy audits remain required for npm. `collect-release-evidence.mjs` records available receipts without inventing results for absent hosts, and `release:publish` still rejects malformed or mismatched receipts before attaching them to the internal release.
+Host qualification does not select npm packages: every attached engine and the Node API are staged for approval. All candidate archive identities, hashes, source records and privacy audits remain required for npm. `collect-release-evidence.mjs` records available receipts without inventing results for absent hosts, and `release:publish` still rejects malformed or mismatched receipts before attaching them to the internal release.
 
 Published WebGPU build records map the Python interpreter to `/build/libreoffice-kit/tools/python`; the private build receipt retains its actual installation path. Source and installed artifact hashes remain unchanged.
 

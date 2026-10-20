@@ -555,3 +555,61 @@ test('retained downloads reject changed bytes and cannot redirect to another reg
   assert.throws(() => retainedInstallTar(candidate.directory, { ...record, install: { ...record.install, sha256: '0'.repeat(64) } }), /installation tar mismatch/);
   assert.throws(() => retainedInstallTar(candidate.directory, { ...record, registry: { ...record.registry, integrity: `sha512-${'A'.repeat(86)}==` } }), /integrity mismatch/);
 });
+
+test('staging uploads the family without approval and persists each matching receipt', async () => {
+  const publication = family(), calls = [], receipts = [];
+  const result = await publishNpmPackages(publication, { ...quiet, stage: true, tag: 'latest',
+    onStaged: async record => { receipts.push(record); },
+    run(args) {
+      calls.push(args);
+      if (args[0] === 'view') return absent();
+      assert.deepEqual(args.slice(0, 2), ['stage', 'publish']);
+      const record = publication.packages.find(record => record.path === args[2]);
+      assert.ok(record);
+      assert.equal(receipts.length, calls.length - publication.packages.length - 1);
+      return { status: 0, stdout: JSON.stringify({ [record.name]: { ...publishRecord(record),
+        stageId: `12345678-1234-1234-1234-${String(receipts.length).padStart(12, '0')}` } }) };
+    } });
+  assert.equal(result.staged, 3);
+  assert.equal(result.published, 0);
+  assert.equal(result.skippedPublished, 0);
+  assert.deepEqual(result.packages, receipts);
+  assert.deepEqual(receipts.map(record => record.name), publication.packages.map(record => record.name));
+  assert.ok(calls.every(args => args[0] === 'view' || (args[0] === 'stage' && args[1] === 'publish')));
+});
+
+test('staging rejects missing stage IDs and keeps earlier receipts when a later upload fails', async () => {
+  for (const fault of ['missing-id', 'denied', 'wrong-integrity']) {
+    const publication = family(), receipts = [];
+    let uploads = 0;
+    await assert.rejects(publishNpmPackages(publication, { ...quiet, stage: true, tag: 'latest',
+      onStaged: record => receipts.push(record),
+      run(args) {
+        if (args[0] === 'view') return absent();
+        assert.deepEqual(args.slice(0, 2), ['stage', 'publish']);
+        const record = publication.packages[uploads++];
+        if (uploads === 2 && fault === 'denied') return failure('E403');
+        const receipt = { ...publishRecord(record), stageId: '12345678-1234-1234-1234-123456789012' };
+        if (uploads === 2 && fault === 'missing-id') delete receipt.stageId;
+        if (uploads === 2 && fault === 'wrong-integrity') receipt.integrity = otherIntegrity;
+        return { status: 0, stdout: JSON.stringify({ [record.name]: receipt }) };
+      } }), fault === 'denied' ? /E403.*inspect staged receipts/ : fault === 'missing-id' ? /no valid stage ID/ : /without a receipt/);
+    assert.equal(uploads, 2);
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0].name, publication.packages[0].name);
+  }
+});
+
+test('staging stops before another upload when persisting its receipt fails', async () => {
+  let uploads = 0;
+  await assert.rejects(publishNpmPackages(family(), { ...quiet, stage: true, tag: 'latest',
+    onStaged: async () => { throw new Error('receipt storage failed'); },
+    run(args) {
+      if (args[0] === 'view') return absent();
+      uploads++;
+      const record = family().packages[0];
+      return { status: 0, stdout: JSON.stringify({ [record.name]: { ...publishRecord(record),
+        stageId: '12345678-1234-1234-1234-123456789012' } }) };
+    } }), /receipt storage failed/);
+  assert.equal(uploads, 1);
+});
