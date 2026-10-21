@@ -663,6 +663,7 @@ struct Connection : std::enable_shared_from_this<Connection> {
       if (result == 0) continue;
       if (result < 0) {
         if (channel->foreign_packet()) fail_connection("Frame-forwarding producer sent a packet for another connection");
+        else if (channel->invalid_resource()) fail_connection("Frame-forwarding producer sent a handle it does not own");
         else if (!stopped) fail_connection("Frame-forwarding producer connection lost");
         break;
       }
@@ -847,7 +848,10 @@ struct Receiver {
     candidate.channel.reset();
     auto event = new Event; event->type = "rejected"; event->text = reason; emit(event);
   }
-  /** @returns The refusal reason, or empty for a producer holding the credential that supports transferable channels. */
+  /**
+   * @returns The refusal reason, or empty for a producer holding the credential that supports transferable channels and
+   *   names only handles of its own.
+   */
   std::string authenticate(const Candidate& candidate) const {
     const auto& packet = candidate.hello.packet;
     if (packet.marker != magic || packet.kind != hello || !std::memchr(packet.text, 0, sizeof(packet.text))) return reject_credential;
@@ -856,6 +860,7 @@ struct Receiver {
         + ", receiver version " + std::to_string(DSH_FRAME_FORWARDING_PROTOCOL_VERSION);
     if (!same_secret(packet.token, endpoint.token)) return reject_credential;
     if (!(packet.max_frames & hello_transferable)) return reject_capability;
+    if (!(packet.max_frames & hello_producer_local_handles)) return reject_local_handles;
     return {};
   }
   /** Promote an authenticated candidate to the current connection; the caller holds state_mutex. */
@@ -873,6 +878,7 @@ struct Receiver {
     connection->channel->bind_connection(connection->id);
     Packet response; response.kind = ready; response.max_frames = max_frames;
     response.max_bytes = source_byte_budget(connection->presentation_path, max_frames, max_bytes);
+    response.stride = hello_packet.max_frames & hello_capabilities;
     // A candidate that vanished while waiting takes no connection.
     if (!connection->channel->send(response)) return;
     connection->ledger->connected = true;

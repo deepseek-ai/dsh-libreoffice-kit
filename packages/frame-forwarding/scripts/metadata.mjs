@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url';
 export const sdkRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const targets = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'win32-arm64'];
 /**
- * Wire capabilities beyond protocol version 1 that every build of these sources implements. Version 1 builds without
- * `transferable-tx` bind producers by PID and cannot interoperate with these sources.
+ * Wire capabilities beyond protocol version 1 that every build of these sources implements and requires of its peer.
+ * Version 1 builds without `transferable-tx` bind producers by PID, and builds without `producer-local-handles` send
+ * Windows handles duplicated into the receiver; neither interoperates with these sources.
  */
-export const capabilities = ['transferable-tx'];
+export const capabilities = ['transferable-tx', 'producer-local-handles'];
 export const buildSources = [
   'include/dsh_frame_forwarding.h', 'src/graphite-interop-internal.hxx', 'src/node-producer.cc', 'src/producer-internal.h', 'src/transport.h', 'src/transport.cc', 'src/relay-transport.inc',
   'src/producer.cc', 'src/receiver.cc', 'src/win-delay-load.cc', 'src/win-delay-load.LICENSE', 'src/graphite-interop.cc',

@@ -43,7 +43,7 @@ test('an engine build rejects SDK sources that predate transferable frame-forwar
   }
   const sdkFile = join(directory, 'packages/frame-forwarding/sdk.json'), receiptFile = join(directory, 'packages/frame-forwarding/receipt.json');
   const sdk = JSON.parse(readFileSync(sdkFile, 'utf8')), receipt = JSON.parse(readFileSync(receiptFile, 'utf8'));
-  assert.deepEqual(sdk.capabilities, ['transferable-tx']);
+  assert.deepEqual(sdk.capabilities, ['transferable-tx', 'producer-local-handles']);
   // A protocol 1 receipt without the capability is the previous PID-bound SDK.
   delete receipt.capabilities;
   writeFileSync(receiptFile, JSON.stringify(receipt));

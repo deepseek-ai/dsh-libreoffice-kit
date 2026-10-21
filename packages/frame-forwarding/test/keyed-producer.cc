@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
     ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
     check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
       D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
-    Packet greeting; greeting.kind = hello; greeting.max_frames = (advertised ? hello_keyed_mutex : 0) | hello_transferable;
+    Packet greeting; greeting.kind = hello; greeting.max_frames = (advertised ? hello_keyed_mutex : 0) | hello_transferable | hello_producer_local_handles;
     std::strcpy(greeting.token, endpoint.token.c_str());
     std::strcpy(greeting.text, device_adapter(device.Get()).c_str());
     send(*channel, greeting);

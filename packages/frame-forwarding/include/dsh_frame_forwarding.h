@@ -24,7 +24,8 @@ typedef struct dsh_frame_forwarding_event { int kind; char text[DSH_FRAME_FORWAR
  * starts. The channel serves one connection at a time. While another producer is connected, connect fails with an
  * error starting "channel-busy". After that producer disconnects, the first authenticated successor waits until the
  * receiver has released every frame and resource of the previous connection; further candidates fail as busy.
- * Without options the wait is unbounded. Receivers that predate transferable credentials are refused.
+ * Without options the wait is unbounded. Receivers that predate transferable credentials, or that do not acknowledge
+ * that a producer names only handles of its own process, are refused.
  */
 dsh_frame_forwarding_client* dsh_frame_forwarding_connect(const char* tx, char* error, size_t error_size);
 /** Connect using the application's ID3D11Device on Windows; NULL selects the default
@@ -101,6 +102,14 @@ int dsh_frame_forwarding_submit(dsh_frame_forwarding_client* client, dsh_frame_f
  * Return 0 on failure; a valid acquisition stays with the caller for retry or discard.
  */
 int dsh_frame_forwarding_submit_latest(dsh_frame_forwarding_client* client, dsh_frame_forwarding_surface* surface, uint64_t frame_id, const char* metadata_json);
+/** Return every idle surface to the receiver's byte budget: available surfaces, the queued submit_latest frame,
+ * granted allocations not yet created, and pending allocation requests. Acquired and submitted surfaces stay. A later
+ * acquire requests allocations again. Call it when the view stops displaying frames, for example after applying an
+ * invisible viewport. On Windows it flushes the D3D11 immediate context of the producer's device so the released
+ * textures are destroyed; call it on the thread that uses that context. Return 1 when every deallocation was sent; 0
+ * for a closed client, and then poll reports the error.
+ */
+int dsh_frame_forwarding_trim(dsh_frame_forwarding_client* client);
 /** Return an acquired, unsubmitted surface under the same GPU ownership rules as
  * submit. If releasing GPU access failed, terminate the connection instead of
  * discarding. The next writer must acquire key 0 even after a discard.

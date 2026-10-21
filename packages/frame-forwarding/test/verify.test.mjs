@@ -36,7 +36,7 @@ async function fixture(t) {
     const output = join(directory, 'prebuilds', target); await mkdir(output, { recursive: true });
     const files = { 'frame-forwarding.node': object(target, true), [target.startsWith('win32-') ? 'dsh_frame_forwarding_sdk.lib' : 'libdsh_frame_forwarding_sdk.a']: archive(target) };
     for (const [file, bytes] of Object.entries(files)) await writeFile(join(output, file), bytes);
-    await writeFile(join(output, 'manifest.json'), JSON.stringify({ version: sdk.version, protocolVersion: 1, capabilities: ['transferable-tx'],
+    await writeFile(join(output, 'manifest.json'), JSON.stringify({ version: sdk.version, protocolVersion: 1, capabilities: ['transferable-tx', 'producer-local-handles'],
       sourceCommit: 'a'.repeat(40), sourceDirty: false, platform: target, sources, files: Object.fromEntries(Object.entries(files).map(([file, bytes]) => [file, hash(bytes)])) }));
   }
   return { directory, version: sdk.version };
@@ -49,7 +49,7 @@ async function receipt(directory, target, change) {
 test('a complete four-target package has one source, protocol, and Kit version', async t => {
   const { directory, version } = await fixture(t);
   assert.deepEqual(await verifyFrameForwardingPrebuilds(directory, { version, sourceCommit: 'a'.repeat(40) }),
-    { version, protocolVersion: 1, capabilities: ['transferable-tx'], sourceCommit: 'a'.repeat(40) });
+    { version, protocolVersion: 1, capabilities: ['transferable-tx', 'producer-local-handles'], sourceCommit: 'a'.repeat(40) });
 });
 for (const target of targets) {
   test(`missing ${target} prevents complete release verification`, async t => {

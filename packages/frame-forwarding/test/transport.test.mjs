@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { packageRoot } from './sdk-fixture.mjs';
 import { createBudget, createReceiver, getAdapter } from './sdk-fixture.mjs';
-import { displayAdapter, readSharedFrame } from './gpu-fixture.mjs';
+import { displayAdapter, hardwareAdapters, otherAdapter, readSharedFrame } from './gpu-fixture.mjs';
 const allocationBytes = 16384;
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), 'kit-render-transport-'));
@@ -184,22 +184,56 @@ test('closing the channel refuses its waiting successor and withdraws the TX cre
   assert.deepEqual(await late.done, [3, null]);
 });
 
+/** A peer process that publishes a channel; resolves with the line it prints first. */
+async function publishedPeer(t, mode) {
+  const receiverPeer = spawn(peer, [mode], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  // 'close' follows the last output; 'exit' can precede it.
+  const exited = once(receiverPeer, 'close');
+  let stdout = '';
+  receiverPeer.stdout.on('data', chunk => { stdout += chunk; });
+  receiverPeer.stderr.on('data', chunk => { stdout += chunk; });
+  t.after(async () => { if (receiverPeer.exitCode === null) receiverPeer.kill(); await exited; });
+  while (!stdout.includes('\n')) await once(receiverPeer.stdout, 'data');
+  return { line: stdout.slice(0, stdout.indexOf('\n')).trim(), exited, stdout: () => stdout };
+}
+
 test('channels refuse producers without transferable credentials or at another protocol version, and producers refuse receivers that predate them', { timeout: 15000 }, async t => {
   const s = channel(t);
   const legacy = spawnSync(peer, ['legacy-producer', s.receiver.tx], { encoding: 'utf8', timeout: 10000, windowsHide: true });
   assert.equal(legacy.status, 0, legacy.stderr);
   assert.match(legacy.stdout, /^goodbye transferable-tx-required/m);
   assert.match((await s.next('rejected')).text, /transferable-tx-required/);
+  // A 0.2.2 producer sends Windows handles it duplicated into the receiver.
+  const transferable = spawnSync(peer, ['transferable-producer', s.receiver.tx], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+  assert.equal(transferable.status, 0, transferable.stderr);
+  assert.match(transferable.stdout, /^goodbye producer-local-handles-required/m);
+  assert.match((await s.next('rejected')).text, /producer-local-handles-required/);
   const future = spawnSync(peer, ['future-producer', s.receiver.tx], { encoding: 'utf8', timeout: 10000, windowsHide: true });
   assert.equal(future.status, 0, future.stderr);
   assert.match(future.stdout, /^goodbye protocol-mismatch: producer version 2, receiver version 1$/m);
   assert.equal((await s.next('rejected')).text, 'protocol-mismatch: producer version 2, receiver version 1');
-  const receiverPeer = spawn(peer, ['legacy-receiver'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  const exited = once(receiverPeer, 'exit');
-  t.after(async () => { if (receiverPeer.exitCode === null) receiverPeer.kill(); await exited; });
-  const [line] = await once(receiverPeer.stdout, 'data');
-  const p = producer(t, String(line).trim());
+  const legacyReceiver = await publishedPeer(t, 'legacy-receiver');
+  const p = producer(t, legacyReceiver.line);
   assert.deepEqual(await p.done, [3, null]); assert.match(p.stderr(), /does not support transferable TX credentials/);
+  // A 0.2.2 receiver would read the producer's handle values as handles of its own.
+  const unechoing = await publishedPeer(t, 'unechoing-receiver');
+  const current = producer(t, unechoing.line);
+  assert.deepEqual(await current.done, [3, null]); assert.match(current.stderr(), /does not accept producer-local handles/);
+});
+
+test('a producer cannot name a receiver handle: the connection closes and the receiver handle stays open', { timeout: 20000, skip: process.platform !== 'win32' }, async t => {
+  const receiver = await publishedPeer(t, 'sentinel-receiver');
+  const [tx, sentinel] = receiver.line.split(' ');
+  const forged = spawnSync(peer, ['forged-producer', tx, sentinel], { encoding: 'utf8', timeout: 15000, windowsHide: true });
+  assert.equal(forged.status, 0, forged.stdout + forged.stderr);
+  assert.match(forged.stdout, /^closed$/m);
+  await receiver.exited;
+  assert.match(receiver.stdout(), /^refused sentinel-valid$/m);
+  const s = channel(t);
+  const value = spawnSync(peer, ['forged-producer', s.receiver.tx, '0x3ffffffc'], { encoding: 'utf8', timeout: 15000, windowsHide: true });
+  assert.equal(value.status, 0, value.stdout + value.stderr);
+  await s.next('connected');
+  assert.match((await s.next('disconnected')).text, /sent a handle it does not own/);
 });
 
 test('repeated handoffs return every allocation to the shared budget', { timeout: 30000 }, async t => {
@@ -229,6 +263,39 @@ test('shared budget retains displayed allocations after producer close', { timeo
   assert.equal(a.receiver.release(frame.deliveryId), true);
   const next = await b.next('frame'); b.receiver.release(next.deliveryId);
 });
+
+test('trimming returns idle producer allocations to the shared budget without disconnecting', { timeout: 10000 }, async t => {
+  const budget = createBudget(allocationBytes);
+  const a = channel(t, { budget }); const pa = producer(t, a.receiver.tx); const frame = await a.next('frame');
+  a.receiver.release(frame.deliveryId); a.receiver.send(1, 'ack'); await a.next('message');
+  const b = channel(t, { budget }); producer(t, b.receiver.tx);
+  await b.next('connected'); b.receiver.send(1, 'ack'); await b.next('message');
+  assert.equal(b.queued.some(event => event.type === 'frame'), false);
+  a.receiver.send(1, 'trim'); await a.next('message');
+  const next = await b.next('frame'); b.receiver.release(next.deliveryId);
+  assert.equal(a.queued.some(event => event.type === 'disconnected'), false);
+  a.receiver.send(1, 'exit'); await pa.done;
+});
+
+for (const path of ['shared texture', 'relay']) {
+  const skip = process.platform !== 'win32' || (path === 'relay' && !otherAdapter);
+  test(`trimming frees the idle textures through the ${path} path, which D3D11 otherwise keeps until the next flush`, { timeout: 10000, skip }, async t => {
+    // A display adapter other than the producer's selects the relay, whose readback imports the producer's texture
+    // and whose budget also holds the relay copies of each source.
+    const relay = { displayAdapter: otherAdapter, maxBytes: 4 * allocationBytes, budget: createBudget(4 * allocationBytes) };
+    const s = channel(t, path === 'relay' ? relay : {}); const p = producer(t, s.receiver.tx);
+    const usage = async () => { s.receiver.send(1, 'usage'); return JSON.parse((await s.next('message')).text).usage; };
+    const frame = await s.next('frame');
+    s.receiver.release(frame.deliveryId); s.receiver.send(1, 'ack'); await s.next('message');
+    if (!hardwareAdapters.includes(frame.adapterId)) { t.skip('the producer renders on a software adapter'); s.receiver.send(1, 'exit'); await p.done; return; }
+    const held = await usage();
+    s.receiver.send(1, 'trim'); await s.next('message');
+    let freed = await usage();
+    for (let attempt = 0; attempt < 20 && freed >= held; ++attempt) { await delay(100); freed = await usage(); }
+    assert.ok(freed < held, `the producer still uses ${held} bytes of video memory after trimming`);
+    s.receiver.send(1, 'exit'); await p.done;
+  });
+}
 
 test('idle producer allocations consume shared budget until disconnect', { timeout: 10000 }, async t => {
   const budget = createBudget(allocationBytes);
