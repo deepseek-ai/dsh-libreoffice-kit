@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 let executable;
 export let displayAdapter = null;
+/** Adapters without the software flag; a software rasterizer does not report video memory like a GPU. */
+export let hardwareAdapters = [];
 /** A hardware adapter other than displayAdapter, or null on a single-adapter host. */
 export let otherAdapter = null;
 if (process.platform === 'win32') {
@@ -33,7 +35,8 @@ if (process.platform === 'win32') {
   displayAdapter = adapter.stdout;
   const adapters = spawnSync(executable, ['adapters'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
   assert.equal(adapters.status, 0, adapters.stderr);
-  otherAdapter = adapters.stdout.split(/\r?\n/).find(line => line !== '' && line !== displayAdapter) ?? null;
+  hardwareAdapters = adapters.stdout.split(/\r?\n/).filter(line => line !== '');
+  otherAdapter = hardwareAdapters.find(adapter => adapter !== displayAdapter) ?? null;
 }
 
 /** Read a Windows texture while the test retains its frame lease. */

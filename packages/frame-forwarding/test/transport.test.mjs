@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { packageRoot } from './sdk-fixture.mjs';
 import { createBudget, createReceiver, getAdapter } from './sdk-fixture.mjs';
-import { displayAdapter, otherAdapter, readSharedFrame } from './gpu-fixture.mjs';
+import { displayAdapter, hardwareAdapters, otherAdapter, readSharedFrame } from './gpu-fixture.mjs';
 const allocationBytes = 16384;
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), 'kit-render-transport-'));
@@ -287,6 +287,7 @@ for (const path of ['shared texture', 'relay']) {
     const usage = async () => { s.receiver.send(1, 'usage'); return JSON.parse((await s.next('message')).text).usage; };
     const frame = await s.next('frame');
     s.receiver.release(frame.deliveryId); s.receiver.send(1, 'ack'); await s.next('message');
+    if (!hardwareAdapters.includes(frame.adapterId)) { t.skip('the producer renders on a software adapter'); s.receiver.send(1, 'exit'); await p.done; return; }
     const held = await usage();
     s.receiver.send(1, 'trim'); await s.next('message');
     let freed = await usage();
