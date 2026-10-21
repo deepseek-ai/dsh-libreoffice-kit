@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "0.2.3-rc.2",
+  "version": "0.2.3-rc.3",
   "platform": "wasm",
   "status": "unbuilt",
   "engine": {
