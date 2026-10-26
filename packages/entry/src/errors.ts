@@ -33,3 +33,12 @@ export function failureCode(error: unknown): ConversionErrorCode {
   const code = (error as { code?: unknown } | null | undefined)?.code
   return typeof code === 'string' && CODES.has(code) ? code as ConversionErrorCode : 'failed'
 }
+
+/**
+ * Describe any thrown value, including caller callbacks that throw non-Error values.
+ * @param error - The thrown value.
+ * @returns The Error message, or the value's string form.
+ */
+export function failureMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}

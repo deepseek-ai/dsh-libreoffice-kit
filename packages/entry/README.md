@@ -106,6 +106,18 @@ The Node API reports its release version through `ENGINE_VERSION`; `ENGINE_VERSI
 
 Defaults and all options are documented in the shipped TypeScript declarations in `lib/types/index.d.ts`. Font directories use conventional system/user paths for the selected OS. Indexing skips missing or protected sources and propagates other filesystem errors. `fontkit` indexes original font files and selects installed faces and glyph coverage; it does not rewrite fonts. Each operation discovers font candidates again and revalidates cached file identities. It uses one ordered metadata snapshot; matching entries are invalidated when that snapshot changes. A detected font change during conversion rejects the operation and removes its output. Glyph matching queries only requested Unicode scalars and shares decoding across faces in one physical font collection. It retains scalar answers within the operation and releases each parsed file before examining another; it does not enumerate every glyph or cache font bytes across documents. `missingFonts` contains absent families declared in readable document XML, excluding unrelated engine defaults. Missing glyphs without a named missing family are not a complete document accessibility report.
 
+### Engine package resolver
+
+By default the adapter locates engine packages with Node module resolution from its own installation. Applications whose engine files live elsewhere on disk pass `resolveEnginePackage` in the options of `createConverter()`, `createConverterFactory()`, `openDocument({ options })`, and `discoverRuntime()`. `discoverRuntime()` accepts and validates the same options object as `createConverter()`, so one object can serve every entry point and all of them select the same engine. The option type is `EnginePackageResolver = (name: string) => string`:
+
+- `name` is the platform package (`@deepseek-ai/libreoffice-kit-<target>`) when the host has a native target, then `@deepseek-ai/libreoffice-kit-wasm` if WASM is selected.
+- Return the absolute path of that package's `package.json` synchronously. A relative path, a missing path, a path that is not a file, or a non-string result is an error; it never falls back to WASM.
+- To report that the native package is absent, throw an error whose `code` is `MODULE_NOT_FOUND`, as `require.resolve` does. WASM is then selected through the same resolver. Any other thrown value is an error.
+- The resolver alone decides whether its packages exist: the adapter does not probe its own installation for a package the resolver reports missing. Throw a different error to report a present but incomplete package.
+- Converters, factories, and `discoverRuntime()` reject these errors as `ConversionError` with code `unavailable` and the original error as `cause`. `openDocument()` rejects with the original error, as it does for its other engine errors.
+
+The adapter still selects the platform target, applies glibc floors, and validates the version pin and engine assets of the resolved package. The resolver runs on the caller's thread and is not passed to conversion workers. An Electron example is in the [packaging guide](https://github.com/deepseek-ai/dsh-libreoffice-kit/blob/master/docs/packaging.md#engine-package-resolver-for-electron-applications).
+
 ### Font metadata cache
 
 Both `createConverter()` and `createConverterFactory()` accept:

@@ -13,7 +13,8 @@ import { runNative } from './native.ts'
 import { renderImagesWithNative } from './native-image-renderer.ts'
 import { resolveOptions } from './options.ts'
 import { resolveEngine } from './engine.ts'
-import { ConversionError, failureCode } from './errors.ts'
+import type { EnginePackageResolver } from './engine.ts'
+import { ConversionError, failureCode, failureMessage } from './errors.ts'
 import { resolveConversion, validateOutput } from './operations.ts'
 import { pdfPageCount } from './pdf.ts'
 import type { ConversionRequest, ConversionSpec } from './operations.ts'
@@ -21,6 +22,7 @@ export { CONVERSION_FORMATS } from './operations.ts'
 export type { ConversionRequest } from './operations.ts'
 export { discoverRuntime } from './runtime.ts'
 export type { RuntimeInfo } from './runtime.ts'
+export type { EnginePackageResolver } from './engine.ts'
 import type { Engine, NativeEngine } from './engine.ts'
 import { FontSnapshotState } from './font-snapshot-state.ts'
 import { validateFontSnapshot } from './font-snapshot-validation.ts'
@@ -33,6 +35,11 @@ export { ENGINE_VERSION, ENGINE_VERSIONS } from './engine.ts'
 
 /** Host limits used by both native and Node WASM conversions. All byte limits are positive safe integers. */
 export interface ConverterOptions {
+  /**
+   * Engine package manifest resolver. Defaults to Node resolution from this package. Its result decides whether the
+   * native engine is installed and which installation is read; it also locates the WASM fallback package.
+   */
+  resolveEnginePackage?: EnginePackageResolver
   /** User-local font metadata cache directory. Defaults to the platform cache directory; false disables disk reuse. */
   fontMetadataCacheDirectory?: string | false
   /** Maximum persisted and reusable per-file metadata bytes. Default: 32 MiB. */
@@ -240,7 +247,7 @@ async function resolveConverter(options?: ConverterOptions): Promise<{
 }> {
   const resolvedOptions = resolveOptions(options)
   let engine: Engine
-  try { engine = await resolveEngine() } catch (cause) { throw new ConversionError('unavailable', (cause as Error).message, { cause }) }
+  try { engine = await resolveEngine(options?.resolveEnginePackage) } catch (cause) { throw new ConversionError('unavailable', failureMessage(cause), { cause }) }
   return { options: resolvedOptions, engine }
 }
 

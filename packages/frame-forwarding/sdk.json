@@ -1,5 +1,5 @@
 {
-  "version": "0.2.3-rc.3",
+  "version": "0.2.3-rc.4",
   "protocolVersion": 1,
   "capabilities": [
     "transferable-tx",

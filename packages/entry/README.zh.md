@@ -106,6 +106,18 @@ Node API 通过 `ENGINE_VERSION` 报告其发布版本；`ENGINE_VERSIONS` 独�
 
 默认值和所有选项记录在随包发布的 `lib/types/index.d.ts` 类型声明中。字体目录使用所选操作系统的常规系统/用户路径。索引会跳过缺失或受保护的来源，并传播其他文件系统错误。`fontkit` 索引原始字体文件并选择已安装的字面和字形覆盖；它不重写字体。每次操作都会重新发现字体候选并验证缓存中的文件身份。一次操作使用一份有序元数据快照；快照变化后字体匹配条目失效。检测到转换期间字体变化时，操作会失败并删除其输出。字形匹配仅查询请求中的 Unicode 码点，同一物理字体集合中的各字面共享一次解码。码点查询结果只在本次操作内保留，开始检查下一文件前释放当前解析对象；不会遍历所有字形，也不会跨文档缓存字体字节。精确的 family 匹配优先于 `fontFallbacks`。`missingFonts` 包含可读文档 XML 中声明但缺失的 family，不包含无关的引擎默认值。未命名缺失 family 的缺字并不构成完整的文档可访问性报告。
 
+### 引擎包解析器
+
+默认情况下，适配器从自身安装位置按 Node 模块解析查找引擎包。引擎文件位于其他磁盘位置的应用，可在 `createConverter()`、`createConverterFactory()`、`openDocument({ options })` 和 `discoverRuntime()` 的选项中传入 `resolveEnginePackage`。`discoverRuntime()` 接受并按相同规则校验与 `createConverter()` 相同的选项对象，因此各入口可共用同一个对象并选择同一引擎。选项类型为 `EnginePackageResolver = (name: string) => string`：
+
+- 宿主有原生目标时，`name` 先是平台包（`@deepseek-ai/libreoffice-kit-<target>`）；选择 WASM 时为 `@deepseek-ai/libreoffice-kit-wasm`。
+- 同步返回该包 `package.json` 的绝对路径。返回相对路径、不存在的路径、非文件路径或非字符串结果均视为错误，不会回退到 WASM。
+- 要表示原生包不存在，抛出 `code` 为 `MODULE_NOT_FOUND` 的错误（与 `require.resolve` 一致）；随后通过同一解析器选择 WASM。抛出其他值均视为错误。
+- 包是否存在只由解析器决定：解析器报告缺失的包，适配器不会再检查自身安装位置。要报告包存在但不完整，请抛出其他错误。
+- 转换器、factory 和 `discoverRuntime()` 以 code 为 `unavailable` 的 `ConversionError` 拒绝上述错误，原始错误保留在 `cause` 中。`openDocument()` 与其处理其他引擎错误的方式一致，直接以原始错误拒绝。
+
+适配器仍负责选择平台目标、应用 glibc 下限，并校验所解析包的版本固定与引擎资源。解析器在调用方线程运行，不会传入转换 Worker。Electron 示例见[打包指南](https://github.com/deepseek-ai/dsh-libreoffice-kit/blob/master/docs/packaging.md#engine-package-resolver-for-electron-applications)。
+
 ### 字体元数据缓存
 
 `createConverter()` 和 `createConverterFactory()` 均接受：
