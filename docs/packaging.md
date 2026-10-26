@@ -28,6 +28,8 @@ WASM packaging removes named desktop resources from `dsoffice.data`, preserving 
 
 Every engine package exports `./prebuilds.json` and `./package.json`. Resolve `@deepseek-ai/libreoffice-kit-<platform>/prebuilds.json` relative to the adapter package. Its containing directory is the engine package root. All manifest file paths use `/` and are relative to that directory, never the current working directory or a source checkout. The Node API exports built ESM `./lib/index.js`, ships a separate ESM `./lib/worker.js`, and emits declarations under `./lib/types/`.
 
+Under Electron (`process.versions.electron` defined), a native engine manifest whose canonical path lies inside an `.asar` archive is replaced by the canonical path of the same member under `<archive>.unpacked`; the packaged application must list the engine package directory in `asarUnpack`. The archived member must be `node_modules/@deepseek-ai/libreoffice-kit-<platform>/package.json`, and a missing unpacked copy is an error. Native engines outside an archive and the WASM engine are not remapped.
+
 The native build recipe identifiers are `darwin-arm64`, `darwin-x64`, `linux-x64-glibc`, `linux-arm64-glibc`, `win32-x64`, and `win32-arm64`. Linux packages declare matching npm `libc` metadata. Non-glibc Linux hosts must choose WASM, not guess a native ABI. Every host prefers a compatible installed native package and otherwise selects WASM. A target without a native package, including Linux ARM32, uses WASM. A Linux development native engine below its recorded glibc minimum also selects WASM. An installed package with an invalid manifest, missing files, a wrong architecture, or an unusable engine is an error and must not silently fall back.
 
 Native manifest fields:

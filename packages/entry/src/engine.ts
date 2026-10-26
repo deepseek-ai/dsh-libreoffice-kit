@@ -1,7 +1,7 @@
 /** Resolve installed, version-matched engine packages without downloads or compilation. */
 import { createRequire } from 'node:module'
 import { readFile, stat } from 'node:fs/promises'
-import { lstatSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, resolve, relative, sep, join } from 'node:path'
 
 const require = createRequire(import.meta.url)
@@ -33,6 +33,8 @@ export interface EngineResolutionHost {
   readonly platform?: string
   readonly arch?: string
   readonly report?: () => EngineHostReport
+  /** Electron version; a defined value maps archived native engines to their unpacked copies. */
+  readonly electron?: string
 }
 
 /** Engine installation fields both backends carry. */
@@ -137,15 +139,40 @@ function glibcVersion(value: unknown): number[] | undefined {
 }
 
 /**
+ * Locate the native engine manifest that child processes can execute under Electron.
+ * Electron reports files inside an `.asar` archive at archive paths, and an archive cannot hold a spawnable
+ * executable, so an archived engine must be an `asarUnpack` package directory read from `<archive>.unpacked`.
+ * @param packageFile - Resolved engine `package.json`.
+ * @param name - Engine package name.
+ * @returns the canonical unpacked manifest for an archived engine, otherwise `packageFile` unchanged.
+ */
+function unpackedEngineManifest(packageFile: string, name: string): string {
+  const canonical = realpathSync(packageFile)
+  const start = canonical.search(/\.asar[\\/]/u)
+  if (start < 0) return packageFile
+  const archive = canonical.slice(0, start + '.asar'.length)
+  const member = canonical.slice(archive.length)
+  if (member.split(/[\\/]/u).slice(-4).join('/') !== `node_modules/${name}/package.json`) {
+    throw new Error(`Installed LibreOfficeKit package ${name} resolved inside ${archive} outside a node_modules package directory: ${canonical}`)
+  }
+  const unpacked = `${archive}.unpacked${member}`
+  try { return realpathSync(unpacked) } catch (error) {
+    throw new Error(`Installed LibreOfficeKit package ${name} is missing from the unpacked archive directory; add it to asarUnpack: ${unpacked}`, { cause: error })
+  }
+}
+
+/**
  * Prefer the installed compatible native engine; hosts without one use the shared WASM package.
  * @param resolvePackage - Package manifest resolver; injectable for selection tests.
  * @param packageExists - Installed-package probe; injectable for selection tests.
- * @param host - Process identification and diagnostic report.
+ * @param host - Process identification, diagnostic report, and Electron version. Under Electron, a native engine
+ * inside an `.asar` archive resolves to its `<archive>.unpacked` copy and rejects when that copy is absent;
+ * engines outside an archive and the WASM engine keep their resolved paths.
  * @returns the installed native engine, or the installed WASM engine.
  */
 export async function resolveEngine(resolvePackage: (name: string) => string = name => require.resolve(`${name}/package.json`),
   packageExists: (name: string) => boolean = installedPackageExists,
-  { platform = process.platform, arch = process.arch, report = hostReport }: EngineResolutionHost = {}): Promise<Engine> {
+  { platform = process.platform, arch = process.arch, report = hostReport, electron = process.versions.electron }: EngineResolutionHost = {}): Promise<Engine> {
   const details = platform === 'linux' ? report() : {}
   const target = platformTarget(platform, arch, () => details)
   if (target !== undefined) {
@@ -160,7 +187,7 @@ export async function resolveEngine(resolvePackage: (name: string) => string = n
       if (packageExists(name)) throw new Error(`Installed LibreOfficeKit package is incomplete: ${name}`, { cause: error })
     }
     if (packageFile !== undefined) {
-      const engine = await readEngine(packageFile, 'native', target)
+      const engine = await readEngine(electron === undefined ? packageFile : unpackedEngineManifest(packageFile, name), 'native', target)
       const minimum = glibcVersion(engine.glibcMinimum)
       const host = glibcVersion(details.header?.glibcVersionRuntime)
       const unsupported = minimum && host && minimum.some((part, index) => part > (host[index] ?? 0)

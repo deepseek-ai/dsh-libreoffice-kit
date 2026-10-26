@@ -37,6 +37,8 @@ try {
 
 原生与 WASM 引擎是按平台筛选的可选依赖。应用构建方必须验证所需引擎已安装：macOS/Windows 使用原生引擎，Linux 使用 WASM。必需引擎缺失时，`createConverter()` 以 `unavailable` 拒绝。
 
+把 adapter 打包进 ASAR 归档的 Electron 应用必须把原生引擎包目录加入 `asarUnpack`。Electron 无法从归档中启动可执行文件，因此当 `process.versions.electron` 有值时（包括 `ELECTRON_RUN_AS_NODE` 进程），解析到 `<name>.asar` 内的原生引擎会改用 `<name>.asar.unpacked` 下相同路径的规范化（realpath）副本。解包副本缺失，或归档内引擎的规范位置不是它的 `node_modules/@deepseek-ai/libreoffice-kit-<platform>` 目录时，`createConverter()` 以 `unavailable` 拒绝，不会改用归档内副本或 WASM。归档外的引擎和 WASM 引擎保持其解析路径。
+
 每个转换器串行执行渲染。一次渲染会创建独立的原生进程或 Node worker 以及私有配置目录，因此字体、文档状态和失败不会泄漏到后续渲染。截止时间在获得转换槽位之后开始计算。`AbortSignal` 可以取消排队中或进行中的工作；取消和 `dispose()` 都会等待进程或 worker 退出并完成临时文件清理。已释放的转换器会拒绝后续工作。
 
 通过兼容 API `createConverter(options)` 创建的转换器，会自动与进程内使用相同引擎及字体配置的其他转换器共享有界字体元数据和匹配结果。释放 converter 仍只等待它自己的工作；元数据会留给后续兼容 converter，最多保留 16 种配置。`maxFontMetadataCacheBytes` 限制保留的逐文件元数据，`maxFontResolutionEntries` 限制匹配条目，默认值为 4096。
