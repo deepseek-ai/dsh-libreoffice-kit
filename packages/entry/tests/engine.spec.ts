@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
-import { chmodSync, readFileSync } from 'node:fs'
+import { chmodSync, readFileSync, realpathSync, symlinkSync } from 'node:fs'
 import { strToU8, unzipSync, zipSync } from 'fflate'
 import { documentFixture } from './document-fixture.ts'
 import { ENGINE_VERSIONS, ENGINE_VERSION, installedPackageExists, platformTarget, resolveEngine } from '../src/engine.ts'
@@ -293,6 +293,104 @@ describe('engine resolution', () => {
       await expect(resolve()).resolves.toMatchObject({ backend: 'wasm', programDirectory: '/instdir/program' })
       await rm(join(fixture.wasm, 'data'))
       await expect(resolve()).rejects.toThrow(/no such file/)
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+})
+
+/** Native and WASM engine packages inside an Electron archive and its unpacked directory. */
+async function archiveFixture(runtimeName = 'dsh') {
+  const directory = realpathSync(await mkdtemp(join(tmpdir(), 'libreoffice-kit-asar-')))
+  const runtime = join(directory, 'app.asar', runtimeName)
+  const unpacked = join(directory, 'app.asar.unpacked', runtimeName)
+  const native = 'node_modules/@deepseek-ai/libreoffice-kit-darwin-arm64'
+  const stage = async (root: string, kind: 'native' | 'wasm') => {
+    const target = kind === 'native' ? 'darwin-arm64' : 'wasm'
+    await mkdir(join(root, 'program'), { recursive: true })
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name: `@deepseek-ai/libreoffice-kit-${target}`, version: ENGINE_VERSIONS[target] }))
+    const engine = kind === 'native' ? { kind, executable: 'helper', programDirectory: 'program' }
+      : { kind, loader: 'loader', wasm: 'wasm', data: 'data', metadata: 'metadata', programDirectory: '/instdir/program' }
+    await writeFile(join(root, 'prebuilds.json'), JSON.stringify({ schemaVersion: 1, version: ENGINE_VERSIONS[target], platform: target, status: 'built', engine }))
+    for (const file of kind === 'native' ? ['helper'] : ['loader', 'wasm', 'data', 'metadata']) await writeFile(join(root, file), 'fixture', { mode: 0o755 })
+  }
+  await stage(join(runtime, native), 'native')
+  await stage(join(unpacked, native), 'native')
+  await stage(join(runtime, 'node_modules/@deepseek-ai/libreoffice-kit-wasm'), 'wasm')
+  /** Resolve engine manifests the way the adapter does, from a module inside `base`. */
+  const resolverFrom = (base: string) => (name: string) => createRequire(join(base, 'package.json')).resolve(`${name}/package.json`)
+  const resolve = (resolvePackage = resolverFrom(runtime), host: { electron?: string } = { electron: '38.0.0' }) =>
+    resolveEngine(resolvePackage, () => false, { platform: 'darwin', arch: 'arm64', ...host })
+  return { directory, runtime, unpacked, native, stage, resolverFrom, resolve }
+}
+
+describe('Electron archive resolution', () => {
+  it.each(['dsh', 'alternate-runtime'])('resolves an archived native engine in %s to its unpacked package directory', async runtimeName => {
+    const fixture = await archiveFixture(runtimeName)
+    try {
+      const root = join(fixture.unpacked, fixture.native)
+      await expect(fixture.resolve()).resolves.toMatchObject({ backend: 'native', root, executable: join(root, 'helper'), programDirectory: join(root, 'program') })
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('resolves through directory aliases of the archive and the unpacked directory', async () => {
+    const fixture = await archiveFixture()
+    try {
+      const alias = join(fixture.directory, 'alias')
+      symlinkSync(join(fixture.directory, 'app.asar'), alias, 'junction')
+      const physical = join(fixture.directory, 'physical-unpacked')
+      await mkdir(physical)
+      await rm(join(fixture.unpacked, fixture.native), { recursive: true })
+      await fixture.stage(join(physical, 'engine'), 'native')
+      symlinkSync(join(physical, 'engine'), join(fixture.unpacked, fixture.native), 'junction')
+      const root = join(physical, 'engine')
+      await expect(fixture.resolve(fixture.resolverFrom(join(alias, 'dsh')))).resolves.toMatchObject({ backend: 'native', root, executable: join(root, 'helper') })
+      await expect(fixture.resolve(() => join(alias, 'dsh', fixture.native, 'package.json'))).resolves.toMatchObject({ backend: 'native', root })
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('rejects an archived engine whose canonical location is not its node_modules package directory', async () => {
+    const fixture = await archiveFixture()
+    try {
+      const elsewhere = join(fixture.directory, 'app.asar', 'other', 'engine')
+      await fixture.stage(elsewhere, 'native')
+      await expect(fixture.resolve(() => join(elsewhere, 'package.json'))).rejects.toThrow(/outside a node_modules package directory/)
+      await rm(join(fixture.runtime, fixture.native), { recursive: true })
+      symlinkSync(elsewhere, join(fixture.runtime, fixture.native), 'junction')
+      await expect(fixture.resolve()).rejects.toThrow(/outside a node_modules package directory/)
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('rejects an archived engine missing from the unpacked directory instead of using its archived copy or WASM', async () => {
+    const fixture = await archiveFixture()
+    try {
+      await rm(join(fixture.directory, 'app.asar.unpacked'), { recursive: true })
+      const failure = fixture.resolve()
+      await expect(failure).rejects.toThrow(/missing from the unpacked archive directory; add it to asarUnpack/)
+      await expect(failure).rejects.toMatchObject({ cause: { code: 'ENOENT' } })
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('keeps external native engines and the archived WASM engine at their resolved paths', async () => {
+    const fixture = await archiveFixture()
+    try {
+      const external = join(fixture.directory, 'external', fixture.native)
+      await fixture.stage(external, 'native')
+      const link = join(fixture.directory, 'external-link')
+      symlinkSync(external, link, 'junction')
+      await expect(fixture.resolve(() => join(link, 'package.json'))).resolves.toMatchObject({ backend: 'native', root: link })
+      const wasm = join(fixture.runtime, 'node_modules/@deepseek-ai/libreoffice-kit-wasm')
+      const nativeAbsent = (name: string): string => {
+        if (name.endsWith('-wasm')) return join(wasm, 'package.json')
+        throw Object.assign(new Error(`Cannot find module '${name}/package.json'`), { code: 'MODULE_NOT_FOUND' })
+      }
+      await expect(fixture.resolve(nativeAbsent)).resolves.toMatchObject({ backend: 'wasm', root: wasm, loader: join(wasm, 'loader') })
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('keeps an archived native engine at its resolved path outside Electron', async () => {
+    const fixture = await archiveFixture()
+    try {
+      await rm(join(fixture.directory, 'app.asar.unpacked'), { recursive: true })
+      await expect(fixture.resolve(undefined, {})).resolves.toMatchObject({ backend: 'native', root: join(fixture.runtime, fixture.native) })
     } finally { await rm(fixture.directory, { recursive: true, force: true }) }
   })
 })
