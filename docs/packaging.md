@@ -126,6 +126,49 @@ Only the WASM `programDirectory` is a virtual filesystem path. Its other paths r
 
 Resolve either manifest to `{ backend, packageName, packageRoot, manifest, ...paths }`. Native `paths` are `{ executablePath, programDirectory }`; WASM `paths` are `{ loaderPath, wasmPath, dataPath, metadataPath, programDirectory }`. Every `*Path` and the native `programDirectory` is absolute. This is the single artifact descriptor consumed by the entry's native process or WASM worker implementation; packaging scripts do not own runtime selection.
 
+## Engine package resolver for Electron applications
+
+The adapter locates engine packages with ``require.resolve(`<name>/package.json`)`` from its own installation and contains no Electron or ASAR handling. Native helpers must be executed from real files, so an Electron application that archives `node_modules` into `app.asar` must unpack the engine packages and tell the adapter where the unpacked copies are. This follows `@vscode/ripgrep`, which exports only the packaged path and leaves the `node_modules.asar` → `node_modules.asar.unpacked` substitution to VS Code.
+
+1. Unpack every engine package the application ships, native and WASM. With electron-builder:
+
+   ```json
+   { "asarUnpack": ["**/node_modules/@deepseek-ai/libreoffice-kit-*/**"] }
+   ```
+
+   The pattern matches the engine packages (`libreoffice-kit-<target>`, `libreoffice-kit-wasm`) at any `node_modules` depth, but not the `@deepseek-ai/libreoffice-kit` Node API, which can stay archived. Other packagers have an equivalent unpack setting.
+
+2. Resolve from the Node API's own location, as the default resolver does, and pass the resolver to every entry point that selects an engine:
+
+   ```js
+   import { readFile } from 'node:fs/promises'
+   import { createRequire } from 'node:module'
+   import { createConverter, discoverRuntime } from '@deepseek-ai/libreoffice-kit'
+   import { openDocument } from '@deepseek-ai/libreoffice-kit/editor'
+
+   const fromApp = createRequire(import.meta.url)
+   const fromKit = createRequire(fromApp.resolve('@deepseek-ai/libreoffice-kit'))
+   /** Resolve inside the archive, then read the unpacked copy beside it. */
+   const resolveEnginePackage = name =>
+     fromKit.resolve(`${name}/package.json`).replace(/\.asar(?=[\\/])/, '.asar.unpacked')
+   const options = { resolveEnginePackage }
+
+   const runtime = await discoverRuntime(options)
+   const converter = await createConverter(options)
+   try {
+     await converter.render({ inputPath: '/path/to/input.docx', outputPath: '/path/to/output.pdf' })
+   } finally { await converter.dispose() }
+
+   if (runtime.nativePreview) {
+     const editor = await openDocument({ format: 'docx', bytes: await readFile('/path/to/input.docx'), options })
+     await editor.close()
+   }
+   ```
+
+   `createConverterFactory(options)` accepts the same options. Paths outside an archive pass through unchanged, so the same resolver also works in development.
+
+Resolver contract: it receives `@deepseek-ai/libreoffice-kit-<target>` for a host with a native target, then `@deepseek-ai/libreoffice-kit-wasm` if WASM is selected, and synchronously returns the absolute path of that package's `package.json`. `require.resolve` already throws an error with code `MODULE_NOT_FOUND` for an absent native package, which selects WASM. A package that is archived but was not unpacked produces a path that does not exist; the adapter rejects and names the package and path instead of switching to WASM. Converters, factories, and `discoverRuntime()` report resolver failures as `unavailable` with the original error as `cause`; `openDocument()` rejects with the original error. The adapter does not probe its own installation for packages a caller resolver reports missing; to report an incomplete package, throw an error whose code is not `MODULE_NOT_FOUND`. Target selection, glibc floors, version pins, and asset validation are unchanged.
+
 ## Build receipts and redistribution
 
 `status: "unbuilt"` records a target without a releasable payload. It is never installable or packable. A builder changes it to `"built"` only after staging real files. `files` maps every payload path in `bin/`, `program/`, `assets/`, `sources/`, and `licenses/` to its lowercase SHA-256 digest. Payload symlinks are rejected: staging must copy their content to preserve relocation. No unlisted payload file is allowed.

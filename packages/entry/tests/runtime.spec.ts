@@ -23,3 +23,10 @@ it('preserves engine selection failures as unavailable errors', async () => {
   vi.mocked(resolveEngine).mockRejectedValue(cause)
   await expect(discoverRuntime()).rejects.toMatchObject({ code: 'unavailable', cause })
 })
+it('passes no resolver by default and the caller resolver otherwise', async () => {
+  vi.mocked(resolveEngine).mockResolvedValue({ backend: 'wasm', root: '/engine', programDirectory: '/program', loader: '/loader', wasm: '/wasm', data: '/data', metadata: '/metadata' })
+  await discoverRuntime()
+  const resolveEnginePackage = (name: string): string => `/engines/${name}/package.json`
+  await discoverRuntime({ resolveEnginePackage })
+  expect(vi.mocked(resolveEngine).mock.calls).toEqual([[undefined], [resolveEnginePackage]])
+})

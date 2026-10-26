@@ -92,6 +92,8 @@ try {
 
 npm 安装通用 WASM 包和匹配平台的原生包。转换器优先使用已安装且兼容的原生引擎，否则使用 WASM，包括 Linux ARM32 等没有原生构建的目标。已安装的原生引擎损坏时仍以 `unavailable` 拒绝；转换失败不会切换引擎。只有 `discoverRuntime().nativePreview` 为 true 时才提供原生预览。
 
+适配器从自身安装位置按 Node 模块解析查找引擎包。引擎文件存放在其他位置的应用（例如从 ASAR 归档解包引擎的 Electron 应用），向 `createConverter`、`createConverterFactory`、`openDocument` 和 `discoverRuntime` 传入同一个 `resolveEnginePackage(name)` 选项。它返回指定引擎包 `package.json` 的绝对路径；原生包不存在时抛出 code 为 `MODULE_NOT_FOUND` 的错误。适配器本身不包含 Electron 或 ASAR 处理；见[包 README](packages/entry/README.zh.md#引擎包解析器)和 [Electron 示例](docs/packaging.md#engine-package-resolver-for-electron-applications)。
+
 Node API 与平台引擎分别固定兼容的版本。安装使用预先构建的包；安装钩子和转换过程均不会编译 LibreOffice、额外下载引擎，或查找用户的 LibreOffice 安装。npm 分发标准 `.tgz` 包；GitHub Release 引擎下载使用经校验的 XZ 传输包，供应用构建时准备并打包。两种分发路径及安装后转换验证见[打包指南](docs/packaging.md)和[发布流程](docs/building.md)。
 
 ## 做了哪些精简，为什么

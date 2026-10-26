@@ -1,7 +1,9 @@
 /** Offline discovery of the installed engine and public entry points. */
 import { fileURLToPath } from 'node:url'
 import { ENGINE_VERSION, resolveEngine } from './engine.ts'
-import { ConversionError } from './errors.ts'
+import { resolveOptions } from './options.ts'
+import type { ConverterOptions } from './index.ts'
+import { ConversionError, failureMessage } from './errors.ts'
 
 /** Paths use the same installed Node API and precompiled engine as createConverter. */
 export interface RuntimeInfo {
@@ -15,16 +17,20 @@ export interface RuntimeInfo {
 
 /**
  * Inspect installed engine metadata without starting, downloading, or building an engine.
+ * @param options - The options of a later createConverter call, validated the same way; only `resolveEnginePackage`
+ * affects discovery, so both select the same engine.
  * @returns Public entry paths, Node API version, and selected backend.
+ * @throws TypeError or RangeError for options createConverter would reject.
  * @throws ConversionError when the installed engine is unavailable or invalid.
  */
-export async function discoverRuntime(): Promise<RuntimeInfo> {
+export async function discoverRuntime(options?: ConverterOptions): Promise<RuntimeInfo> {
+  resolveOptions(options)
   try {
-    const engine = await resolveEngine()
+    const engine = await resolveEngine(options?.resolveEnginePackage)
     return { version: ENGINE_VERSION, backend: engine.backend, nativePreview: engine.backend === 'native' && !engine.legacyInputPath,
       cliPath: fileURLToPath(new URL('./cli.js', import.meta.url)),
       nodeApiPath: fileURLToPath(new URL('./index.js', import.meta.url)) }
   } catch (cause) {
-    throw new ConversionError('unavailable', (cause as Error).message, { cause })
+    throw new ConversionError('unavailable', failureMessage(cause), { cause })
   }
 }

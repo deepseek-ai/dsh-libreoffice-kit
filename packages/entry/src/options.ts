@@ -3,6 +3,7 @@ import type { ConverterOptions } from './index.ts'
 import { systemFontDirectories } from './fonts.ts'
 import { defaultFontMetadataCacheDirectory } from './font-metadata-cache.ts'
 import { isAbsolute } from 'node:path'
+import type { EnginePackageResolver } from './engine.ts'
 
 const SANS_CJK_FAMILIES = ['Microsoft YaHei', 'Microsoft YaHei UI', '微软雅黑', 'PingFang SC', 'Noto Sans CJK SC',
   'Noto Sans SC', 'Source Han Sans SC', 'SimHei', '黑体', 'Heiti SC', 'STHeiti']
@@ -77,10 +78,21 @@ function fontGroups(value: unknown): string[][] {
 }
 
 /**
+ * Validate an optional caller-supplied engine package resolver.
+ * @param value - The `resolveEnginePackage` option value.
+ * @returns the resolver, or undefined when absent.
+ * @throws TypeError when the value is defined and not a function.
+ */
+export function enginePackageResolver(value: unknown): EnginePackageResolver | undefined {
+  if (value !== undefined && typeof value !== 'function') throw new TypeError('resolveEnginePackage must be a function.')
+  return value as EnginePackageResolver | undefined
+}
+
+/**
  * Resolve defaults once; reject misspelled options and malformed font settings.
  * @param input - Caller options; absent fields keep their documented default.
  * @returns The validated limits and font settings, with caller arrays copied.
- * @throws TypeError for a non-object argument or an unknown option name.
+ * @throws TypeError for a non-object argument, an unknown option name, or a non-function `resolveEnginePackage`.
  * @throws RangeError for a limit outside the positive safe-integer timer range.
  */
 export function resolveOptions(input: ConverterOptions = {}): ResolvedOptions {
@@ -88,9 +100,11 @@ export function resolveOptions(input: ConverterOptions = {}): ResolvedOptions {
   if (callerOptions === null || typeof callerOptions !== 'object' || Array.isArray(callerOptions)) throw new TypeError('Converter options must be an object.')
   const merged: Record<string, unknown> = { ...DEFAULT_LIMITS, fontDirectories: systemFontDirectories(),
     fontFallbacks: FONT_FALLBACKS, initialFontFamilies: [], ...input }
-  for (const key of Object.keys(input)) if (!(key in DEFAULT_LIMITS) && !(FONT_COLLECTION_NAMES as readonly string[]).includes(key) && key !== 'fontFallbacks' && key !== 'fontMetadataCacheDirectory') {
+  for (const key of Object.keys(input)) if (!(key in DEFAULT_LIMITS) && !(FONT_COLLECTION_NAMES as readonly string[]).includes(key) && key !== 'fontFallbacks' && key !== 'fontMetadataCacheDirectory' && key !== 'resolveEnginePackage') {
     throw new TypeError(`Unknown converter option: ${key}`)
   }
+  // The resolver stays in the caller's thread; resolved options are cloned into conversion workers.
+  enginePackageResolver(input.resolveEnginePackage)
   const cacheDirectory = input.fontMetadataCacheDirectory === undefined ? defaultFontMetadataCacheDirectory() : input.fontMetadataCacheDirectory
   if (cacheDirectory !== false && (typeof cacheDirectory !== 'string' || !isAbsolute(cacheDirectory) || cacheDirectory.includes('\0')))
     throw new TypeError('fontMetadataCacheDirectory must be an absolute path or false.')

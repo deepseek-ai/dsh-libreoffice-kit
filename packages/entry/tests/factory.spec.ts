@@ -115,3 +115,18 @@ it('bounds the number of compatibility configurations retained by the process', 
     createConverter({ fontDirectories: [], initialFontFamilies: [`bounded-compatible-state-${index}`] })))
   await Promise.all(converters.map(converter => converter.dispose()))
 })
+
+it('keeps the engine package resolver out of conversion worker data', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'libreoffice-kit-factory-'))
+  roots.push(root)
+  const inputPath = join(root, 'input.docx')
+  await writeFile(inputPath, 'fixture')
+  const resolveEnginePackage = vi.fn((name: string) => `/engines/${name}/package.json`)
+  for (const converter of [await createConverter({ fontDirectories: [], resolveEnginePackage }),
+    await (await createConverterFactory({ fontDirectories: [], resolveEnginePackage })).create()]) {
+    await converter.render({ inputPath, outputPath: join(root, `${observations.length}.pdf`) })
+    await converter.dispose()
+  }
+  expect(observations).toHaveLength(2)
+  for (const observation of observations) expect(observation.options).not.toHaveProperty('resolveEnginePackage')
+})

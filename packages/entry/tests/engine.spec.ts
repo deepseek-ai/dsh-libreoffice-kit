@@ -244,8 +244,13 @@ describe('engine resolution', () => {
       await expect(resolveEngine(absent, () => true, { platform: 'linux', arch: 'x64', report: () => ({ header: { glibcVersionRuntime: '2.39' } }) })).rejects.toThrow(/package is incomplete/)
       await expect(resolveEngine(() => { throw Object.assign(new Error('Package exports is malformed'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }) }))
         .rejects.toThrow(/malformed/)
-      await expect(resolveEngine(() => { throw Object.assign(new Error('Cannot find module elsewhere'), { code: 'MODULE_NOT_FOUND' }) }))
-        .rejects.toThrow(/elsewhere/)
+      // A caller resolver reports absence by code alone, whatever its message; WASM then resolves through it.
+      const codeOnly = vi.fn((name: string): string => {
+        if (name.endsWith('-wasm')) return join(fixture.wasm, 'package.json')
+        throw Object.assign(new Error('native engine is not installed'), { code: 'MODULE_NOT_FOUND' })
+      })
+      expect((await resolveEngine(codeOnly, undefined, { platform: 'linux', arch: 'x64', report: () => ({ header: { glibcVersionRuntime: '2.39' } }) })).backend).toBe('wasm')
+      expect(codeOnly).toHaveBeenCalledTimes(2)
       await expect(resolveEngine(() => { throw Object.assign(new Error('no message'), { code: 'MODULE_NOT_FOUND', message: undefined }) }))
         .rejects.toBeInstanceOf(Error)
       await writeFile(join(fixture.wasm, 'prebuilds.json'), JSON.stringify({ schemaVersion: 1, version: ENGINE_VERSIONS.wasm, platform: 'wasm', status: 'unbuilt', engine: { kind: 'wasm' } }))
@@ -293,6 +298,80 @@ describe('engine resolution', () => {
       await expect(resolve()).resolves.toMatchObject({ backend: 'wasm', programDirectory: '/instdir/program' })
       await rm(join(fixture.wasm, 'data'))
       await expect(resolve()).rejects.toThrow(/no such file/)
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+})
+
+describe('engine package resolver results', () => {
+  const darwin = { platform: 'darwin', arch: 'arm64' } as const
+  const missing = (name: string): never => {
+    throw Object.assign(new Error(`Cannot find module '${name}/package.json'`), { code: 'MODULE_NOT_FOUND' })
+  }
+
+  it('the default resolver uses Node resolution from the adapter when the argument is undefined', async () => {
+    const engine = process.platform === 'linux' ? 'wasm' : platformTarget()
+    const manifest = createRequire(import.meta.url).resolve(`@deepseek-ai/libreoffice-kit-${engine}/package.json`)
+    metadataProbe.unbuiltPath = join(dirname(manifest), 'prebuilds.json')
+    try {
+      await expect(resolveEngine(undefined)).rejects.toThrow(/incompatible or incomplete/)
+    } finally { metadataProbe.unbuiltPath = undefined }
+  })
+
+  it('rejects a non-absolute, non-string, missing, or directory native result without falling back to WASM', async () => {
+    const fixture = await engineFixture()
+    try {
+      const cases: [unknown, RegExp][] = [
+        ['native/package.json', /non-absolute path for @deepseek-ai\/libreoffice-kit-darwin-arm64: native\/package\.json/],
+        [undefined, /must synchronously return a string path for @deepseek-ai\/libreoffice-kit-darwin-arm64; it returned undefined/],
+        [null, /it returned null/],
+        [Promise.resolve('/engine/package.json'), /must synchronously return a string path .*; it returned object/],
+        [join(fixture.directory, 'absent', 'package.json'), /missing path for @deepseek-ai\/libreoffice-kit-darwin-arm64/],
+        [fixture.native, /not a file for @deepseek-ai\/libreoffice-kit-darwin-arm64/],
+      ]
+      for (const [result, message] of cases) {
+        const resolve = vi.fn((name: string) => name.endsWith('-wasm') ? join(fixture.wasm, 'package.json') : result as string)
+        await expect(resolveEngine(resolve, () => false, darwin)).rejects.toThrow(message)
+        expect(resolve).toHaveBeenCalledExactlyOnceWith('@deepseek-ai/libreoffice-kit-darwin-arm64')
+      }
+      const absent = join(fixture.directory, 'absent', 'package.json')
+      await expect(resolveEngine(() => absent, () => false, darwin)).rejects.toMatchObject({ cause: { code: 'ENOENT' } })
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('a MODULE_NOT_FOUND native result selects WASM through the same resolver and validates its result', async () => {
+    const fixture = await engineFixture()
+    try {
+      const resolve = vi.fn((name: string) => name.endsWith('-wasm') ? join(fixture.wasm, 'package.json') : missing(name))
+      await expect(resolveEngine(resolve, () => false, darwin)).resolves.toMatchObject({ backend: 'wasm', root: fixture.wasm })
+      expect(resolve.mock.calls.map(([name]) => name)).toEqual(['@deepseek-ai/libreoffice-kit-darwin-arm64', '@deepseek-ai/libreoffice-kit-wasm'])
+      for (const [result, message] of [['wasm/package.json', /non-absolute path for @deepseek-ai\/libreoffice-kit-wasm/],
+        [join(fixture.directory, 'absent.json'), /missing path for @deepseek-ai\/libreoffice-kit-wasm/],
+        [fixture.wasm, /not a file for @deepseek-ai\/libreoffice-kit-wasm/]] as const) {
+        await expect(resolveEngine(name => name.endsWith('-wasm') ? result : missing(name), () => false, darwin)).rejects.toThrow(message)
+      }
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('a caller resolver is the sole authority on absence: no probe of the adapter installation', async () => {
+    // An installed-package probe that answers true turns MODULE_NOT_FOUND into "incomplete"; the default probe for a
+    // caller resolver never answers true, so its MODULE_NOT_FOUND selects WASM whatever the adapter has installed.
+    const fixture = await engineFixture()
+    try {
+      const resolve = vi.fn((name: string) => name.endsWith('-wasm') ? join(fixture.wasm, 'package.json') : missing(name))
+      await expect(resolveEngine(resolve, undefined, darwin)).resolves.toMatchObject({ backend: 'wasm', root: fixture.wasm })
+      await expect(resolveEngine(resolve, () => true, darwin)).rejects.toThrow('Installed LibreOfficeKit package is incomplete: @deepseek-ai/libreoffice-kit-darwin-arm64')
+      const other = (name: string): never => { throw Object.assign(new Error(`${name} is not unpacked`), { code: 'ENOENT' }) }
+      await expect(resolveEngine(other, undefined, darwin)).rejects.toThrow('@deepseek-ai/libreoffice-kit-darwin-arm64 is not unpacked')
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('a known older glibc reads WASM from the resolver after it located the native engine', async () => {
+    const fixture = await engineFixture()
+    try {
+      const resolve = vi.fn((name: string) => join(name.endsWith('-wasm') ? fixture.wasm : fixture.native, 'package.json'))
+      await expect(resolveEngine(resolve, () => true, { platform: 'linux', arch: 'arm64', report: () => ({ header: { glibcVersionRuntime: '2.17' } }) }))
+        .resolves.toMatchObject({ backend: 'wasm', root: fixture.wasm })
+      expect(resolve.mock.calls.map(([name]) => name)).toEqual(['@deepseek-ai/libreoffice-kit-linux-arm64-glibc', '@deepseek-ai/libreoffice-kit-wasm'])
     } finally { await rm(fixture.directory, { recursive: true, force: true }) }
   })
 })
