@@ -18,7 +18,7 @@ Node API 与各平台引擎独立指定版本。0.2.3 candidate 指定 0.2.3 的
 npm install @deepseek-ai/libreoffice-kit@0.2.3
 ```
 
-npm 安装共享 WASM 引擎和匹配平台的原生引擎。转换器优先使用已安装且兼容的原生引擎；平台没有原生包或可选原生包未安装时选择 WASM。已安装的包损坏时以 `unavailable` 拒绝。转换失败不会切换引擎。
+npm 在 macOS 和 Windows 上安装匹配平台的原生引擎，在其他宿主上安装共享 WASM 引擎。转换器优先使用已安装且兼容的原生引擎；平台没有原生包或可选原生包未安装、且已安装 WASM 时选择 WASM。如仍需在 macOS 或 Windows 上使用 WASM，请把 `@deepseek-ai/libreoffice-kit-wasm` 加为直接依赖；npm 安装时需要 `--force`，pnpm 的 `supportedArchitectures` 会遵守这一排除，无法用来选中它。已安装的包损坏时以 `unavailable` 拒绝。转换失败不会切换引擎。
 
 ```js
 import { createConverter } from '@deepseek-ai/libreoffice-kit';

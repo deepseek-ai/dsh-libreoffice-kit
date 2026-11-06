@@ -88,7 +88,9 @@ export function verifyEngineMetadata(manifest, prebuild) {
   }
   const exact = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
   if (prebuild.platform === 'wasm') {
-    assert(manifest.os === undefined && manifest.cpu === undefined && manifest.libc === undefined, 'WASM package must install on every OS, CPU and libc');
+    // macOS and Windows always have a native engine; only other hosts download WASM.
+    assert(exact(manifest.os, ['!darwin', '!win32']) && manifest.cpu === undefined && manifest.libc === undefined,
+      'WASM package must exclude only macOS and Windows, with no CPU or libc restriction');
     assert(engine?.kind === 'wasm' && engine.loader === 'assets/dsoffice.cjs' && engine.wasm === 'assets/dsoffice.wasm'
       && engine.data === 'assets/dsoffice.data' && engine.metadata === 'assets/dsoffice.data.js.metadata'
       && engine.programDirectory === '/instdir/program', 'Unsupported WASM engine paths');

@@ -224,7 +224,7 @@ macOS x64 can be cross-built on ARM64 with `--cross`; Windows ARM64 cross-builds
 ## Validate and package
 
 Run `pnpm verify:metadata`, `pnpm test`, and `pnpm test:packaging` for source checks.
-Installed native and WASM fallback checks use separate output directories in the same consumer installation; each run requires fresh outputs, and retained installations remove both sets of test files.
+Linux installations with a development native engine run native and WASM fallback checks in separate output directories of the same consumer installation; each run requires fresh outputs, and retained installations remove both sets of test files.
 Preview-capable native installed-package qualification runs `test/runtime-mixed-entries.test.mjs` in both initialization orders, covering conversion and native preview within one process. It also runs `test/runtime-editor-background.test.mjs` and `test/runtime-editor-comments.test.mjs`. The latter compares annotated and unannotated Word/Excel/PowerPoint pixels, sends seeded mouse gestures through former annotation regions, restarts presentation playback, and saves/reopens original-format snapshots while verifying preserved comment data. Its receipt requires `hiddenAnnotations: true`. `LIBREOFFICE_COMMENT_RUNS` and `LIBREOFFICE_COMMENT_SEED` select local input corpus size and seed. Its receipt requires `backgroundPreview: true`: painting other presentation parts must preserve the active part, selected objects, content revision and active-page pixels; subsequent page navigation, viewport updates and selection must complete on the primary view.
 Run `pnpm test:presentation:coverage` for the browser/Electron implementation tests. Build the adapter with `pnpm build:adapter`. Engine-backed tests additionally need
 `LIBREOFFICE_RUNTIME_ENTRY` pointing to the built adapter and an installed matching
@@ -310,7 +310,7 @@ All four native `0.2.3` candidates require the installed conversion, CLI, image,
 
 ### Retained engine payloads
 
-The `0.2.3` release targets the npm `latest` dist-tag and rebuilds all five engines; `retained-engines.json` is empty. Every engine is a new release attachment and publication input after matching host qualification. Native host qualification also removes the installed native package temporarily and runs the conversion, raster and CLI corpus through WASM. `--wasm-only` performs the same omission on hosts with a native package.
+The `0.2.3` release targets the npm `latest` dist-tag and rebuilds all five engines; `retained-engines.json` is empty. Every engine is a new release attachment and publication input after matching host qualification. macOS and Windows installations omit WASM, so their native qualification does not run a WASM fallback corpus; WASM is qualified on Linux with `--wasm-only`, which also omits a Linux development native package when one is installed.
 
 For a release that retains published engines, `retained-engines.json` pins each npm URL, SHA-512 integrity, archive size/SHA-256 and exact installation tar identity. Such engines remain external npm references and are not reattached or published again. Before offline qualification or publication audits, `node scripts/retained-engines.mjs <candidate-directory>` downloads and verifies those packages.
 

@@ -12,8 +12,8 @@ for (const [os, cpu, expected] of [
   ['darwin', 'arm64', 'darwin-arm64'], ['darwin', 'x64', 'darwin-x64'],
   ['win32', 'arm64', 'win32-arm64'], ['win32', 'x64', 'win32-x64'],
   ['linux', 'x64', 'wasm'], ['linux', 'arm64', 'wasm'],
-  ['linux', 'arm', 'wasm'], ['freebsd', 'x64', 'wasm'], ['win32', 'ia32', 'wasm'],
-]) test(`npm installs WASM and the matching ${expected} engine for ${os}/${cpu}`, t => {
+  ['linux', 'arm', 'wasm'], ['freebsd', 'x64', 'wasm'], ['win32', 'ia32', 'none'],
+]) test(`npm installs ${expected === 'none' ? 'no engine' : `only ${expected}`} for ${os}/${cpu}`, t => {
   const work = mkdtempSync(join(tmpdir(), 'kit-platform-install-'));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const entry = kitManifest();
@@ -32,5 +32,5 @@ for (const [os, cpu, expected] of [
   writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, dependencies: { [entry.name]: `file:${adapter}` } }));
   npm(['install', '--offline', '--ignore-scripts', '--package-lock=false', `--os=${os}`, `--cpu=${cpu}`], consumer, work);
   for (const { manifest, prebuild } of engines)
-    assert.equal(existsSync(join(consumer, 'node_modules', manifest.name, 'package.json')), prebuild.platform === expected || prebuild.platform === 'wasm', manifest.name);
+    assert.equal(existsSync(join(consumer, 'node_modules', manifest.name, 'package.json')), prebuild.platform === expected || (prebuild.platform === 'wasm' && !['darwin', 'win32'].includes(os)), manifest.name);
 });
