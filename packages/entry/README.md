@@ -18,7 +18,7 @@ Use Node.js 22.19.0 or newer. This command applies after 0.2.3 is published; unp
 npm install @deepseek-ai/libreoffice-kit@0.2.3
 ```
 
-npm installs the shared WASM engine and any matching native engine. The adapter prefers a compatible installed native engine, then selects WASM when no native package supports the host or the optional native package is absent. A corrupt installed package rejects with `unavailable`. Conversion failures never switch engines.
+npm installs the matching native engine on macOS and Windows and the shared WASM engine on other hosts. The adapter prefers a compatible installed native engine, then selects WASM when it is installed and no native package supports the host or the optional native package is absent. To use WASM on macOS or Windows anyway, add `@deepseek-ai/libreoffice-kit-wasm` as a direct dependency; npm requires `--force` for that install, and pnpm `supportedArchitectures` cannot select it because it honors the exclusion. A corrupt installed package rejects with `unavailable`. Conversion failures never switch engines.
 
 ```js
 import { createConverter } from '@deepseek-ai/libreoffice-kit';

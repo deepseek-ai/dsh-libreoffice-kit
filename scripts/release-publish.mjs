@@ -60,14 +60,6 @@ function validateQualification(directory, release, source, env) {
     assert(conversion?.embeddedGraphics?.pdfInEmf === true,
       `Missing embedded PDF graphic conversion evidence: ${platform}`);
     if (platform !== 'wasm') {
-      const fallback = conversion.wasmFallback;
-      assert(fallback?.backend === 'wasm'
-        && ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].every(format => fallback.formats?.[format]?.backend === 'wasm'
-          && fallback.formats[format].pdfBytes > 100), `Missing installed WASM fallback evidence: ${platform}`);
-      assertRenderingEvidence(fallback.rendering, 'wasm');
-      assertRenderingEvidence(fallback.cliRendering, 'wasm');
-    }
-    if (platform !== 'wasm') {
       const sdk = conversion.frameForwarding;
       assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
         && JSON.stringify(sdk.capabilities) === JSON.stringify(frameForwardingCapabilities)

@@ -43,6 +43,8 @@ export function verifyPackedInstall(directory, options = {}) {
   const wasmOnly = options.wasmOnly ?? (!options.nativeOnly && process.platform === 'linux');
   const { nativeOnly = !wasmOnly, expectedBackend = wasmOnly ? 'wasm' : 'native', keep } = options;
   assert(!(wasmOnly && nativeOnly), 'wasmOnly and nativeOnly are mutually exclusive');
+  // The WASM package declares `os: ["!darwin", "!win32"]`, so normal installation omits it there.
+  assert(nativeOnly || !['darwin', 'win32'].includes(process.platform), 'WASM does not install on macOS or Windows; qualify it on another host');
   if (keep) assert(!existsSync(keep), `Retained installation destination already exists: ${keep}`);
   const release = readJson(join(directory, 'release.json'));
   assert(release.schemaVersion === 1, 'Unsupported release manifest');
@@ -130,7 +132,8 @@ export function verifyPackedInstall(directory, options = {}) {
       result.mixedEntryPoints = true;
       result.hiddenAnnotations = true;
     }
-    if (!wasmOnly) {
+    // Only hosts that install both engines, such as Linux development natives, rehearse the fallback.
+    if (!wasmOnly && !nativeOnly) {
       const installedNative = join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`);
       const omittedNative = join(work, 'omitted-native');
       renameSync(installedNative, omittedNative);

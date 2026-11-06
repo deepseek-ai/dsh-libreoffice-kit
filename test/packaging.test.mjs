@@ -240,7 +240,9 @@ test('native manifest rejects OS, CPU, libc, path and receipt mismatches', () =>
   const built = unbuilt(); built.status = 'built';
   assert.throws(() => verifyEngineMetadata(row.manifest, built), /requires source/);
   const wasm = packageMatrix().find((entry) => entry.prebuild.platform === 'wasm');
-  assert.throws(() => verifyEngineMetadata({ ...wasm.manifest, os: ['linux'] }, wasm.prebuild), /every OS/);
+  assert.doesNotThrow(() => verifyEngineMetadata(wasm.manifest, wasm.prebuild));
+  for (const invalid of [{ os: undefined }, { os: ['linux'] }, { os: ['!darwin'] }, { cpu: ['x64'] }, { libc: ['glibc'] }])
+    assert.throws(() => verifyEngineMetadata({ ...wasm.manifest, ...invalid }, wasm.prebuild), /exclude only macOS and Windows/);
 });
 
 test('glibc minima are optional for old receipts and valid only on glibc targets', () => {

@@ -61,10 +61,6 @@ function fixture(t, platforms = releaseTargets([]), version = readJson(join(root
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
   })) };
-  for (const record of evidence.platforms.filter(record => record.nativeInstalled)) record.native.wasmFallback = {
-    backend: 'wasm', rendering: renderingEvidenceFixture('wasm'), cliRendering: renderingEvidenceFixture('wasm'),
-    formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: 'wasm', pdfBytes: 200 }])),
-  };
   save('verification.json', evidence);
   return { directory, release, evidence, env, save };
 }
@@ -106,27 +102,6 @@ test('publication requires embedded graphics evidence from every installed engin
   delete evidence.platforms[0].native.embeddedGraphics;
   save('verification.json', evidence);
   assert.throws(() => validatePublication(directory, env), /Missing embedded PDF graphic/);
-});
-
-test('native host receipts require installed WASM fallback conversion and visible API/CLI pixels', t => {
-  const { directory, env, evidence, save } = fixture(t);
-  for (const host of evidence.platforms.filter(record => record.nativeInstalled)) {
-    for (const mutate of [
-      native => { delete native.wasmFallback; },
-      native => { native.wasmFallback.backend = 'native'; },
-      native => { delete native.wasmFallback.formats.doc; },
-      native => { native.wasmFallback.formats.xlsx.pdfBytes = 0; },
-      native => { native.wasmFallback.formats.pptx.backend = 'native'; },
-      native => { delete native.wasmFallback.rendering; },
-      native => { delete native.wasmFallback.cliRendering; },
-      native => { native.wasmFallback.rendering.docx.visiblePixels = 0; },
-    ]) {
-      const invalid = structuredClone(evidence);
-      mutate(invalid.platforms.find(record => record.platform === host.platform).native);
-      save('verification.json', invalid);
-      assert.throws(() => validatePublication(directory, env), /WASM fallback|rendering evidence|blank or lacks visible content/);
-    }
-  }
 });
 
 test('publication preserves immutable candidate revision tags with the same npm version', t => {
