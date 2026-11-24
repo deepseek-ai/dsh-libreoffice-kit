@@ -19,9 +19,11 @@ export function verifyKitMetadata(manifest, packed = false, nativeTargets) {
   assert(manifest.name === kitPackageName && manifest.type === 'module' && manifest.engines?.node === nodeRange, 'Invalid adapter identity/Node baseline');
   const version = engineFamilyVersion();
   assert(manifest.version === version, 'The Node API version must equal the kit family version');
-  assert(manifest.dependencies?.[wasmName] === undefined, 'The WASM engine must be optional');
+  // WASM is opt-in: the adapter never installs it, so a default installation fetches at most one native engine.
+  assert(manifest.dependencies?.[wasmName] === undefined && manifest.optionalDependencies?.[wasmName] === undefined,
+    'The WASM engine must not be an adapter dependency');
   const expected = (nativeTargets ?? kitNativeTargets(packed ? kitManifest() : manifest))
-    .map((target) => `${enginePrefix}-${target}`).concat(wasmName).sort();
+    .map((target) => `${enginePrefix}-${target}`).sort();
   assert(JSON.stringify(Object.keys(manifest.optionalDependencies ?? {}).sort()) === JSON.stringify([...expected, 'koffi'].sort()), 'Optional dependency matrix is incomplete');
   assert(manifest.optionalDependencies.koffi === '3.1.1' && manifest.dependencies?.koffi === undefined, 'Windows Office requires optional koffi 3.1.1');
   for (const name of expected) {

@@ -6,11 +6,11 @@ import { spawnSync } from 'node:child_process';
 import { assert, sha256 } from './verify-artifacts.mjs';
 import { auditReleaseCandidate } from './release-privacy.mjs';
 import { validateReleaseSource, verifyReleaseSourceTag } from './release-source-tag.mjs';
-import { enginePrefix, isMain, kitPackageName, readJson, releaseRepository, releaseTargets, root, supportsNativePreview, tarballName } from './platform-matrix.mjs';
+import { enginePrefix, isMain, kitPackageName, readJson, releaseRepository, releaseTargets, supportsNativePreview, root, tarballName, wasmName } from './platform-matrix.mjs';
 import { verifyEngineArchiveRecord } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
 import { auditNpmArchive } from './publication-privacy.mjs';
-import { capabilities as frameForwardingCapabilities } from '../packages/frame-forwarding/scripts/metadata.mjs';
+import { capabilities as frameForwardingCapabilities, targets as frameForwardingTargets } from '../packages/frame-forwarding/scripts/metadata.mjs';
 
 /** Read package metadata from qualified bytes, never from a candidate's executable scripts. */
 export function candidateAdapter(directory, release) {
@@ -59,7 +59,8 @@ function validateQualification(directory, release, source, env) {
       `Verification belongs to different adapter bytes: ${platform}`);
     assert(conversion?.embeddedGraphics?.pdfInEmf === true,
       `Missing embedded PDF graphic conversion evidence: ${platform}`);
-    if (platform !== 'wasm') {
+    // Only frame-forwarding SDK platforms ship SDK prebuilds; Linux engines qualify without one.
+    if (frameForwardingTargets.includes(platform)) {
       const sdk = conversion.frameForwarding;
       assert(sdk?.version === release.version && sdk.protocolVersion === 2 && sdk.sourceCommit === source.commit
         && JSON.stringify(sdk.capabilities) === JSON.stringify(frameForwardingCapabilities)
@@ -103,9 +104,12 @@ export function validatePublication(directory, env = process.env, { target = 'gi
   if (target === 'github') validateQualification(directory, release, source, env);
   auditReleaseCandidate(directory, release, undefined, { target });
   const adapter = candidateAdapter(directory, release);
-  assert(JSON.stringify(Object.keys(adapter.optionalDependencies ?? {}).sort()) === JSON.stringify([...expected, 'koffi'].sort()), 'Candidate adapter engine matrix differs');
+  // WASM is released beside the native engines but consumers install it explicitly; the adapter names only natives.
+  const nativeRecords = release.packages.filter(record => record.platform !== 'wasm');
+  assert(JSON.stringify(Object.keys(adapter.optionalDependencies ?? {}).sort()) === JSON.stringify([...nativeRecords.map(record => record.name), 'koffi'].sort()), 'Candidate adapter engine matrix differs');
   assert(adapter.optionalDependencies.koffi === '3.1.1' && adapter.dependencies?.koffi === undefined, 'Candidate adapter must keep Windows Koffi optional');
-  for (const record of release.packages)
+  assert(adapter.dependencies?.[wasmName] === undefined && adapter.optionalDependencies[wasmName] === undefined, 'Candidate adapter must not depend on the WASM engine');
+  for (const record of nativeRecords)
     assert(adapter.optionalDependencies[record.name] === record.version, `Candidate adapter engine version differs: ${record.name}`);
   return release;
 }

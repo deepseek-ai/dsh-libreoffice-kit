@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
-import { enginePrefix, kitManifest, readJson, root, releaseRepository, sourceRepository, releaseTag, releaseTargets, tarballName } from '../scripts/platform-matrix.mjs';
+import { enginePrefix, kitManifest, readJson, supportsNativePreview, root, releaseRepository, sourceRepository, releaseTag, releaseTargets, tarballName } from '../scripts/platform-matrix.mjs';
 import { engineVersion } from '../scripts/platform-matrix.mjs';
 import {
   publicationAssets,
@@ -51,7 +51,8 @@ function fixture(t, platforms = releaseTargets([]), version = readJson(join(root
   save('release.json', release);
   const releaseManifestSha256 = sha256(join(directory, 'release.json'));
   const adapterFile = tarballName({ ...kitManifest(), version });
-  const packedAdapter = { ...kitManifest(), version, optionalDependencies: { ...Object.fromEntries(packages.map(record => [record.name, record.version])), koffi: '3.1.1' } };
+  // The adapter names only native engines; consumers install the released WASM engine explicitly.
+  const packedAdapter = { ...kitManifest(), version, optionalDependencies: { ...Object.fromEntries(packages.filter(record => record.platform !== 'wasm').map(record => [record.name, record.version])), koffi: '3.1.1' } };
   writeFileSync(join(directory, adapterFile), npmFixture(packedAdapter, { 'package/lib/index.js': 'export const fixture = true;' }));
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
   const evidence = { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
@@ -68,6 +69,18 @@ function fixture(t, platforms = releaseTargets([]), version = readJson(join(root
 test('publication accepts the complete adapter-declared engine inventory with matching verification metadata', t => {
   const { directory, release, env } = fixture(t);
   assert.deepEqual(validatePublication(directory, env), release);
+});
+
+test('publication rejects a candidate adapter that depends on the released WASM engine', t => {
+  const { directory, release, env } = fixture(t);
+  const wasm = release.packages.find(record => record.platform === 'wasm');
+  const adapterFile = join(directory, tarballName({ ...kitManifest(), version: release.version }));
+  const native = Object.fromEntries(release.packages.filter(record => record.platform !== 'wasm').map(record => [record.name, record.version]));
+  for (const [change, message] of [[{ optionalDependencies: { ...native, [wasm.name]: wasm.version, koffi: '3.1.1' } }, /engine matrix differs/],
+    [{ optionalDependencies: { ...native, koffi: '3.1.1' }, dependencies: { ...kitManifest().dependencies, [wasm.name]: wasm.version } }, /must not depend on the WASM engine/]]) {
+    writeFileSync(adapterFile, npmFixture({ ...kitManifest(), version: release.version, ...change }, { 'package/lib/index.js': 'export const fixture = true;' }));
+    assert.throws(() => validatePublication(directory, env, { target: 'npm' }), message);
+  }
 });
 
 test('publication rejects an engine version outside its declared pin', t => {
@@ -122,12 +135,29 @@ test('publication preserves immutable candidate revision tags with the same npm 
 });
 
 test('publication requires background slide selection preservation on preview-capable native hosts', t => {
-  const { directory, env, evidence, save } = fixture(t);
+  const { directory, env, release, evidence, save } = fixture(t);
   for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm')) {
     const invalid = structuredClone(evidence);
     delete invalid.platforms.find(record => record.platform === platform.platform).native.backgroundPreview;
     save('verification.json', invalid);
-    assert.throws(() => validatePublication(directory, env), /Missing independent background slide evidence/);
+    if (supportsNativePreview(release.packages.find(record => record.platform === platform.platform)))
+      assert.throws(() => validatePublication(directory, env), /Missing independent background slide evidence/);
+    else assert.doesNotThrow(() => validatePublication(directory, env), platform.platform);
+  }
+});
+
+test('Linux native receipts qualify without frame-forwarding or editor preview evidence', t => {
+  const { directory, env, evidence, save } = fixture(t);
+  const linux = evidence.platforms.find(record => record.platform === 'linux-x64-glibc');
+  assert.ok(linux, 'The fixture declares linux-x64-glibc');
+  for (const field of ['frameForwarding', 'backgroundPreview', 'hiddenAnnotations']) delete linux.native[field];
+  save('verification.json', evidence);
+  assert.doesNotThrow(() => validatePublication(directory, env));
+  for (const platform of ['darwin-arm64', 'win32-x64']) {
+    const invalid = structuredClone(evidence);
+    delete invalid.platforms.find(record => record.platform === platform).native.frameForwarding;
+    save('verification.json', invalid);
+    assert.throws(() => validatePublication(directory, env), new RegExp(`Missing installed frame-forwarding evidence: ${platform}`));
   }
 });
 
@@ -505,11 +535,13 @@ test('publication rejects receipts that omit ordinary installation evidence', t 
 
 
 test('publication requires invisible annotation input and snapshot preservation on preview hosts', t => {
-  const { directory, env, evidence, save } = fixture(t);
+  const { directory, env, release, evidence, save } = fixture(t);
   for (const platform of evidence.platforms.filter(record => record.platform !== 'wasm')) {
     const invalid = structuredClone(evidence);
     delete invalid.platforms.find(record => record.platform === platform.platform).native.hiddenAnnotations;
     save('verification.json', invalid);
-    assert.throws(() => validatePublication(directory, env), /Missing hidden annotation input and preservation evidence/);
+    if (supportsNativePreview(release.packages.find(record => record.platform === platform.platform)))
+      assert.throws(() => validatePublication(directory, env), /Missing hidden annotation input and preservation evidence/);
+    else assert.doesNotThrow(() => validatePublication(directory, env), platform.platform);
   }
 });

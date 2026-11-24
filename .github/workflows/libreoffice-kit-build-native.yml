@@ -9,20 +9,26 @@
 # run of this workflow or of libreoffice-kit-import-native.yml, so this file name and
 # these artifact names are a contract:
 #   core-payload-<platform>   the staged `packages/<platform>` tree, native and wasm
-#   sdk-prebuild-<platform>   the staged `packages/frame-forwarding/prebuilds/<platform>`
+#   sdk-prebuild-<platform>   the staged `packages/frame-forwarding/prebuilds/<platform>`,
+#                             only for the SDK platforms in packages/frame-forwarding/scripts/metadata.mjs
 #
 # Core compilation needs more than four vCPUs on every platform and at least sixteen on
 # Windows (scripts/verify-core-build-resources.mjs). macOS and Windows each build both
 # architectures on one cross-compiling host, because engine/native/build-platform.mjs
 # permits only darwin-arm64 -> darwin-x64 and win32-x64 -> win32-arm64; the macOS and
-# Windows runner families here are ARM64-only and x64-only respectively.
+# Windows runner families here are ARM64-only and x64-only respectively. Linux targets
+# build natively on a host of their own architecture, inside a pinned manylinux_2_28
+# container (AlmaLinux 8, glibc 2.28, gcc-toolset) that fixes the glibc floor to the one
+# DSH's Linux runtime wheels require. An explicit `platforms` input may name an undeclared
+# development recipe (for example linux-arm64-glibc) to prove that it compiles; candidate
+# assembly imports declared targets only.
 name: LibreOffice Kit build native
 
 on:
   workflow_dispatch:
     inputs:
       platforms:
-        description: Comma-separated released targets to build; empty builds every declared target
+        description: Comma-separated targets to build; empty builds every declared target, an explicit list may add undeclared development recipes such as linux-arm64-glibc
         type: string
         default: ''
       jobs:
@@ -44,6 +50,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       native: ${{ steps.plan.outputs.native }}
+      linux: ${{ steps.plan.outputs.linux }}
       wasm-runner: ${{ steps.plan.outputs.wasm-runner }}
     steps:
       - uses: actions/checkout@v4
@@ -61,36 +68,37 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
-          import { githubMatrix } from './scripts/github-matrix.mjs';
+          import { planEngineBuilds, planSummary } from './scripts/build-native-plan.mjs';
 
           // Runner families are the only host-specific input in this workflow. Replace a
           // label to move one target to another runner family: the declared target list,
           // the cross-compilation arguments, the MSVC environment and the parallel job
-          // count stay owned by this checkout's scripts.
+          // count stay owned by this checkout's scripts. Linux targets compile inside a
+          // pinned manylinux_2_28 image so the engine links against glibc 2.28, the declared
+          // minimum; Blacksmith's own Ubuntu 22.04 runner images are deprecated.
+          const manylinux = arch => ({
+            x64: 'quay.io/pypa/manylinux_2_28_x86_64:2026.11.21-1@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53',
+            arm64: 'quay.io/pypa/manylinux_2_28_aarch64:2026.11.21-1@sha256:126d9eea9d6b1717f3e17b2b3ac51da04ef159a5f935dac36fe92d621dc8f246',
+          })[arch];
           const hosts = {
             'darwin-arm64': { runner: 'blacksmith-12vcpu-macos-15', arch: 'arm64', cross: '' },
             'darwin-x64': { runner: 'blacksmith-12vcpu-macos-15', arch: 'x64', cross: '--cross' },
+            'linux-arm64-glibc': { runner: 'blacksmith-32vcpu-ubuntu-2404-arm', arch: 'arm64', container: manylinux('arm64') },
+            'linux-x64-glibc': { runner: 'blacksmith-32vcpu-ubuntu-2404', arch: 'x64', container: manylinux('x64') },
             'win32-arm64': { runner: 'blacksmith-32vcpu-windows-2025', arch: 'arm64', cross: '--cross', msvc: 'amd64_arm64' },
             'win32-x64': { runner: 'blacksmith-32vcpu-windows-2025', arch: 'x64', cross: '', msvc: 'x64' },
             wasm: { runner: 'blacksmith-16vcpu-ubuntu-2404' },
           };
-          const declared = githubMatrix(['--released-only']).include;
-          const selected = (process.env.SELECTED_PLATFORMS ?? '').split(',').map(value => value.trim()).filter(Boolean);
-          for (const platform of selected)
-            if (!declared.some(row => row.platform === platform)) throw new Error(`Unknown or undeclared target: ${platform}`);
-          for (const row of declared)
-            if (!hosts[row.platform]) throw new Error(`No runner family is configured for the declared target ${row.platform}`);
-          const planned = declared.filter(row => selected.length === 0 || selected.includes(row.platform))
-            .map(row => ({ platform: row.platform, ...hosts[row.platform] }));
-          if (planned.length === 0) throw new Error('No declared target matches the selection');
-          const native = planned.filter(row => row.platform !== 'wasm');
-          const wasm = planned.find(row => row.platform === 'wasm');
-          appendFileSync(process.env.GITHUB_OUTPUT,
-            `native=${JSON.stringify(native)}\nwasm-runner=${wasm ? wasm.runner : ''}\n`);
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### Engine build plan', '',
-            ...planned.map(row => `- \`${row.platform}\` on \`${row.runner}\`${row.cross === '--cross' ? ' (cross-compiled)' : ''}`),
-            '', 'Compiled payloads are qualified later on matching target hardware.'].join('\n') + '\n');
-          console.log(JSON.stringify({ native, wasm }, null, 2));
+          // An empty selection builds the adapter-declared targets. An explicit selection may
+          // also name an undeclared development recipe to prove it compiles; candidate
+          // assembly never imports its payload.
+          const plan = planEngineBuilds(process.env.SELECTED_PLATFORMS, hosts);
+          appendFileSync(process.env.GITHUB_OUTPUT, [
+            `native=${JSON.stringify(plan.native)}`,
+            `linux=${JSON.stringify(plan.linux)}`,
+            `wasm-runner=${plan.wasm ? plan.wasm.runner : ''}`, ''].join('\n'));
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, planSummary(plan).join('\n') + '\n');
+          console.log(JSON.stringify(plan, null, 2));
           NODE
 
   native:
@@ -316,6 +324,85 @@ jobs:
         with:
           name: sdk-prebuild-${{ matrix.platform }}
           path: packages/frame-forwarding/prebuilds/${{ matrix.platform }}
+          if-no-files-found: error
+
+  linux:
+    # Linux engines have no frame-forwarding SDK prebuild; this job archives the engine only.
+    name: ${{ matrix.platform }}
+    needs: plan
+    if: needs.plan.outputs.linux != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.linux) }}
+    runs-on: ${{ matrix.runner }}
+    # The manylinux_2_28 sysroot (AlmaLinux 8) fixes the engine's glibc floor at 2.28; its
+    # gcc-toolset provides the GCC 13+ that Core requires.
+    container: ${{ matrix.container }}
+    timeout-minutes: 720
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      # Container jobs run as root; Core's Makefile accepts root only inside a container.
+      container: docker
+    steps:
+      - name: Install the Linux Core toolchain
+        # The image already provides gcc-toolset, git (needed before actions/checkout so the
+        # Core gitlink can be read from the index), autotools, cmake, perl and CPython.
+        run: |
+          set -eux
+          dnf -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs install \
+            gperf flex nasm zip which file findutils diffutils fontconfig-devel \
+            perl-Time-Piece perl-Digest-MD5 perl-Digest-SHA perl-Archive-Zip perl-File-Temp \
+            perl-Time-HiRes perl-IPC-Cmd perl-Getopt-Long perl-Unicode-Normalize
+          # Core's configure runs meson through the python3 it selects, so both share one interpreter.
+          python=/opt/python/cp312-cp312/bin
+          "$python/python3" -m pip install --root-user-action=ignore --disable-pip-version-check meson ninja
+          echo "$python" >> "$GITHUB_PATH"
+          PATH="$python:$PATH"
+          for tool in gcc g++ make git python3 meson ninja gperf flex bison nasm readelf; do
+            echo "$tool -> $(command -v "$tool") ($("$tool" --version 2>&1 < /dev/null | head -1))"
+          done
+          test "$(gcc -dumpversion | cut -d. -f1)" -ge 13
+          ldd --version | head -1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Trust the container workspace
+        # The runner creates the workspace as another user than the container's root.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm verify:metadata
+      - name: Check the runner capacity
+        run: node scripts/verify-core-build-resources.mjs
+      - name: Select Core parallelism
+        id: resources
+        env:
+          LIBREOFFICE_KIT_BUILD_JOBS: ${{ inputs.jobs }}
+        run: node scripts/ci-build-resources.mjs ${{ matrix.platform }}
+      - name: Compute the build cache keys
+        id: cache
+        run: node scripts/ci-build-cache.mjs ${{ matrix.platform }}
+      - name: Restore the Core source download cache
+        uses: actions/cache@v4
+        with:
+          path: .build/tarballs
+          key: ${{ runner.os }}-${{ matrix.platform }}-${{ steps.cache.outputs.download-key }}
+      - name: Prepare the pinned Core source
+        run: node scripts/checkout-core.mjs
+      - name: Build the ${{ matrix.platform }} engine
+        run: node scripts/build-native.mjs --platform ${{ matrix.platform }} --jobs ${{ steps.resources.outputs.jobs }}
+      - name: Archive the staged engine
+        run: node scripts/archive-engine.mjs ${{ matrix.platform }}
+      - name: Upload the staged engine payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-payload-${{ matrix.platform }}
+          path: .release/core-payload-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
 
   wasm:

@@ -60,9 +60,13 @@ export function matchesReleaseTag(tag, version) {
     && tag.startsWith(`${base}+candidate.`) && /^[1-9]\d*$/.test(tag.slice(`${base}+candidate.`.length)));
 }
 
-/** Retained 0.1.x helpers provide conversion and raster output without the native preview protocol. */
+/**
+ * Engines offering native preview, matching the adapter's discoverRuntime().nativePreview. Retained 0.1.x helpers
+ * provide conversion and raster output without the native preview protocol, and Linux engines are qualified for
+ * conversion and rendering only, so host qualification records preview evidence for macOS and Windows engines alone.
+ */
 export function supportsNativePreview(record) {
-  return record.platform !== 'wasm' && !['0.1.1', '0.1.5'].includes(record.version);
+  return record.platform !== 'wasm' && targets[record.platform]?.os !== 'linux' && !['0.1.1', '0.1.5'].includes(record.version);
 }
 
 /**

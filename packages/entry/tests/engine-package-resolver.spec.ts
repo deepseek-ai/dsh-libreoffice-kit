@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { ConversionError, createConverter, createConverterFactory, discoverRuntime } from '../src/index.ts'
 import type { EnginePackageResolver } from '../src/index.ts'
 import { openDocument } from '../src/editor.ts'
-import { platformTarget } from '../src/engine.ts'
+import { ENGINE_VERSIONS, platformTarget } from '../src/engine.ts'
 import { documentFixture } from './document-fixture.ts'
 
 const sentinel = new Error('resolver sentinel')
@@ -54,6 +54,15 @@ it('an injected MODULE_NOT_FOUND for the native package falls back to WASM throu
   })
   await expect(discoverRuntime({ resolveEnginePackage: resolve })).rejects.toMatchObject({ code: 'unavailable', cause: sentinel })
   expect(resolve.mock.calls.map(([name]) => name)).toEqual(fallbackNames)
+})
+
+it.each(converterEntries)('%s reports an absent opt-in WASM engine as unavailable with the install command', async (_entry, start) => {
+  const absent = (name: string): never => { throw Object.assign(new Error(`Cannot find module '${name}/package.json'`), { code: 'MODULE_NOT_FOUND' }) }
+  const failure = await start(absent).then(() => undefined, (error: unknown) => error)
+  expect(failure).toBeInstanceOf(ConversionError)
+  expect(failure).toMatchObject({ code: 'unavailable',
+    message: expect.stringContaining(`Install it with: npm install ${WASM}@${ENGINE_VERSIONS.wasm}`),
+    cause: { message: expect.stringContaining('No usable native LibreOfficeKit engine'), cause: { code: 'MODULE_NOT_FOUND' } } })
 })
 
 it('rejects a non-function resolver before resolving an engine', async () => {

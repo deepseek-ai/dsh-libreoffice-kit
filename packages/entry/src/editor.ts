@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import type { ConverterOptions } from './index.ts'
 import { resolveOptions } from './options.ts'
-import { resolveEngine } from './engine.ts'
+import { platformTarget, resolveEngine } from './engine.ts'
 import { FontSnapshotState } from './font-snapshot-state.ts'
 import { inspectDocument } from './document.ts'
 import { createFontLoader, preloadFonts } from './font-loader.ts'
@@ -180,6 +180,8 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
   signal.throwIfAborted()
   const engine = await resolveEngine(request.options?.resolveEnginePackage)
   if (engine.backend !== 'native' || engine.legacyInputPath) throw new Error('Native editing requires a preview-capable native engine package.')
+  // Linux engines are qualified for conversion and rendering only, matching discoverRuntime().nativePreview.
+  if (platformTarget()?.startsWith('linux-')) throw new Error('Native editing is unavailable with Linux engines, which support conversion and rendering only.')
   const scratch = await mkdtemp(join(tmpdir(), 'libreoffice-editor-'))
   let transport: EditorTransport | undefined
   let prepared: Awaited<ReturnType<typeof prepareNativeEngine>> | undefined

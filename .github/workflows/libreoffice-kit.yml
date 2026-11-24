@@ -159,17 +159,25 @@ jobs:
           if-no-files-found: error
 
   worksheet-runtime:
-    name: Built exports with published engines / ${{ matrix.runner }}
+    name: Built exports with published engines / ${{ matrix.label }}
     needs: candidate
     strategy:
       fail-fast: false
       matrix:
+        # Linux hosts check the native engine once the adapter declares it, and keep a
+        # separate WASM row because a Linux native host never selects the portable engine.
         include:
           - runner: macos-15
+            label: macos-15
             backend: native
           - runner: windows-2022
+            label: windows-2022
             backend: native
           - runner: ubuntu-24.04
+            label: ubuntu-24.04-native
+            backend: native
+          - runner: ubuntu-24.04
+            label: ubuntu-24.04
             backend: wasm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
@@ -187,27 +195,38 @@ jobs:
       - name: Check whether the matching engine is published
         id: engine
         shell: bash
+        env:
+          ENGINE_BACKEND: ${{ matrix.backend }}
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { appendFileSync, readFileSync } from 'node:fs';
-          const target = process.platform === 'linux' ? 'wasm' : `${process.platform}-${process.arch}`;
+          import { hostTarget, kitManifest, kitNativeTargets } from './scripts/platform-matrix.mjs';
+          const host = hostTarget();
+          const target = process.env.ENGINE_BACKEND === 'wasm' ? 'wasm' : host;
+          if (target !== 'wasm' && (!target || !kitNativeTargets(kitManifest()).includes(target))) {
+            appendFileSync(process.env.GITHUB_OUTPUT, 'published=false\n');
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, `The adapter declares no native engine for this host (${host ?? 'unknown target'}).\n`);
+            process.exit(0);
+          }
           const manifest = JSON.parse(readFileSync(`packages/${target}/package.json`, 'utf8'));
           const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(manifest.name)}/${manifest.version}`, { signal: AbortSignal.timeout(60_000) });
           assert(response.ok || response.status === 404, `npm registry returned HTTP ${response.status}`);
-          appendFileSync(process.env.GITHUB_OUTPUT, `published=${response.ok}\n`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `published=${response.ok}\ntarget=${target}\n`);
           if (!response.ok) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
             `Engine ${manifest.name}@${manifest.version} is unpublished. Installed runtime checks require the manually built candidate qualification before publication.\n`);
           NODE
       - name: Install the published engine and this build's exports
         if: steps.engine.outputs.published == 'true'
         shell: bash
+        env:
+          ENGINE_TARGET: ${{ steps.engine.outputs.target }}
         run: |
           node --input-type=module <<'NODE'
           import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
           import { join } from 'node:path';
           import { npmCli, run } from './scripts/pack-utils.mjs';
-          const target = process.platform === 'linux' ? 'wasm' : `${process.platform}-${process.arch}`;
+          const target = process.env.ENGINE_TARGET;
           const engine = JSON.parse(readFileSync(`packages/${target}/package.json`, 'utf8'));
           const adapter = JSON.parse(readFileSync('.release/built-exports/package.json', 'utf8'));
           const consumer = mkdtempSync(join(process.env.RUNNER_TEMP, 'worksheet-exports-'));
@@ -241,7 +260,7 @@ jobs:
         if: always() && steps.engine.outputs.published == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: installed-render-${{ matrix.runner }}-${{ github.run_attempt }}
+          name: installed-render-${{ matrix.label }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/installed-render-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: ignore
 
@@ -261,7 +280,8 @@ jobs:
           - { runner: windows-2022, arch: x64 }
           - { runner: windows-11-arm, arch: arm64 }
     runs-on: ${{ matrix.runner == 'macos-15-intel' && fromJSON(inputs.candidate_macos_x64_runner) || matrix.runner == 'windows-2022' && fromJSON(inputs.candidate_windows_x64_runner) || matrix.runner }}
-    timeout-minutes: 30
+    # The Linux x64 host qualifies two engines, the WASM fallback and linux-x64-glibc.
+    timeout-minutes: ${{ matrix.runner == 'ubuntu-24.04' && 60 || 30 }}
     steps:
       - name: Check out the dispatch policy
         uses: actions/checkout@v4
@@ -344,10 +364,13 @@ jobs:
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
           import { hostTarget, readJson } from './scripts/platform-matrix.mjs';
+          import { targets as sdkTargets } from './packages/frame-forwarding/scripts/metadata.mjs';
           const target = hostTarget();
           const release = readJson('.release/candidate/release.json');
           const record = release.packages.find(record => record.platform === target);
-          appendFileSync(process.env.GITHUB_OUTPUT, `enabled=${Boolean(record)}\n`);
+          // Linux engines qualify without the frame-forwarding SDK, which has no Linux prebuild.
+          appendFileSync(process.env.GITHUB_OUTPUT,
+            `native=${Boolean(record)}\nenabled=${Boolean(record) && sdkTargets.includes(target)}\n`);
           NODE
       - name: Prepare macOS SDK lifecycle Node headers
         if: runner.os == 'macOS' && steps.sdk.outputs.enabled == 'true'
@@ -432,10 +455,20 @@ jobs:
         env:
           QUALIFIED_SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
           LIBREOFFICE_RENDER_ARTIFACTS: ${{ runner.temp }}/render-artifacts
+          NATIVE_HOST: ${{ steps.sdk.outputs.native }}
         run: |
           export GITHUB_SHA="$QUALIFIED_SOURCE_COMMIT"
           if [ "$RUNNER_OS" = Linux ]; then
-            pnpm exec node scripts/verify-release-host.mjs .release/candidate --wasm-only
+            # One Linux x64 host produces two receipts, evidence/wasm.json and, once the
+            # release declares it, evidence/linux-x64-glibc.json; run both before failing.
+            status=0
+            LIBREOFFICE_RENDER_ARTIFACTS="$LIBREOFFICE_RENDER_ARTIFACTS/wasm" \
+              pnpm exec node scripts/verify-release-host.mjs .release/candidate --wasm-only || status=$?
+            if [ "$NATIVE_HOST" = true ]; then
+              LIBREOFFICE_RENDER_ARTIFACTS="$LIBREOFFICE_RENDER_ARTIFACTS/native" \
+                pnpm exec node scripts/verify-release-host.mjs .release/candidate || status=$?
+            fi
+            exit "$status"
           else
             pnpm exec node scripts/verify-release-host.mjs .release/candidate
           fi

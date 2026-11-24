@@ -9,13 +9,13 @@ import type { EditorFrame } from '../src/editor-protocol.ts'
 import { documentFixture } from './document-fixture.ts'
 
 const fixture = vi.hoisted(() => ({
-  engine: vi.fn(), opened: vi.fn(), request: vi.fn(), close: vi.fn(),
+  engine: vi.fn(), target: vi.fn(), opened: vi.fn(), request: vi.fn(), close: vi.fn(),
   acquire: vi.fn(), executable: '', args: [] as string[], signal: undefined as AbortSignal | undefined,
   source: undefined as Uint8Array | undefined,
   progress: undefined as ((stage: 'document') => void) | undefined,
   event: undefined as ((event: EditorEvent) => void) | undefined,
 }))
-vi.mock('../src/engine.ts', () => ({ resolveEngine: fixture.engine }))
+vi.mock('../src/engine.ts', () => ({ resolveEngine: fixture.engine, platformTarget: fixture.target }))
 vi.mock('../src/font-snapshot-state.ts', () => ({ FontSnapshotState: class { acquire = fixture.acquire } }))
 vi.mock('../src/font-loader.ts', () => ({
   createFontLoader: (_options: unknown, _metadata: unknown, register: (name: string, bytes: Uint8Array) => string) => ({
@@ -54,6 +54,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   fixture.event = undefined; fixture.args = []; fixture.signal = undefined
   fixture.engine.mockResolvedValue({ backend: 'native', executable: '/fixture/engine', programDirectory: '/fixture/program' })
+  fixture.target.mockReturnValue('darwin-arm64')
   fixture.acquire.mockResolvedValue({ faces: [] })
   fixture.opened.mockResolvedValue(frame(geometry))
   fixture.close.mockResolvedValue(undefined)
@@ -77,6 +78,17 @@ it.each([undefined, 'auto', 'ganesh', 'graphite', 'raster'] as const)('selects %
 it('rejects an unsupported JavaScript backend before launching', async () => {
   // @ts-expect-error JavaScript callers can supply an unsupported backend.
   await expect(open({ renderBackend: 'metal' })).rejects.toThrow('Unsupported native render backend')
+  expect(fixture.args).toEqual([])
+})
+
+it('rejects engines without native preview before staging any files', async () => {
+  fixture.engine.mockResolvedValueOnce({ backend: 'wasm', root: '/engine', programDirectory: '/program', loader: '/loader', wasm: '/wasm', data: '/data', metadata: '/metadata' })
+  await expect(open()).rejects.toThrow('Native editing requires a preview-capable native engine package.')
+  fixture.engine.mockResolvedValueOnce({ backend: 'native', executable: '/fixture/engine', programDirectory: '/fixture/program', legacyInputPath: true })
+  await expect(open()).rejects.toThrow('Native editing requires a preview-capable native engine package.')
+  // Linux engines are qualified for conversion and rendering only.
+  fixture.target.mockReturnValue('linux-x64-glibc')
+  await expect(open()).rejects.toThrow('Native editing is unavailable with Linux engines, which support conversion and rendering only.')
   expect(fixture.args).toEqual([])
 })
 

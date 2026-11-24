@@ -16,10 +16,6 @@
     "access": "public"
   },
   "description": "Portable Node WebAssembly Office-to-PDF engine assets",
-  "os": [
-    "!darwin",
-    "!win32"
-  ],
   "exports": {
     "./prebuilds.json": "./prebuilds.json",
     "./package.json": "./package.json"

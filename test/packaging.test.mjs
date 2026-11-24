@@ -89,16 +89,17 @@ test('adapter packages retain the license and notices', (t) => {
   assert.equal(verifyKitPackage(directory).name, kitManifest().name);
 });
 
-test('the release declares macOS and Windows on ARM64/x64, and WASM while other recipes remain available for development', () => {
+test('the release declares macOS and Windows on ARM64/x64, Linux x64 glibc, and opt-in WASM while other recipes remain available for development', () => {
   const matrix = packageMatrix();
   assert.equal(matrix.length, 7);
   for (const row of matrix) verifyEngineMetadata(row.manifest, row.prebuild);
   const manifest = kitManifest();
   verifyKitMetadata(manifest);
-  assert.deepEqual(kitNativeTargets(manifest), ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64']);
-  const missingWasm = structuredClone(manifest);
-  delete missingWasm.optionalDependencies[wasmName];
-  assert.throws(() => verifyKitMetadata(missingWasm), /Optional dependency matrix/);
+  assert.deepEqual(kitNativeTargets(manifest), ['darwin-arm64', 'darwin-x64', 'linux-x64-glibc', 'win32-arm64', 'win32-x64']);
+  assert.equal(manifest.optionalDependencies[wasmName], undefined);
+  const optionalWasm = structuredClone(manifest);
+  optionalWasm.optionalDependencies[wasmName] = 'workspace:*';
+  assert.throws(() => verifyKitMetadata(optionalWasm), /WASM engine must not be an adapter dependency/);
   assert.throws(() => verifyKitMetadata(manifest, true), /declared platform version/);
   verifyKitMetadata(packedAdapterManifest(manifest), true);
 });
@@ -141,7 +142,7 @@ test('the installed adapter preserves the canonical optional list and pins prepa
   const manifest = packedAdapterManifest(source);
   assert.deepEqual(Object.keys(manifest.optionalDependencies), Object.keys(source.optionalDependencies ?? {}));
   const url = name => engineVersion(name.slice('@deepseek-ai/libreoffice-kit-'.length));
-  assert.equal(manifest.optionalDependencies[wasmName], url(wasmName));
+  assert.equal(manifest.optionalDependencies[wasmName], undefined);
   for (const native of kitNativeTargets(source)) assert.equal(manifest.optionalDependencies[`${enginePrefix}-${native}`], url(`${enginePrefix}-${native}`));
   for (const name of ['fflate', 'fontkit', 'saxes']) assert.equal(manifest.dependencies[name], source.dependencies[name]);
   assert.equal(manifest.optionalDependencies.koffi, '3.1.1');
@@ -151,7 +152,7 @@ test('the installed adapter preserves the canonical optional list and pins prepa
   delete missing.optionalDependencies[`${enginePrefix}-darwin-arm64`];
   assert.throws(() => verifyKitMetadata(missing, true), /Optional dependency matrix/);
   const extra = structuredClone(manifest);
-  extra.optionalDependencies[`${enginePrefix}-linux-x64-glibc`] = engineFamilyVersion();
+  extra.optionalDependencies[`${enginePrefix}-linux-arm64-glibc`] = engineVersion('linux-arm64-glibc');
   assert.throws(() => verifyKitMetadata(extra, true), /Optional dependency matrix/);
 });
 
@@ -159,7 +160,7 @@ test('adapter engine declarations reject unknown native packages and mismatched 
   const source = kitManifest();
   for (const name of [`${enginePrefix}-freebsd-x64`, 'unrelated-native']) {
     const invalid = structuredClone(source);
-    invalid.optionalDependencies = { [wasmName]: 'workspace:*', [name]: 'workspace:*' };
+    invalid.optionalDependencies = { [name]: 'workspace:*' };
     assert.throws(() => verifyKitMetadata(invalid), /Unknown native optional dependency/);
   }
   const invalidSource = structuredClone(source);
@@ -170,7 +171,7 @@ test('adapter engine declarations reject unknown native packages and mismatched 
   assert.throws(() => verifyKitMetadata(invalidPacked, true, kitNativeTargets(source)), /declared platform version/);
   const requiredWasm = packedAdapterManifest(source);
   requiredWasm.dependencies[wasmName] = engineFamilyVersion();
-  assert.throws(() => verifyKitMetadata(requiredWasm, true), /must be optional/);
+  assert.throws(() => verifyKitMetadata(requiredWasm, true), /WASM engine must not be an adapter dependency/);
 });
 
 test('staged engine tarballs preserve public package metadata without changing source bytes or executable modes', (t) => {
@@ -241,8 +242,8 @@ test('native manifest rejects OS, CPU, libc, path and receipt mismatches', () =>
   assert.throws(() => verifyEngineMetadata(row.manifest, built), /requires source/);
   const wasm = packageMatrix().find((entry) => entry.prebuild.platform === 'wasm');
   assert.doesNotThrow(() => verifyEngineMetadata(wasm.manifest, wasm.prebuild));
-  for (const invalid of [{ os: undefined }, { os: ['linux'] }, { os: ['!darwin'] }, { cpu: ['x64'] }, { libc: ['glibc'] }])
-    assert.throws(() => verifyEngineMetadata({ ...wasm.manifest, ...invalid }, wasm.prebuild), /exclude only macOS and Windows/);
+  for (const invalid of [{ os: ['!darwin', '!win32'] }, { os: ['linux'] }, { os: ['!darwin'] }, { cpu: ['x64'] }, { libc: ['glibc'] }])
+    assert.throws(() => verifyEngineMetadata({ ...wasm.manifest, ...invalid }, wasm.prebuild), /must not restrict os, cpu, or libc/);
 });
 
 test('glibc minima are optional for old receipts and valid only on glibc targets', () => {

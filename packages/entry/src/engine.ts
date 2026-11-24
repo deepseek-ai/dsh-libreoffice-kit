@@ -172,31 +172,40 @@ function resolvedManifest(packageFile: unknown, name: string): string {
 }
 
 /**
- * Prefer the installed compatible native engine; hosts without one use the shared WASM package.
+ * Whether a resolver failure reports the named package as absent rather than broken.
+ * Node resolution also raises MODULE_NOT_FOUND for other modules, so the default resolver must name this package; a
+ * caller resolver's code alone reports absence.
+ */
+function packageAbsent(error: unknown, name: string, resolvePackage: EnginePackageResolver): boolean {
+  const failure = error as { code?: unknown; message?: unknown } | null
+  return failure?.code === 'MODULE_NOT_FOUND' && (resolvePackage !== installedEnginePackage
+    || (typeof failure.message === 'string' && failure.message.includes(`${name}/package.json`)))
+}
+
+/**
+ * Prefer the installed compatible native engine; hosts without one use the WASM package when the consumer installed it.
  * @param resolvePackage - Engine package manifest resolver; defaults to Node resolution from this module.
  * @param packageExists - Whether a native package that resolved as `MODULE_NOT_FOUND` is nevertheless installed (and
  * therefore incomplete). Only the default resolver probes this module's installation; a caller resolver is the sole
  * authority on whether its packages exist.
  * @param host - Process identification and diagnostic report.
  * @returns the installed native engine, or the installed WASM engine.
+ * @throws Error naming the exact WASM package to install when no native engine is usable and WASM is absent.
  */
 export async function resolveEngine(resolvePackage: EnginePackageResolver = installedEnginePackage,
   packageExists: (name: string) => boolean = resolvePackage === installedEnginePackage ? installedPackageExists : () => false,
   { platform = process.platform, arch = process.arch, report = hostReport }: EngineResolutionHost = {}): Promise<Engine> {
   const details = platform === 'linux' ? report() : {}
   const target = platformTarget(platform, arch, () => details)
+  let reason = `no native engine is built for ${platform}-${arch}${platform === 'linux' && ['arm64', 'x64'].includes(arch) ? ' without glibc' : ''}`
   if (target !== undefined) {
     const name = `${ENGINE_PREFIX}-${target}`
     let packageFile: string | undefined
     try { packageFile = resolvedManifest(resolvePackage(name), name) } catch (error) {
-      // Missing native packages permit WASM; incomplete installed packages still reject. Node resolution also raises
-      // MODULE_NOT_FOUND for other modules, so the default resolver must name this package; a caller resolver's code
-      // alone reports absence.
-      const failure = error as { code?: unknown; message?: unknown } | null
-      const missing = failure?.code === 'MODULE_NOT_FOUND' && (resolvePackage !== installedEnginePackage
-        || (typeof failure.message === 'string' && failure.message.includes(`${name}/package.json`)))
-      if (!missing) throw error
+      // Missing native packages permit WASM; incomplete installed packages still reject.
+      if (!packageAbsent(error, name, resolvePackage)) throw error
       if (packageExists(name)) throw new Error(`Installed LibreOfficeKit package is incomplete: ${name}`, { cause: error })
+      reason = `${name} is not installed`
     }
     if (packageFile !== undefined) {
       const engine = await readEngine(packageFile, 'native', target)
@@ -205,10 +214,19 @@ export async function resolveEngine(resolvePackage: EnginePackageResolver = inst
       const unsupported = minimum && host && minimum.some((part, index) => part > (host[index] ?? 0)
         && minimum.slice(0, index).every((prior, priorIndex) => prior === host[priorIndex]))
       if (!unsupported) return engine
+      reason = `${name} requires glibc ${engine.glibcMinimum} or newer; this host has glibc ${details.header?.glibcVersionRuntime}`
     }
   }
   const wasm = `${ENGINE_PREFIX}-wasm`
-  return readEngine(resolvedManifest(resolvePackage(wasm), wasm), 'wasm', 'wasm')
+  let wasmFile: unknown
+  try { wasmFile = resolvePackage(wasm) } catch (error) {
+    // WASM is never installed by default; name the exact package the consumer must add.
+    if (!packageAbsent(error, wasm, resolvePackage)) throw error
+    if (packageExists(wasm)) throw new Error(`Installed LibreOfficeKit package is incomplete: ${wasm}`, { cause: error })
+    throw new Error(`No usable native LibreOfficeKit engine is available on this host (${reason}), and the portable WASM engine is not installed. `
+      + `Install it with: npm install ${wasm}@${ENGINE_VERSIONS.wasm}`, { cause: error })
+  }
+  return readEngine(resolvedManifest(wasmFile, wasm), 'wasm', 'wasm')
 }
 
 async function engineAsset(root: string, value: unknown, name: string, kind: 'file' | 'directory'): Promise<string> {

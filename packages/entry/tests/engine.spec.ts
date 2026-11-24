@@ -22,6 +22,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 })
 
 const familyVersion = (JSON.parse(readFileSync(join(import.meta.dirname, '../../../package.json'), 'utf8')) as { version: string }).version
+const adapterManifest = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')) as { optionalDependencies: Record<string, string> }
+/** The native engine this workspace installs for the host; WASM is never an adapter dependency. */
+const hostEngine = [platformTarget()].find(target => target !== undefined
+  && Object.hasOwn(adapterManifest.optionalDependencies, `@deepseek-ai/libreoffice-kit-${target}`))
+const WASM_INSTALL = `npm install @deepseek-ai/libreoffice-kit-wasm@${ENGINE_VERSIONS.wasm}`
+const moduleNotFound = (name: string): Error => Object.assign(new Error(`Cannot find module '${name}/package.json'`), { code: 'MODULE_NOT_FOUND' })
 
 /** One staged engine directory inside a private temporary root. */
 interface EngineFixture {
@@ -69,9 +75,8 @@ describe('engine discovery', () => {
     expect(platformTarget('linux', 'riscv64')).toBeUndefined()
   })
 
-  it('finds an installed engine package on the real resolution path', () => {
-    const engine = process.platform === 'linux' ? 'wasm' : platformTarget()
-    expect(installedPackageExists(`@deepseek-ai/libreoffice-kit-${engine}`)).toBe(true)
+  it.skipIf(hostEngine === undefined)('finds an installed engine package on the real resolution path', () => {
+    expect(installedPackageExists(`@deepseek-ai/libreoffice-kit-${hostEngine}`)).toBe(true)
     expect(installedPackageExists('@deepseek-ai/libreoffice-kit-absent')).toBe(false)
     // A builtin name has no resolution paths, which never selects a native installation.
     expect(installedPackageExists('node:fs')).toBe(false)
@@ -82,12 +87,12 @@ describe('engine discovery', () => {
     try {
       const absent = (name: string): string => {
         if (name.endsWith('-wasm')) return join(fixture.wasm, 'package.json')
-        throw Object.assign(new Error(`Cannot find module '${name}/package.json'`), { code: 'MODULE_NOT_FOUND' })
+        throw moduleNotFound(name)
       }
       await expect(resolveEngine(absent, () => false, { platform: 'linux', arch: 'x64' })).resolves.toMatchObject({ backend: 'wasm' })
       // Keep the default package resolver test independent of locally staged payloads.
-      const engine = process.platform === 'linux' ? 'wasm' : platformTarget()
-      const manifest = createRequire(import.meta.url).resolve(`@deepseek-ai/libreoffice-kit-${engine}/package.json`)
+      if (hostEngine === undefined) return
+      const manifest = createRequire(import.meta.url).resolve(`@deepseek-ai/libreoffice-kit-${hostEngine}/package.json`)
       metadataProbe.unbuiltPath = join(dirname(manifest), 'prebuilds.json')
       await expect(resolveEngine()).rejects.toThrow(/incompatible or incomplete/)
     } finally {
@@ -221,10 +226,43 @@ describe('engine resolution', () => {
       await expect(resolveEngine(nativeOnly, () => true,
         { platform: 'linux', arch: 'arm64', report: () => ({ header: { glibcVersionRuntime: '2.39' } }) }))
         .resolves.toMatchObject({ backend: 'native' })
-      const missing = (name: string): never => {
-        throw Object.assign(new Error(`Cannot find module '${name}/package.json'`), { code: 'MODULE_NOT_FOUND' })
-      }
+      const missing = (name: string): never => { throw moduleNotFound(name) }
       await expect(resolveEngine(missing, () => false, { platform: 'linux', arch: 'riscv64' })).rejects.toThrow(/libreoffice-kit-wasm/)
+    } finally { await rm(fixture.directory, { recursive: true, force: true }) }
+  })
+
+  it('an absent WASM package names the exact WASM install and why no native engine was usable', async () => {
+    const fixture = await engineFixture()
+    try {
+      const glibc = (version: string) => () => ({ header: { glibcVersionRuntime: version } })
+      const noTarget = vi.fn((name: string): never => { throw moduleNotFound(name) })
+      const nativeMissing = (name: string): never => { throw moduleNotFound(name) }
+      const nativeOnly = (name: string): string => { if (name.endsWith('-wasm')) throw moduleNotFound(name); return join(fixture.native, 'package.json') }
+      const cases: [Parameters<typeof resolveEngine>[0], Parameters<typeof resolveEngine>[2], string][] = [
+        [noTarget, { platform: 'linux', arch: 'x64', report: () => ({ header: {} }) }, 'no native engine is built for linux-x64 without glibc'],
+        [noTarget, { platform: 'freebsd', arch: 'x64' }, 'no native engine is built for freebsd-x64'],
+        [noTarget, { platform: 'win32', arch: 'ia32' }, 'no native engine is built for win32-ia32'],
+        [nativeMissing, { platform: 'darwin', arch: 'arm64' }, '@deepseek-ai/libreoffice-kit-darwin-arm64 is not installed'],
+        [nativeMissing, { platform: 'linux', arch: 'x64', report: glibc('2.39') }, '@deepseek-ai/libreoffice-kit-linux-x64-glibc is not installed'],
+        [nativeOnly, { platform: 'linux', arch: 'arm64', report: glibc('2.17') },
+          '@deepseek-ai/libreoffice-kit-linux-arm64-glibc requires glibc 2.38 or newer; this host has glibc 2.17'],
+      ]
+      for (const [resolve, host, reason] of cases) {
+        const failure = await resolveEngine(resolve, () => false, host).then(() => undefined, (error: unknown) => error)
+        expect(failure).toBeInstanceOf(Error)
+        expect((failure as Error).message).toBe(`No usable native LibreOfficeKit engine is available on this host (${reason}), `
+          + `and the portable WASM engine is not installed. Install it with: ${WASM_INSTALL}`)
+        expect((failure as Error).cause).toMatchObject({ code: 'MODULE_NOT_FOUND', message: expect.stringContaining('@deepseek-ai/libreoffice-kit-wasm/package.json') })
+      }
+      expect(noTarget.mock.calls.map(([name]) => name)).toEqual(Array(3).fill('@deepseek-ai/libreoffice-kit-wasm'))
+      // Other WASM resolution failures keep their original error.
+      const broken = new Error('WASM package exports are malformed')
+      await expect(resolveEngine(() => { throw broken }, () => false, { platform: 'freebsd', arch: 'x64' })).rejects.toBe(broken)
+      // An installed WASM directory that does not resolve is incomplete, not absent.
+      const incomplete = await resolveEngine(noTarget, name => name.endsWith('-wasm'), { platform: 'freebsd', arch: 'x64' })
+        .then(() => undefined, (error: unknown) => error)
+      expect((incomplete as Error).message).toBe('Installed LibreOfficeKit package is incomplete: @deepseek-ai/libreoffice-kit-wasm')
+      expect((incomplete as Error).cause).toMatchObject({ code: 'MODULE_NOT_FOUND' })
     } finally { await rm(fixture.directory, { recursive: true, force: true }) }
   })
 
@@ -308,9 +346,8 @@ describe('engine package resolver results', () => {
     throw Object.assign(new Error(`Cannot find module '${name}/package.json'`), { code: 'MODULE_NOT_FOUND' })
   }
 
-  it('the default resolver uses Node resolution from the adapter when the argument is undefined', async () => {
-    const engine = process.platform === 'linux' ? 'wasm' : platformTarget()
-    const manifest = createRequire(import.meta.url).resolve(`@deepseek-ai/libreoffice-kit-${engine}/package.json`)
+  it.skipIf(hostEngine === undefined)('the default resolver uses Node resolution from the adapter when the argument is undefined', async () => {
+    const manifest = createRequire(import.meta.url).resolve(`@deepseek-ai/libreoffice-kit-${hostEngine}/package.json`)
     metadataProbe.unbuiltPath = join(dirname(manifest), 'prebuilds.json')
     try {
       await expect(resolveEngine(undefined)).rejects.toThrow(/incompatible or incomplete/)
