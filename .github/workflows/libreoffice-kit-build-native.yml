@@ -349,15 +349,26 @@ jobs:
       - name: Install the Linux Core toolchain
         # The image already provides gcc-toolset, git (needed before actions/checkout so the
         # Core gitlink can be read from the index), autotools, cmake, perl and CPython.
+        timeout-minutes: 20
         run: |
           set -eux
-          dnf -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs install \
-            gperf flex nasm zip which file findutils diffutils fontconfig-devel \
-            perl-Time-Piece perl-Digest-MD5 perl-Digest-SHA perl-Archive-Zip perl-File-Temp \
-            perl-Time-HiRes perl-IPC-Cmd perl-Getopt-Long perl-Unicode-Normalize
+          # Every package below comes from AlmaLinux BaseOS, AppStream or PowerTools. Read them from
+          # the fixed AlmaLinux CDN without EPEL's Fedora mirrors: a stalled mirror once held dnf
+          # silently until cancellation. Bounded attempts turn a stall into a retry.
+          sed -i -e 's|^mirrorlist=|#mirrorlist=|' \
+            -e 's|^# baseurl=https://repo.almalinux.org|baseurl=https://repo.almalinux.org|' /etc/yum.repos.d/almalinux*.repo
+          for attempt in 1 2 3; do
+            if timeout 600 dnf -y --disablerepo='epel*' --setopt=timeout=30 --setopt=retries=3 \
+                --setopt=install_weak_deps=False --setopt=tsflags=nodocs install \
+                gperf flex nasm zip which file findutils diffutils fontconfig-devel \
+                perl-Time-Piece perl-Digest-MD5 perl-Digest-SHA perl-Archive-Zip perl-File-Temp \
+                perl-Time-HiRes perl-IPC-Cmd perl-Getopt-Long perl-Unicode-Normalize; then break; fi
+            test "$attempt" -lt 3
+            dnf clean all
+          done
           # Core's configure runs meson through the python3 it selects, so both share one interpreter.
           python=/opt/python/cp312-cp312/bin
-          "$python/python3" -m pip install --root-user-action=ignore --disable-pip-version-check meson ninja
+          "$python/python3" -m pip install --root-user-action=ignore --disable-pip-version-check --timeout 60 --retries 5 meson ninja
           echo "$python" >> "$GITHUB_PATH"
           PATH="$python:$PATH"
           for tool in gcc g++ make git python3 meson ninja gperf flex bison nasm readelf; do
