@@ -61,7 +61,7 @@ function validateQualification(directory, release, source, env) {
       `Missing embedded PDF graphic conversion evidence: ${platform}`);
     if (platform !== 'wasm') {
       const sdk = conversion.frameForwarding;
-      assert(sdk?.version === release.version && sdk.protocolVersion === 1 && sdk.sourceCommit === source.commit
+      assert(sdk?.version === release.version && sdk.protocolVersion === 2 && sdk.sourceCommit === source.commit
         && JSON.stringify(sdk.capabilities) === JSON.stringify(frameForwardingCapabilities)
         && sdk.lifecycle === true && sdk.typescriptConsumer === true && sdk.officeEnginesInstalled === 0
         && sdk.target === platform && /^[a-f0-9]{64}$/.test(sdk.sha256 ?? ''), `Missing installed frame-forwarding evidence: ${platform}`);

@@ -24,7 +24,7 @@ shared-texture 的 `framePolicy` 默认为 `ordered`，保留 Office 瓦片等�
 
 通道同一时间只服务一个生产者连接。每个 `connected` 事件携带递增且永不复用的 `connectionId`，所有连接事件都标明该值。`send(connectionId, json)` 将控制消息加入该连接的有界队列，不让 Main 阻塞于原生 I/O；该连接不再处于连接状态时抛出异常。生产者消息以 `message` 事件到达。生产者在线时，其他候选连接以 `channel-busy` 被拒绝；在线生产者即使停止响应也不会被抢占。它关闭、失败或进程退出后，通道发出 `disconnected` 并进入排空：该连接保留其帧、分配、预算及 GPU 中继状态，直至所有已交付帧释放、GPU 工作完成，再发出 `drained`。排空期间仅一个通过认证的后继连接等待 ready，其余候选连接以 `channel-busy` 被拒绝；后继连接自身的截止时间和取消仍然生效，放弃等待的后继会让出位置。帧 ID 与分配 ID 归属各自连接，因此旧连接迟到的释放不影响复用相同 ID 的后继，信用只返还给发送该帧的连接。`drain-blocked` 表示 GPU 工作完成情况未知：其资源和预算继续保留，排空无超时地等待。`rejected` 表示候选连接被拒绝，`failed` 表示通道停止接受生产者。`close()` 撤回凭据、拒绝等待中的后继并结束当前连接。交付前丢弃的帧释放其原生资源；已交付帧在关闭后仍需显式释放。操作系统报告的对端进程仅按物理连接用于检查数据包来源和句柄复制，不授予任何访问权。
 
-协议版本 1 的生产者与接收端在握手中声明可转交通道。接收端以 `transferable-tx-required` 拒绝未声明该能力的生产者，生产者拒绝 ready 中不含连接 ID 的接收端，因此按 PID 绑定生产者的旧构建无法与这些源码互通。其他协议版本的生产者以 `protocol-mismatch` 被拒绝，拒绝原因写明双方版本。
+协议版本 2 的生产者与接收端在握手中声明可转交通道。版本 2 的每个包只发送 136 字节的定长包头和以 NUL 结尾的文本，不再像版本 1 那样固定传输 16 KiB 文本区；版本 1 的 `hello` 仍能被识别，并以 `protocol-mismatch` 拒绝。接收端以 `transferable-tx-required` 拒绝未声明该能力的生产者，生产者拒绝 ready 中不含连接 ID 的接收端，因此按 PID 绑定生产者的旧构建无法与这些源码互通。其他协议版本的生产者以 `protocol-mismatch` 被拒绝，拒绝原因写明双方版本。
 
 生产者还声明它指名的每个句柄都属于自己。在 Windows 上，帧携带的是生产者进程中的句柄值，接收端用生产者连接时打开的访问权限从该进程复制它；值若不对应仍在运行的生产者的任何句柄，连接即结束，且不触碰接收端的任何句柄；已退出的生产者带走了自己的句柄，其连接以丢失结束。接收端以 `producer-local-handles-required` 拒绝未作此声明的生产者，ready 回显接收端接受的声明，因此生产者拒绝会把其句柄值当作自身句柄读取的接收端。0.2.2 及更早的构建因此在两个方向上都无法与这些源码互通。为生产者加沙箱的接收端可以沿用该方案，因为只有接收端需要访问另一进程。
 
@@ -84,4 +84,4 @@ Windows Vulkan 和 D3D12 消费者在表面获取期间，通过 `dsh_frame_forw
 
 浏览器绘制器、display、Electron 适配器探测及通用纹理所有权测试源自 DeepSeek Harness 提交 `21261bee8b9a820c62c9e42cade3ff644b747a29` 的 `packages/client/frame-forwarding` 与 `apps/desktop`。单元测试随实现维护；DSH 保留产品集成测试。
 
-MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 1 保持不变；`sdk.json`、`receipt.json` 与各预构建清单的 `capabilities` 字段记录 `transferable-tx` 与 `producer-local-handles`，用以区分当前构建与早期协议 1 构建。
+MIT SDK 来自 DeepSeek Harness 提交 `4438b67c13d529c9882d89893ed5cd610ace11cc`，WebGPU 适配器保留 LibreOffice Kit 提交 `2ae2de8c7e88df00e74ee538ebd5662f47c7a1df` 的 Office 修复。Node 绑定、独立 C SDK 与 Kit 引擎使用同一源码目录。协议版本 2 只改变包的编码；`sdk.json`、`receipt.json` 与各预构建清单的 `capabilities` 字段记录 `transferable-tx` 与 `producer-local-handles`，用以区分当前构建与同一协议版本的早期构建。

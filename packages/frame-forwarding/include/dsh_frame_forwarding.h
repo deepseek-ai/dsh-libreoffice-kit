@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define DSH_FRAME_FORWARDING_PROTOCOL_VERSION 1
+#define DSH_FRAME_FORWARDING_PROTOCOL_VERSION 2
 #define DSH_FRAME_FORWARDING_TEXT_CAPACITY 16384
 /** Opaque connected producer. One thread may poll while another acquires, writes,
  * submits or discards. Callers must serialize use of the same graphics context.

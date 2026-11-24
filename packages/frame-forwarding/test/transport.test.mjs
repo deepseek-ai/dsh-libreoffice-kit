@@ -210,8 +210,8 @@ test('channels refuse producers without transferable credentials or at another p
   assert.match((await s.next('rejected')).text, /producer-local-handles-required/);
   const future = spawnSync(peer, ['future-producer', s.receiver.tx], { encoding: 'utf8', timeout: 10000, windowsHide: true });
   assert.equal(future.status, 0, future.stderr);
-  assert.match(future.stdout, /^goodbye protocol-mismatch: producer version 2, receiver version 1$/m);
-  assert.equal((await s.next('rejected')).text, 'protocol-mismatch: producer version 2, receiver version 1');
+  assert.match(future.stdout, /^goodbye protocol-mismatch: producer version 3, receiver version 2$/m);
+  assert.equal((await s.next('rejected')).text, 'protocol-mismatch: producer version 3, receiver version 2');
   const legacyReceiver = await publishedPeer(t, 'legacy-receiver');
   const p = producer(t, legacyReceiver.line);
   assert.deepEqual(await p.done, [3, null]); assert.match(p.stderr(), /does not support transferable TX credentials/);

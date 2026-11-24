@@ -46,7 +46,7 @@ function fixture(t, changeManifest = manifest => manifest, engineVersions = {}, 
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
   save('verification.json', { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
     platform, source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
-    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, hiddenAnnotations: true, adapter, frameForwarding: { version, protocolVersion: 1, capabilities: ['transferable-tx', 'producer-local-handles'], sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
+    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, hiddenAnnotations: true, adapter, frameForwarding: { version, protocolVersion: 2, capabilities: ['transferable-tx', 'producer-local-handles'], sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
       rendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },

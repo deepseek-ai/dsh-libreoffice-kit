@@ -84,7 +84,7 @@ export function verifyPackedInstall(directory, options = {}) {
       frameForwarding = JSON.parse(run(process.execPath,
         [join(root, 'packages/frame-forwarding/scripts/verify-installed.mjs'), installedKit, platform],
         { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
-      assert(frameForwarding.version === release.version && frameForwarding.protocolVersion === 1
+      assert(frameForwarding.version === release.version && frameForwarding.protocolVersion === 2
         && JSON.stringify(frameForwarding.capabilities) === JSON.stringify(frameForwardingCapabilities)
         && frameForwarding.sourceCommit === release.source.commit && frameForwarding.target === platform,
       'Installed frame-forwarding identity differs from the candidate');

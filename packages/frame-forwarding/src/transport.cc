@@ -59,27 +59,81 @@ bool Channel::send(const Packet& packet, uintptr_t resource) {
   std::memcpy(stamped.token, connection_text_, sizeof(stamped.token));
   return send_packet(stamped, resource);
 }
+namespace {
+/** Bytes of the marker, version, and kind that every protocol version's packet begins with. */
+constexpr size_t wire_prefix = 3 * sizeof(uint32_t);
+/** Write the header of `packet` and return its text size; the text follows the header on the wire. */
+uint32_t encode_header(const Packet& packet, WireHeader& wire) {
+  wire = WireHeader{};
+  wire.marker = packet.marker; wire.version = packet.version; wire.kind = packet.kind;
+  wire.width = packet.width; wire.height = packet.height; wire.stride = packet.stride; wire.max_frames = packet.max_frames;
+  wire.frame_id = packet.frame_id; wire.allocation_id = packet.allocation_id; wire.max_bytes = packet.max_bytes; wire.resource = packet.resource;
+  std::memcpy(wire.token, packet.token, sizeof(wire.token));
+  // An unterminated text is sent whole, so the receiver sees it unterminated and refuses the packet.
+  const auto* nul = static_cast<const char*>(std::memchr(packet.text, 0, sizeof(packet.text)));
+  wire.text_size = nul ? static_cast<uint32_t>(nul - packet.text) : DSH_FRAME_FORWARDING_TEXT_CAPACITY;
+  return wire.text_size;
+}
+/**
+ * Decode one received message of `size` bytes, a header followed by its text, which Mach pads to 4 bytes.
+ * @returns False for a malformed message. A hello of another protocol version yields only its marker, version, and
+ *   kind, so the receiver refuses it by version whatever its layout.
+ */
+bool decode_packet(const char* data, size_t size, bool padded, Packet& out) {
+  if (size < wire_prefix) return false;
+  uint32_t prefix[3];
+  std::memcpy(prefix, data, sizeof(prefix));
+  if (prefix[0] == magic && prefix[1] != DSH_FRAME_FORWARDING_PROTOCOL_VERSION && prefix[2] == hello) {
+    out.marker = prefix[0]; out.version = prefix[1]; out.kind = prefix[2];
+    out.width = out.height = out.stride = out.max_frames = 0;
+    out.frame_id = out.allocation_id = out.max_bytes = out.resource = 0;
+    std::memset(out.token, 0, sizeof(out.token));
+    out.text[0] = '\0';
+    return true;
+  }
+  if (size < sizeof(WireHeader)) return false;
+  WireHeader wire;
+  std::memcpy(&wire, data, sizeof(wire));
+  if (wire.text_size > DSH_FRAME_FORWARDING_TEXT_CAPACITY) return false;
+  const size_t text = padded ? (wire.text_size + 3u) & ~3u : wire.text_size;
+  if (size != sizeof(WireHeader) + text) return false;
+  out.marker = wire.marker; out.version = wire.version; out.kind = wire.kind;
+  out.width = wire.width; out.height = wire.height; out.stride = wire.stride; out.max_frames = wire.max_frames;
+  out.frame_id = wire.frame_id; out.allocation_id = wire.allocation_id; out.max_bytes = wire.max_bytes; out.resource = wire.resource;
+  std::memcpy(out.token, wire.token, sizeof(out.token));
+  std::memcpy(out.text, data + sizeof(WireHeader), wire.text_size);
+  if (wire.text_size < DSH_FRAME_FORWARDING_TEXT_CAPACITY) out.text[wire.text_size] = '\0';
+  return true;
+}
+}  // namespace
 #if defined(__APPLE__)
 struct MachMessage {
   mach_msg_header_t header;
   mach_msg_body_t body;
   mach_msg_port_descriptor_t port;
-  Packet packet;
+  WireHeader wire;
+  /** WireHeader::text_size bytes, then zeros up to a multiple of 4; the kernel writes the trailer after them. */
+  char text[DSH_FRAME_FORWARDING_TEXT_CAPACITY];
   mach_msg_audit_trailer_t trailer;
 };
+static_assert(offsetof(MachMessage, text) % 4 == 0, "Mach message sizes are multiples of 4 bytes");
 /**
- * Receive one protocol message: 1 data, 0 timeout, -1 failure, -2 a message of another shape (destroyed), -3 the
- * watched peer's dead-name notice. Releasing a notification request's send-once right posts a notice that is -2.
+ * Receive one protocol message and decode it into `packet`: 1 data, 0 timeout, -1 failure, -2 a message of another
+ * shape (destroyed), -3 the watched peer's dead-name notice. Releasing a notification request's send-once right posts
+ * a notice that is -2.
  */
-int receive_mach(mach_port_t port, uint32_t timeout, MachMessage& msg, uint32_t& pid) {
+int receive_mach(mach_port_t port, uint32_t timeout, MachMessage& msg, uint32_t& pid, Packet& packet) {
+  std::memset(&msg.header, 0, sizeof(msg.header));
   auto result = mach_msg(&msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
       MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) | MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
       0, sizeof(msg), port, timeout, MACH_PORT_NULL);
   if (result == MACH_RCV_TIMED_OUT) return 0;
   if (result != KERN_SUCCESS) return -1;
   if (msg.header.msgh_id == MACH_NOTIFY_DEAD_NAME) { mach_msg_destroy(&msg.header); return -3; }
-  if (msg.header.msgh_size != offsetof(MachMessage, trailer) || !(msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
-      msg.body.msgh_descriptor_count != 1 || msg.port.type != MACH_MSG_PORT_DESCRIPTOR) {
+  const size_t size = msg.header.msgh_size;
+  if (size < offsetof(MachMessage, wire) || size > offsetof(MachMessage, trailer) || !(msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+      msg.body.msgh_descriptor_count != 1 || msg.port.type != MACH_MSG_PORT_DESCRIPTOR ||
+      !decode_packet(reinterpret_cast<const char*>(&msg.wire), size - offsetof(MachMessage, wire), true, packet)) {
     mach_msg_destroy(&msg.header); return -2;
   }
   auto* trailer = reinterpret_cast<mach_msg_audit_trailer_t*>(reinterpret_cast<char*>(&msg) + msg.header.msgh_size);
@@ -148,9 +202,11 @@ class MachChannel final : public Channel {
   bool send_packet(const Packet& packet, uintptr_t resource) override {
     std::lock_guard<std::mutex> lock(writes_);
     if (stopped_ || !remote_) return false;
-    MachMessage msg{};
+    MachMessage msg;
+    std::memset(&msg.header, 0, sizeof(msg.header));
+    std::memset(&msg.body, 0, sizeof(msg.body));
+    std::memset(&msg.port, 0, sizeof(msg.port));
     msg.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) | MACH_MSGH_BITS_COMPLEX;
-    msg.header.msgh_size = offsetof(MachMessage, trailer);
     msg.header.msgh_remote_port = remote_;
     msg.header.msgh_id = magic;
     msg.body.msgh_descriptor_count = 1;
@@ -159,18 +215,22 @@ class MachChannel final : public Channel {
     mach_port_t surface_port = MACH_PORT_NULL;
     if ((!server_ && packet.kind == hello) || (server_ && packet.kind == ready)) msg.port.name = local_;
     else if (resource) msg.port.name = surface_port = IOSurfaceCreateMachPort(reinterpret_cast<IOSurfaceRef>(resource));
-    msg.packet = packet;
+    const auto text_size = encode_header(packet, msg.wire);
+    const uint32_t aligned_text = (text_size + 3u) & ~3u;
+    std::memcpy(msg.text, packet.text, text_size);
+    std::memset(msg.text + text_size, 0, aligned_text - text_size);
+    msg.header.msgh_size = static_cast<mach_msg_size_t>(offsetof(MachMessage, text) + aligned_text);
     auto result = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, msg.header.msgh_size, 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL);
     if (surface_port) mach_port_deallocate(mach_task_self(), surface_port);
     return result == KERN_SUCCESS;
   }
   int receive_packet(Received& out, uint32_t timeout) override {
     if (stopped_) return -1;
-    MachMessage msg{}; uint32_t pid = 0;
-    const auto result = receive_mach(local_, timeout, msg, pid);
+    MachMessage msg; uint32_t pid = 0;
+    const auto result = receive_mach(local_, timeout, msg, pid, out.packet);
     if (result == 0 || result == -2) return stopped_ ? -1 : 0;
     if (result < 0) return -1;
-    out.pid = pid; out.packet = msg.packet;
+    out.pid = pid;
     if (pid != source_pid_) { mach_msg_destroy(&msg.header); return -1; }
     if (!server_ && out.packet.kind == ready && msg.port.name) {
       // The connection port replaces the listener for every later packet.
@@ -200,13 +260,14 @@ class MachListener final : public Listener {
   void interrupt() override { stopped_ = true; }
   int accept(Candidate& candidate, uint32_t timeout) override {
     if (stopped_) return -1;
-    MachMessage msg{}; uint32_t pid = 0;
-    const auto result = receive_mach(port_, timeout, msg, pid);
+    MachMessage msg; uint32_t pid = 0;
+    candidate.hello = Received{};
+    const auto result = receive_mach(port_, timeout, msg, pid, candidate.hello.packet);
     if (result == 0 || result <= -2) return stopped_ ? -1 : 0;
     if (result < 0) return -1;
-    if (msg.packet.kind != hello || !msg.port.name || msg.port.disposition != MACH_MSG_TYPE_PORT_SEND) { mach_msg_destroy(&msg.header); return 0; }
+    if (candidate.hello.packet.kind != hello || !msg.port.name || msg.port.disposition != MACH_MSG_TYPE_PORT_SEND) { mach_msg_destroy(&msg.header); return 0; }
     const auto reply = msg.port.name;
-    candidate.hello = Received{}; candidate.hello.packet = msg.packet; candidate.hello.pid = pid;
+    candidate.hello.pid = pid;
     candidate.channel = std::make_unique<MachChannel>(reply, pid);
     return 1;
   }
@@ -336,27 +397,41 @@ int wait_pipe(HANDLE pipe, OVERLAPPED& operation, HANDLE stop, HANDLE deadline, 
   }
   return GetOverlappedResult(pipe, &operation, &count, FALSE) ? 1 : -1;
 }
+/** One pipe message: a header, then its text; only sizeof(WireHeader) + header.text_size bytes are sent. */
+struct WireMessage {
+  WireHeader header;
+  char text[DSH_FRAME_FORWARDING_TEXT_CAPACITY];
+};
+static_assert(sizeof(WireMessage) == sizeof(WireHeader) + DSH_FRAME_FORWARDING_TEXT_CAPACITY, "WireMessage layout");
 /**
  * One connected pipe instance: the producer's client handle, or one instance the listener accepted. A producer sends
  * its own handle values, and the receiving instance duplicates each one from the producer's process.
  */
 class PipeChannel final : public Channel {
   HANDLE pipe_ = INVALID_HANDLE_VALUE, stop_ = nullptr, deadline_ = nullptr;
+  /** Manual-reset completion events of the single reader and of writes, which writes_ serializes. */
+  HANDLE read_event_ = nullptr, write_event_ = nullptr;
   /** The producer process a receiving instance duplicates handles from; null on the producer side. */
   HANDLE producer_ = nullptr;
   std::atomic<uint32_t> peer_{0};
   std::mutex writes_;
+  /** Message buffers of the single reader and of writes; each stays untouched until its overlapped I/O completes. */
+  WireMessage read_buffer_, write_buffer_;
   void open_events() {
     stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     deadline_ = create_deadline_timer();
-    if (!stop_ || !deadline_) throw std::runtime_error("Cannot create frame-forwarding I/O wait events");
+    read_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    write_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!stop_ || !deadline_ || !read_event_ || !write_event_) throw std::runtime_error("Cannot create frame-forwarding I/O wait events");
   }
   void close_handles() {
     if (pipe_ != INVALID_HANDLE_VALUE) CloseHandle(pipe_);
     if (stop_) CloseHandle(stop_);
     if (deadline_) CloseHandle(deadline_);
+    if (read_event_) CloseHandle(read_event_);
+    if (write_event_) CloseHandle(write_event_);
     if (producer_) CloseHandle(producer_);
-    pipe_ = INVALID_HANDLE_VALUE; stop_ = nullptr; deadline_ = nullptr; producer_ = nullptr;
+    pipe_ = INVALID_HANDLE_VALUE; stop_ = nullptr; deadline_ = nullptr; read_event_ = nullptr; write_event_ = nullptr; producer_ = nullptr;
   }
  public:
   /** Producer side: connect to the receiver's pipe and check its process identity. */
@@ -387,24 +462,27 @@ class PipeChannel final : public Channel {
   void interrupt() override { if (stop_) SetEvent(stop_); if (pipe_ != INVALID_HANDLE_VALUE) CancelIoEx(pipe_, nullptr); }
  protected:
   /** The sender keeps a sent handle open until the receiver releases its frame, so the receiver can duplicate it. */
-  bool send_packet(const Packet& source, uintptr_t resource) override {
+  bool send_packet(const Packet& packet, uintptr_t resource) override {
     std::lock_guard<std::mutex> lock(writes_);
     if (WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) return false;
-    Packet packet = source; packet.resource = static_cast<uint64_t>(resource);
-    OVERLAPPED operation{}; operation.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr); DWORD count = 0;
-    bool ok = WriteFile(pipe_, &packet, sizeof(packet), &count, &operation) != FALSE;
+    const auto text_size = encode_header(packet, write_buffer_.header);
+    write_buffer_.header.resource = static_cast<uint64_t>(resource);
+    std::memcpy(write_buffer_.text, packet.text, text_size);
+    const DWORD size = static_cast<DWORD>(sizeof(WireHeader) + text_size);
+    ResetEvent(write_event_);
+    OVERLAPPED operation{}; operation.hEvent = write_event_; DWORD count = 0;
+    bool ok = WriteFile(pipe_, &write_buffer_, size, &count, &operation) != FALSE;
     if (!ok && GetLastError() == ERROR_IO_PENDING) ok = wait_pipe(pipe_, operation, stop_, deadline_, INFINITE, count) == 1;
-    CloseHandle(operation.hEvent);
-    return ok && count == sizeof(packet);
+    return ok && count == size;
   }
   int receive_packet(Received& out, uint32_t timeout) override {
     if (WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) return -1;
-    OVERLAPPED operation{}; operation.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr); DWORD count = 0;
-    int result = ReadFile(pipe_, &out.packet, sizeof(Packet), &count, &operation) != FALSE ? 1 : -1;
+    ResetEvent(read_event_);
+    OVERLAPPED operation{}; operation.hEvent = read_event_; DWORD count = 0;
+    int result = ReadFile(pipe_, &read_buffer_, sizeof(read_buffer_), &count, &operation) != FALSE ? 1 : -1;
     if (result < 0 && GetLastError() == ERROR_IO_PENDING) result = wait_pipe(pipe_, operation, stop_, deadline_, timeout, count);
-    CloseHandle(operation.hEvent);
     if (result == 0) return WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0 ? -1 : 0;
-    if (result < 0 || count != sizeof(Packet)) return -1;
+    if (result < 0 || !decode_packet(reinterpret_cast<const char*>(&read_buffer_), count, false, out.packet)) return -1;
     out.pid = peer_; out.resource = 0;
     // Only a receiving instance takes handles, and only from the producer's own handle table.
     if (producer_ && out.packet.resource) {
@@ -451,7 +529,7 @@ class PipeListener final : public Listener {
     SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
     const DWORD open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first_ ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0);
     instance_ = CreateNamedPipeA(name_.c_str(), open_mode, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        instances, sizeof(Packet) * 4, sizeof(Packet) * 4, 0, &security);
+        instances, sizeof(WireMessage) * 4, sizeof(WireMessage) * 4, 0, &security);
     LocalFree(descriptor);
     if (instance_ == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open private frame-forwarding pipe");
     first_ = false;

@@ -48,6 +48,21 @@ struct Packet {
   char token[65] = {};
   char text[DSH_FRAME_FORWARDING_TEXT_CAPACITY] = {};
 };
+/**
+ * Wire form of a Packet: this header, then text_size bytes of text. text_size counts the text before its terminating
+ * NUL, or is DSH_FRAME_FORWARDING_TEXT_CAPACITY for a text without one, which is sent whole and stays unterminated so
+ * the receiver refuses it. Mach messages pad the text with zeros to a multiple of 4 bytes. Protocol 1 sent the whole
+ * Packet; only the marker, version, and kind of its hello are read, so that hello is refused as another version.
+ */
+struct WireHeader {
+  uint32_t marker = magic, version = DSH_FRAME_FORWARDING_PROTOCOL_VERSION, kind = 0;
+  uint32_t width = 0, height = 0, stride = 0, max_frames = 0;
+  uint32_t text_size = 0;
+  uint64_t frame_id = 0, allocation_id = 0, max_bytes = 0, resource = 0;
+  char token[65] = {};
+  char reserved[7] = {};
+};
+static_assert(sizeof(WireHeader) == 136, "WireHeader layout");
 struct Received { Packet packet; uint32_t pid = 0; uintptr_t resource = 0; };
 /**
  * One physical producer connection. receive returns 1 data, 0 timeout, -1 closed/error. After bind_connection, every
