@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/libreoffice-kit-frame-forwarding-source",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Frame-forwarding SDK sources and tests for LibreOffice Kit",
   "type": "module",
   "license": "MIT",

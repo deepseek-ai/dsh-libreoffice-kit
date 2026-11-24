@@ -10,7 +10,7 @@ kind: "package-library"
 
 ## 当前目标
 
-**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.3` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
+**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.4` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
 
 Windows Ganesh 共享输出要求 Vulkan 外部内存与 Win32 keyed mutex 支持。实测 Adreno X2-45 驱动 32.0.163.2 不具备这些能力：显式指定 `"ganesh"` 会报告不可用，`"auto"` 则解析为 `"raster"`。Graphite 使用 Dawn/WebGPU，已在该设备上单独验证。
 
@@ -22,10 +22,10 @@ API 支持 Office 导出与重算，以及 Office/PDF 输入的直接 PNG 渲染
 
 ## 快速开始
 
-需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.3` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
+需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.4` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.3
+npm install @deepseek-ai/libreoffice-kit@0.2.4
 ```
 
 此包安装 `dsoffice` 命令。使用本地安装的命令：
@@ -63,7 +63,7 @@ try {
 
 原生 Word、Excel 和 PowerPoint 视图在只读和编辑模式下均隐藏批注正文、锚点、标签、单元格角标和悬浮提示。原格式快照保留批注正文、作者和回复关系；编辑器不提供批注查看界面。
 
-在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。Graphite 录制失败或 WebGPU 设备报错时停止 GPU 输出，并报告首次失败原因。0.2.3 candidate 为 macOS 和 Windows 的 ARM64/x64 平台指定 0.2.3 原生预览引擎；WASM 使用重新编译的 0.2.3 引擎。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
+在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。Graphite 录制失败或 WebGPU 设备报错时停止 GPU 输出，并报告首次失败原因。0.2.4 candidate 为 macOS 和 Windows 的 ARM64/x64 平台指定 0.2.4 原生预览引擎；WASM 使用重新编译的 0.2.4 引擎。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
 
 ## 字体控制
 

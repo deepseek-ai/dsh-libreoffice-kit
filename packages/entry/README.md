@@ -8,14 +8,14 @@ The conversion and native preview entry points can run together in one process, 
 
 Binary `.doc`, `.xls`, and `.ppt` inputs must be OLE compound documents, such as Office 97–2003 files. Renamed RTF/HTML and `.wps` inputs are unsupported. `missingFonts` is empty for binary inputs because their font tables are interpreted by LibreOffice rather than the OOXML inspector.
 
-The Node API version is independent of its platform engine versions. The 0.2.3 candidate selects 0.2.3 macOS and Windows ARM64/x64 engines and a rebuilt portable 0.2.3 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion. Missing native packages select WASM; malformed installed packages reject.
+The Node API version is independent of its platform engine versions. The 0.2.4 candidate selects 0.2.4 macOS and Windows ARM64/x64 engines and a rebuilt portable 0.2.4 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion. Missing native packages select WASM; malformed installed packages reject.
 
 ## Installation and usage
 
-Use Node.js 22.19.0 or newer. This command applies after 0.2.3 is published; unpublished candidates must be built and qualified from source first:
+Use Node.js 22.19.0 or newer. This command applies after 0.2.4 is published; unpublished candidates must be built and qualified from source first:
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.3
+npm install @deepseek-ai/libreoffice-kit@0.2.4
 ```
 
 npm installs the matching native engine on macOS and Windows and the shared WASM engine on other hosts. The adapter prefers a compatible installed native engine, then selects WASM when it is installed and no native package supports the host or the optional native package is absent. To use WASM on macOS or Windows anyway, add `@deepseek-ai/libreoffice-kit-wasm` as a direct dependency; npm requires `--force` for that install, and pnpm `supportedArchitectures` cannot select it because it honors the exclusion. A corrupt installed package rejects with `unavailable`. Conversion failures never switch engines.
