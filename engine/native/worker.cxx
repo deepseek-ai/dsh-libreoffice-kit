@@ -236,12 +236,18 @@ void prepareEnvironment(const Request& request)
     environment("SAL_ACCESSIBILITY_ENABLED", "0");
     environment("LOK_HOST_ALLOWLIST", "^$");
 #if !defined(__APPLE__) && !defined(_WIN32)
+    // The adapter writes the profile's missing-family rules: VCL asks Fontconfig's pre-match substitution
+    // before its own substitution table. Without them, an empty configuration still excludes host fonts.
     const auto fontConfig = fs::u8path(request.profile) / "fonts.conf";
-    std::ofstream config;
-    config.exceptions(std::ios::badbit | std::ios::failbit);
-    config.open(fontConfig);
-    config << "<?xml version=\"1.0\"?><!DOCTYPE fontconfig SYSTEM \"fonts.dtd\"><fontconfig></fontconfig>\n";
-    config.close();
+    if (!fs::exists(fs::symlink_status(fontConfig))) {
+        std::ofstream config;
+        config.exceptions(std::ios::badbit | std::ios::failbit);
+        config.open(fontConfig);
+        config << "<?xml version=\"1.0\"?><!DOCTYPE fontconfig SYSTEM \"fonts.dtd\"><fontconfig></fontconfig>\n";
+        config.close();
+    } else if (!fs::is_regular_file(fs::symlink_status(fontConfig))) {
+        throw std::runtime_error("Profile font configuration is not a regular file");
+    }
     environment("FONTCONFIG_FILE", pathUtf8(fontConfig));
 #endif
 #if defined(__APPLE__) || defined(_WIN32)

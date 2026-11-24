@@ -28,26 +28,45 @@ function fontSearchName(value: string): string {
   return LOCALIZED_FONT_SEARCH_NAMES.get(name) ?? name
 }
 
+function xmlText(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')
+}
+
 /**
- * Write missing-family choices into the private profile's VCL substitution table.
+ * Fontconfig rules for helpers that resolve fonts through Fontconfig. On Linux, VCL asks Fontconfig's pre-match
+ * substitution before its own substitution table, so each missing document family accepts its selected substitute
+ * with the requested family's binding; a closer language match therefore cannot replace it. The rules declare no
+ * font directories: the helper registers the imported files, which keeps host fonts excluded.
+ */
+function nativeFontConfig(substitutions: readonly FontSubstitution[]): string {
+  const aliases = substitutions.map(({ family, substitute }) =>
+    `<alias binding="same"><family>${xmlText(family)}</family><accept><family>${xmlText(substitute)}</family></accept></alias>`)
+  return `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>${aliases.join('')}</fontconfig>\n`
+}
+
+/**
+ * Write missing-family choices into the private profile's VCL substitution table, and on Linux into the profile's
+ * Fontconfig rules, which the helper selects in place of the host configuration.
  * Installed originals and metric-compatible fonts are resolved before this table by LibreOffice.
  * @param profile - Existing, conversion-owned profile directory.
  * @param substitutions - Missing document families and the selected installed family.
- * @returns Resolves after the exclusive profile file is written; empty choices still disable the interactive CSV warning.
+ * @param platform - Host operating system.
+ * @returns Resolves after the exclusive profile files are written; empty choices still disable the interactive CSV warning.
  */
-export async function prepareNativeFontProfile(profile: string, substitutions: readonly FontSubstitution[]): Promise<void> {
+export async function prepareNativeFontProfile(profile: string, substitutions: readonly FontSubstitution[],
+  platform: string = process.platform): Promise<void> {
   const families = new Map<string, string>(substitutions.map(({ family, substitute }) => [fontSearchName(family), substitute] as const))
   for (const [family, substitute] of [...families]) {
     for (let alias = METRIC_SEARCH_NAMES.get(family); alias; alias = METRIC_SEARCH_NAMES.get(alias)) {
       if (!families.has(alias)) families.set(alias, substitute)
     }
   }
-  const escape = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')
-  const nodes = [...families].map(([family, substitute]) => `<node oor:name="${escape(family)}" oor:op="replace"><prop oor:name="SubstFonts" oor:op="fuse"><value>${escape(substitute)}</value></prop></node>`).join('')
+  const nodes = [...families].map(([family, substitute]) => `<node oor:name="${xmlText(family)}" oor:op="replace"><prop oor:name="SubstFonts" oor:op="fuse"><value>${xmlText(substitute)}</value></prop></node>`).join('')
   const xml = profileXml(nodes)
   const user = join(profile, 'user')
   await mkdir(user, { mode: 0o700 })
   await writeFile(join(user, 'registrymodifications.xcu'), xml, { flag: 'wx', mode: 0o600 })
+  if (platform === 'linux') await writeFile(join(profile, 'fonts.conf'), nativeFontConfig(substitutions), { flag: 'wx', mode: 0o600 })
 }
 
 /**

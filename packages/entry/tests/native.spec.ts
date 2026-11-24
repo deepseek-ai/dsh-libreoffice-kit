@@ -53,6 +53,30 @@ function substitutions(xml: string): Map<string, string> {
   return families
 }
 
+/** The missing-family rules a profile's Fontconfig file declares; any other element fails the parse. */
+function fontconfigAliases(xml: string): { binding: string | undefined; family: string; accept: string[] }[] {
+  const parser = new SaxesParser()
+  const aliases: { binding: string | undefined; family: string; accept: string[] }[] = []
+  const open: string[] = []
+  let text = ''
+  parser.on('opentag', (tag) => {
+    expect(['fontconfig', 'alias', 'family', 'accept']).toContain(tag.name)
+    open.push(tag.name)
+    if (tag.name === 'alias') aliases.push({ binding: tag.attributes.binding, family: '', accept: [] })
+    if (tag.name === 'family') text = ''
+  })
+  parser.on('text', (value) => { text += value })
+  parser.on('closetag', (tag) => {
+    open.pop()
+    const alias = aliases.at(-1)
+    if (tag.name !== 'family' || alias === undefined) return
+    if (open.at(-1) === 'accept') alias.accept.push(text)
+    else alias.family = text
+  })
+  parser.write(xml).close()
+  return aliases
+}
+
 /**
  * Stage a native engine whose helper is a Node script, so success and every
  * transport failure run on any host without a built LibreOffice.
@@ -125,6 +149,36 @@ describe('native font profiles', () => {
       await expect(prepareNativeFontProfile(root, [{ family: 'Missing Font', substitute: 'Courier New' }]))
         .rejects.toMatchObject({ code: 'EEXIST' })
       expect(await readFile(path)).toEqual(before)
+    })
+  })
+
+  it('mirrors missing-family choices as Fontconfig rules on Linux only', async () => {
+    await withTemporaryDirectory(async (root) => {
+      const linux = join(root, 'linux')
+      await mkdir(linux)
+      await prepareNativeFontProfile(linux, [
+        { family: 'Ａ & "Font" <漢>', substitute: "B & 'Text' <字>" }, { family: 'Calibri', substitute: 'Carlito' },
+      ], 'linux')
+      const path = join(linux, 'fonts.conf')
+      // Fontconfig receives the document's own family names; VCL's search keys and metric aliases stay in the registry.
+      expect(fontconfigAliases(await readFile(path, 'utf8'))).toEqual([
+        { binding: 'same', family: 'Ａ & "Font" <漢>', accept: ["B & 'Text' <字>"] },
+        { binding: 'same', family: 'Calibri', accept: ['Carlito'] },
+      ])
+      if (process.platform !== 'win32') expect((await stat(path)).mode & 0o777).toBe(0o600)
+      for (const platform of ['darwin', 'win32']) {
+        const profile = join(root, platform)
+        await mkdir(profile)
+        await prepareNativeFontProfile(profile, [{ family: 'Calibri', substitute: 'Carlito' }], platform)
+        expect(existsSync(join(profile, 'fonts.conf'))).toBe(false)
+      }
+    })
+  })
+
+  it('empty Linux choices still select a configuration without host font directories', async () => {
+    await withTemporaryDirectory(async (root) => {
+      await prepareNativeFontProfile(root, [], 'linux')
+      expect(fontconfigAliases(await readFile(join(root, 'fonts.conf'), 'utf8'))).toEqual([])
     })
   })
 })
