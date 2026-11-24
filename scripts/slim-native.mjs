@@ -116,7 +116,8 @@ export function pruneNativePayload(directory, platform, programDirectory, { stat
     }
     // These desktop/developer commands are not invoked by the private helper;
     // the static UNO launcher would otherwise duplicate the linked engine.
-    for (const name of ['uno', 'uno.bin', 'regview', 'uri-encode', 'uri-encode.exe', 'twain32shim.exe']) remove(`${launchers}/${name}`);
+    // The Linux splash launcher only starts soffice.bin, which the helper replaces.
+    for (const name of ['uno', 'uno.bin', 'regview', 'uri-encode', 'uri-encode.exe', 'twain32shim.exe', 'oosplash']) remove(`${launchers}/${name}`);
     for (const file of files(directory, 'program').filter(file => /\.(?:a|lib)$/i.test(file))) {
       assert(header(join(directory, file)) === 0x72613c21, `Expected linked static archive: ${file}`);
       remove(file);

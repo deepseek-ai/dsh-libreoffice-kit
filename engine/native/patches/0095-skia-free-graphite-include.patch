@@ -1,0 +1,22 @@
+Include the Graphite header in SkiaHelper.cxx only when Skia is enabled.
+gbuild compiles SkiaHelper.cxx in every configuration; without Skia it only
+provides the disabled-feature stubs. 0081 includes skia/dsh_graphite.hxx before
+the HAVE_FEATURE_SKIA branch, so Linux builds (configured with --disable-skia)
+fail to find SkImage.h. Every use of the header is inside the Skia branch.
+
+diff --git a/vcl/skia/SkiaHelper.cxx b/vcl/skia/SkiaHelper.cxx
+--- a/vcl/skia/SkiaHelper.cxx
++++ b/vcl/skia/SkiaHelper.cxx
+@@ -8,9 +8,11 @@
+  */
+ 
+ #include <sal/config.h>
+-#include <skia/dsh_graphite.hxx>
+ 
+ #include <config_features.h>
++#if HAVE_FEATURE_SKIA
++#include <skia/dsh_graphite.hxx>
++#endif
+ 
+ #include <string_view>
+ 

@@ -1,0 +1,20 @@
+Build the bundled fontconfig statically in Linux static builds.
+The Linux branch configures fontconfig with --disable-static, while
+ExternalPackage_fontconfig installs libfontconfig-lo.so only without
+DISABLE_DYNLOADING. A static Linux helper therefore needs a shared object that is
+never installed. Upstream builds static Linux only for fuzzing, which already uses
+--disable-shared. Keep the Linux prefix, font and cache options; the native worker
+selects its own FONTCONFIG_FILE at run time.
+
+diff --git a/external/fontconfig/ExternalProject_fontconfig.mk b/external/fontconfig/ExternalProject_fontconfig.mk
+--- a/external/fontconfig/ExternalProject_fontconfig.mk
++++ b/external/fontconfig/ExternalProject_fontconfig.mk
+@@ -55,7 +55,7 @@
+ 			$(if $(filter FUZZERS,$(BUILD_TYPE)), \
+ 				--disable-shared, \
+ 				$(if $(filter LINUX,$(OS)), \
+-					--disable-static \
++					$(if $(DISABLE_DYNLOADING),--disable-shared,--disable-static) \
+ 					--prefix=/ \
+ 					--with-add-fonts=$(fontconfig_add_fonts) \
+ 					--with-cache-dir=/usr/lib/fontconfig/cache \

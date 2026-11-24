@@ -1,0 +1,22 @@
+Link the bundled static libxml2 with its thread and module libraries on Linux.
+For the internal libxml2, configure exports LIBXML_LIBS and xml2-config echoes it.
+Static builds add only -lm, but libxml2.a also references pthread and dl symbols
+(its libxml-2.0.pc lists -ldl -lpthread). glibc 2.34 and later provide them in libc,
+so the omission only fails on older glibc: external configure tests such as raptor's
+then reject libxml2. Shared libxml2 builds and other platforms are unchanged.
+
+diff --git a/configure.ac b/configure.ac
+--- a/configure.ac
++++ b/configure.ac
+@@ -10585,6 +10585,11 @@
+         LIBXML_LIBS="-L${WORKDIR}/UnpackedTarball/libxml2/.libs -lxml2"
+         if test "$DISABLE_DYNLOADING" = TRUE; then
+             LIBXML_LIBS="$LIBXML_LIBS -lm"
++            dnl A static libxml2 needs its thread and module libraries, which glibc before
++            dnl 2.34 provides outside libc.
++            if test "$_os" = "Linux"; then
++                LIBXML_LIBS="$LIBXML_LIBS -lpthread -ldl"
++            fi
+         fi
+     fi
+     BUILD_TYPE="$BUILD_TYPE LIBXML2"
