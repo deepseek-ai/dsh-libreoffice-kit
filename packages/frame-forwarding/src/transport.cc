@@ -27,12 +27,17 @@ Endpoint parse_endpoint(const std::string& value) {
   auto a = value.find('|'), b = value.find('|', a + 1), c = value.find('|', b + 1);
   if (a == std::string::npos || b == std::string::npos || c == std::string::npos || value.substr(0, a) != "1")
     throw std::runtime_error("Unsupported frame-forwarding endpoint");
-  auto pid_text = value.substr(a + 1, b - a - 1);
+  const auto pid_text = value.substr(a + 1, b - a - 1);
+  const char* invalid = "Invalid frame-forwarding endpoint";
+  if (pid_text.empty() || !std::all_of(pid_text.begin(), pid_text.end(), [](char c) { return c >= '0' && c <= '9'; }))
+    throw std::runtime_error(invalid);
   size_t used = 0;
-  auto pid = std::stoul(pid_text, &used);
+  unsigned long long pid;
+  try { pid = std::stoull(pid_text, &used); }
+  catch (const std::exception&) { throw std::runtime_error(invalid); }
+  if (used != pid_text.size() || !pid || pid > UINT32_MAX) throw std::runtime_error(invalid);
   Endpoint result{static_cast<uint32_t>(pid), value.substr(b + 1, c - b - 1), value.substr(c + 1)};
-  if (used != pid_text.size() || !pid || pid > UINT32_MAX || result.token.size() != 64 || result.name.empty() || result.name.size() > 200)
-    throw std::runtime_error("Invalid frame-forwarding endpoint");
+  if (result.token.size() != 64 || result.name.empty() || result.name.size() > 200) throw std::runtime_error(invalid);
   return result;
 }
 uint64_t parse_connection(const char (&token)[65]) {
@@ -438,14 +443,32 @@ class PipeChannel final : public Channel {
   PipeChannel(const Endpoint& endpoint, const std::function<bool()>& cancelled) {
     try {
       open_events();
-      while (!WaitNamedPipeA(endpoint.name.c_str(), cancelled ? 100 : 10000)) {
-        const auto error = GetLastError();
+      using Clock = std::chrono::steady_clock;
+      const auto deadline = Clock::now() + std::chrono::seconds(10);
+      Clock::time_point missing_until{};
+      for (;;) {
         if (cancelled && cancelled()) throw std::runtime_error("Frame-forwarding connection cancelled or timed out");
-        if (!cancelled || (error != ERROR_SEM_TIMEOUT && error != ERROR_PIPE_BUSY))
-          throw std::runtime_error("Frame-forwarding receiver unavailable");
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        if (!cancelled && left <= 0) break;
+        if (WaitNamedPipeA(endpoint.name.c_str(), cancelled ? 100 : static_cast<DWORD>(left))) {
+          pipe_ = CreateFileA(endpoint.name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+          if (pipe_ != INVALID_HANDLE_VALUE) break;
+        }
+        const auto error = GetLastError();
+        // A successful wait does not reserve an instance: another client can open it first.
+        if (error == ERROR_PIPE_BUSY || error == ERROR_SEM_TIMEOUT) { missing_until = {}; continue; }
+        if (error != ERROR_FILE_NOT_FOUND) break;
+        // Between closing the last candidate and opening its replacement, both calls can see no pipe.
+        // Allow half a second of continuous absence, not a full connection timeout for a withdrawn endpoint.
+        const auto now = Clock::now();
+        if (missing_until == Clock::time_point{}) missing_until = now + std::chrono::milliseconds(500);
+        if (now >= missing_until) break;
+        Sleep(10);  // WaitNamedPipe returns immediately when the name is absent.
       }
-      pipe_ = CreateFileA(endpoint.name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-      if (pipe_ == INVALID_HANDLE_VALUE) throw std::runtime_error("Frame-forwarding receiver unavailable");
+      if (pipe_ == INVALID_HANDLE_VALUE) {
+        if (cancelled && cancelled()) throw std::runtime_error("Frame-forwarding connection cancelled or timed out");
+        throw std::runtime_error("Frame-forwarding receiver unavailable");
+      }
       DWORD mode = PIPE_READMODE_MESSAGE; SetNamedPipeHandleState(pipe_, &mode, nullptr, nullptr);
       ULONG pid = 0;
       if (!GetNamedPipeServerProcessId(pipe_, &pid) || pid != endpoint.pid) throw std::runtime_error("Frame-forwarding receiver identity mismatch");
@@ -523,6 +546,8 @@ class PipeListener final : public Listener {
   OVERLAPPED connect_{};
   bool first_ = true, connecting_ = false;
   static constexpr DWORD instances = 4;
+  /** Longest hello wait between checks for a stop request. */
+  static constexpr long long handshake_slice_ms = 50;
   void open_instance() {
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl_.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) throw std::runtime_error("Cannot restrict frame-forwarding pipe");
@@ -535,7 +560,13 @@ class PipeListener final : public Listener {
     first_ = false;
   }
   void close_handles() {
-    if (instance_ != INVALID_HANDLE_VALUE) { CancelIoEx(instance_, nullptr); CloseHandle(instance_); instance_ = INVALID_HANDLE_VALUE; }
+    if (instance_ != INVALID_HANDLE_VALUE) {
+      CancelIoEx(instance_, nullptr);
+      // A pending connect writes connect_ when it completes, so the cancelled operation finishes before its release.
+      DWORD count = 0;
+      if (connecting_) { GetOverlappedResult(instance_, &connect_, &count, TRUE); connecting_ = false; }
+      CloseHandle(instance_); instance_ = INVALID_HANDLE_VALUE;
+    }
     if (connect_.hEvent) { CloseHandle(connect_.hEvent); connect_.hEvent = nullptr; }
     if (stop_) { CloseHandle(stop_); stop_ = nullptr; }
     if (deadline_) { CloseHandle(deadline_); deadline_ = nullptr; }
@@ -580,7 +611,15 @@ class PipeListener final : public Listener {
     if (!producer) { CloseHandle(pipe); return 0; }
     auto channel = std::make_unique<PipeChannel>(pipe, static_cast<uint32_t>(pid), producer);
     Received hello;
-    if (channel->receive(hello, handshake_ms_) != 1 || hello.resource) { release_resource(hello.resource); return 0; }
+    // interrupt() no longer reaches the instance this channel now owns, so the hello wait checks for a stop between slices.
+    const auto handshake_end = std::chrono::steady_clock::now() + std::chrono::milliseconds(handshake_ms_);
+    int received = 0;
+    do {
+      if (WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) return -1;
+      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(handshake_end - std::chrono::steady_clock::now()).count();
+      received = channel->receive(hello, static_cast<uint32_t>(std::clamp<long long>(left, 0, handshake_slice_ms)));
+    } while (received == 0 && std::chrono::steady_clock::now() < handshake_end);
+    if (received != 1 || hello.resource) { release_resource(hello.resource); return 0; }
     candidate.hello = hello; candidate.channel = std::move(channel);
     return 1;
   }
