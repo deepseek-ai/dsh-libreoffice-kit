@@ -57,6 +57,13 @@ struct Event {
   std::weak_ptr<Connection> source;
   bool delivered = false, source_keyed_mutex = false;
   std::chrono::steady_clock::time_point deadline;
+  // A queued event can outlive both its connection and receiver, including during environment teardown.
+  std::shared_ptr<std::atomic<unsigned>> pending;
+  bool reserve(const std::shared_ptr<std::atomic<unsigned>>& count, unsigned limit) {
+    // dispatch_mutex serializes reservations; only destruction can change the count concurrently, downwards.
+    if (count->load() >= limit) return false;
+    ++*count; pending = count; return true;
+  }
   ~Event();
 };
 struct GrantWake {
@@ -199,6 +206,7 @@ struct FrameLedger {
 Event::~Event() {
   // A frame discarded before its callback has no JavaScript owner to return its credit.
   if (ledger && !delivered) ledger->release(delivery);
+  if (pending) --*pending;
 }
 struct GpuJob {
   std::unique_ptr<Event> event;
@@ -237,6 +245,7 @@ struct Connection : std::enable_shared_from_this<Connection> {
   bool wait_failed = false;
 #endif
   std::atomic<bool> stopped{false};
+  std::shared_ptr<std::atomic<unsigned>> pending_events = std::make_shared<std::atomic<unsigned>>(0);
   std::shared_ptr<FrameLedger> ledger = std::make_shared<FrameLedger>();
   std::thread thread, writer, copier;
   std::mutex jobs_mutex;
@@ -806,18 +815,30 @@ struct Receiver {
   napi_threadsafe_function callback = nullptr;
   std::thread worker;
   bool closing = false;
-  bool emit(Event* event) {
+  std::shared_ptr<std::atomic<unsigned>> pending_rejection = std::make_shared<std::atomic<unsigned>>(0);
+  // Messages and JS frames share 256 slots per connection; refusals share one slot per receiver. The three
+  // connection transitions and the GPU worker's drain-blocked warning each occur at most once per connection;
+  // the listener fails once. These lifecycle notices share the FIFO, not the quota. A tx holder making successive
+  // short connections can accumulate lifecycle notices while JS stalls: 256 is not a receiver-wide bound.
+  bool emit(Event* raw, Connection* producer = nullptr) {
+    std::unique_ptr<Event> event(raw);
     {
-      std::lock_guard<std::mutex> lock(dispatch_mutex);
-      if (dispatcher_closed || worker_released) { delete event; return false; }
-      const auto result = napi_call_threadsafe_function(callback, event, napi_tsfn_nonblocking);
-      if (result == napi_ok) return true;
+      std::unique_lock<std::mutex> lock(dispatch_mutex);
+      if (dispatcher_closed || worker_released) return false;
+      if (producer && !event->reserve(producer->pending_events, 256)) {
+        lock.unlock();  // Stopping interrupts I/O; it must not hold the dispatcher lock.
+        producer->fail_connection("Frame-forwarding producer exceeded the pending event limit (256)");
+        return false;
+      }
+      if (event->type == "rejected" && !event->reserve(pending_rejection, 1)) return true;
+      const auto result = napi_call_threadsafe_function(callback, event.get(), napi_tsfn_nonblocking);
+      if (result == napi_ok) { event.release(); return true; }
       // napi_closing relinquishes the native thread's TSFN reference.
       if (result != napi_closing) napi_release_threadsafe_function(callback, napi_tsfn_release);
       worker_released = true; dispatcher_closed = true;
     }
     // Callers may hold state_mutex; the listener performs the stop this requests.
-    delete event; stopping = true; drain->notify(); return false;
+    stopping = true; drain->notify(); return false;
   }
   void close_dispatcher() {
     std::lock_guard<std::mutex> lock(dispatch_mutex);
@@ -982,7 +1003,11 @@ Connection::Connection(Receiver& receiver, uint64_t connection, uint32_t produce
   }
 #endif
 }
-bool Connection::emit(Event* event) { event->connection = id; return owner.emit(event); }
+bool Connection::emit(Event* event) {
+  event->connection = id;
+  const bool producer_event = event->type == "message" || event->type == "frame";
+  return owner.emit(event, producer_event ? this : nullptr);
+}
 void Connection::report_blocked(const std::string& text) {
   auto event = new Event; event->type = "drain-blocked"; event->text = text; emit(event);
 }
@@ -1158,7 +1183,7 @@ napi_value create(napi_env env, napi_callback_info info) {
     // The TX credential: producers present its secret; it names the receiver process, never a producer.
     auto tx = std::string("1|") + std::to_string(value->endpoint.pid) + "|" + value->endpoint.token + "|" + value->endpoint.name;
     auto name = string(env, "DSH frame-forwarding receiver");
-    if (napi_create_threadsafe_function(env, args[2], nullptr, name, 256, 2, nullptr, nullptr, nullptr, dispatch, &value->callback) != napi_ok)
+    if (napi_create_threadsafe_function(env, args[2], nullptr, name, 0, 2, nullptr, nullptr, nullptr, dispatch, &value->callback) != napi_ok)
       return fail(env, "Cannot create frame-forwarding event dispatcher");
     done_holder = new std::shared_ptr<Receiver>(value);
     auto done_name = string(env, "DSH frame-forwarding receiver completion");
