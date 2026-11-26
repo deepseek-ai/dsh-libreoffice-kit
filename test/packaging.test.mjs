@@ -89,13 +89,13 @@ test('adapter packages retain the license and notices', (t) => {
   assert.equal(verifyKitPackage(directory).name, kitManifest().name);
 });
 
-test('the release declares macOS and Windows on ARM64/x64, Linux x64 glibc, and opt-in WASM while other recipes remain available for development', () => {
+test('the release declares macOS, Windows and glibc Linux on ARM64/x64, and opt-in WASM', () => {
   const matrix = packageMatrix();
   assert.equal(matrix.length, 7);
   for (const row of matrix) verifyEngineMetadata(row.manifest, row.prebuild);
   const manifest = kitManifest();
   verifyKitMetadata(manifest);
-  assert.deepEqual(kitNativeTargets(manifest), ['darwin-arm64', 'darwin-x64', 'linux-x64-glibc', 'win32-arm64', 'win32-x64']);
+  assert.deepEqual(kitNativeTargets(manifest), ['darwin-arm64', 'darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'win32-arm64', 'win32-x64']);
   assert.equal(manifest.optionalDependencies[wasmName], undefined);
   const optionalWasm = structuredClone(manifest);
   optionalWasm.optionalDependencies[wasmName] = 'workspace:*';
@@ -152,7 +152,7 @@ test('the installed adapter preserves the canonical optional list and pins prepa
   delete missing.optionalDependencies[`${enginePrefix}-darwin-arm64`];
   assert.throws(() => verifyKitMetadata(missing, true), /Optional dependency matrix/);
   const extra = structuredClone(manifest);
-  extra.optionalDependencies[`${enginePrefix}-linux-arm64-glibc`] = engineVersion('linux-arm64-glibc');
+  extra.optionalDependencies[`${enginePrefix}-freebsd-x64`] = source.version;
   assert.throws(() => verifyKitMetadata(extra, true), /Optional dependency matrix/);
 });
 

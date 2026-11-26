@@ -148,9 +148,11 @@ test('publication requires background slide selection preservation on preview-ca
 
 test('Linux native receipts qualify without frame-forwarding or editor preview evidence', t => {
   const { directory, env, evidence, save } = fixture(t);
-  const linux = evidence.platforms.find(record => record.platform === 'linux-x64-glibc');
-  assert.ok(linux, 'The fixture declares linux-x64-glibc');
-  for (const field of ['frameForwarding', 'backgroundPreview', 'hiddenAnnotations']) delete linux.native[field];
+  for (const platform of ['linux-arm64-glibc', 'linux-x64-glibc']) {
+    const linux = evidence.platforms.find(record => record.platform === platform);
+    assert.ok(linux, `The fixture declares ${platform}`);
+    for (const field of ['frameForwarding', 'backgroundPreview', 'hiddenAnnotations']) delete linux.native[field];
+  }
   save('verification.json', evidence);
   assert.doesNotThrow(() => validatePublication(directory, env));
   for (const platform of ['darwin-arm64', 'win32-x64']) {

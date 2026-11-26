@@ -87,8 +87,10 @@ it('rejects engines without native preview before staging any files', async () =
   fixture.engine.mockResolvedValueOnce({ backend: 'native', executable: '/fixture/engine', programDirectory: '/fixture/program', legacyInputPath: true })
   await expect(open()).rejects.toThrow('Native editing requires a preview-capable native engine package.')
   // Linux engines are qualified for conversion and rendering only.
-  fixture.target.mockReturnValue('linux-x64-glibc')
-  await expect(open()).rejects.toThrow('Native editing is unavailable with Linux engines, which support conversion and rendering only.')
+  for (const target of ['linux-x64-glibc', 'linux-arm64-glibc']) {
+    fixture.target.mockReturnValue(target)
+    await expect(open()).rejects.toThrow('Native editing is unavailable with Linux engines, which support conversion and rendering only.')
+  }
   expect(fixture.args).toEqual([])
 })
 

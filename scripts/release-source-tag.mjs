@@ -101,7 +101,7 @@ export function verifyReleaseSourceTag(repository, tag, source, run = githubRele
 
 /** Require new versions to be absent and retained engine versions to exist; publication verifies retained bytes. */
 export function requireUnpublishedSource(source, inspect, run = githubReleaseRead) {
-  const packages = ['entry', 'darwin-arm64', 'darwin-x64', 'linux-x64-glibc', 'win32-arm64', 'win32-x64', 'wasm'];
+  const packages = ['entry', 'darwin-arm64', 'darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'win32-arm64', 'win32-x64', 'wasm'];
   for (const platform of packages) {
     const response = run(['api', `repos/${source.repository}/contents/packages/${platform}/package.json?ref=${source.commit}`], true);
     assert(response.status === 0, 'Read release package metadata failed');

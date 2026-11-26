@@ -173,6 +173,9 @@ jobs:
           - runner: windows-2022
             label: windows-2022
             backend: native
+          - runner: blacksmith-32vcpu-ubuntu-2404-arm
+            label: linux-arm64-glibc-native
+            backend: native
           - runner: ubuntu-24.04
             label: ubuntu-24.04-native
             backend: native
@@ -275,6 +278,7 @@ jobs:
       matrix:
         include:
           - { runner: ubuntu-24.04, arch: x64 }
+          - { runner: blacksmith-32vcpu-ubuntu-2404-arm, arch: arm64 }
           - { runner: macos-15, arch: arm64 }
           - { runner: macos-15-intel, arch: x64 }
           - { runner: windows-2022, arch: x64 }
@@ -458,9 +462,9 @@ jobs:
           NATIVE_HOST: ${{ steps.sdk.outputs.native }}
         run: |
           export GITHUB_SHA="$QUALIFIED_SOURCE_COMMIT"
-          if [ "$RUNNER_OS" = Linux ]; then
-            # One Linux x64 host produces two receipts, evidence/wasm.json and, once the
-            # release declares it, evidence/linux-x64-glibc.json; run both before failing.
+          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ARCH" = X64 ]; then
+            # Qualify WASM once, alongside the x64 native receipt. The arm64 host
+            # follows the native-only path below and must produce its own receipt.
             status=0
             LIBREOFFICE_RENDER_ARTIFACTS="$LIBREOFFICE_RENDER_ARTIFACTS/wasm" \
               pnpm exec node scripts/verify-release-host.mjs .release/candidate --wasm-only || status=$?

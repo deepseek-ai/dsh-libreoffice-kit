@@ -60,6 +60,8 @@ test('npm validation binds every prepared archive to the candidate and keeps eng
   const { directory, destination, env, publication, release } = fixture(t);
   const validated = await validateNpmPublication(directory, destination, env);
   assert.deepEqual(validated.packages.map(record => record.name), publication.packages.map(record => record.name));
+  assert.deepEqual(validated.packages.slice(0, -1).map(record => record.name).filter(name => name.includes('-linux-')).sort(),
+    [`${enginePrefix}-linux-arm64-glibc`, `${enginePrefix}-linux-x64-glibc`]);
   assert.equal(validated.packages.at(-1).name, kitManifest().name);
   assert.equal(validated.packages.at(-1).engineInstall, undefined);
   assert.deepEqual(validated.packages[0].engineInstall, { bytes: release.packages[0].install.bytes, sha256: release.packages[0].install.sha256 });

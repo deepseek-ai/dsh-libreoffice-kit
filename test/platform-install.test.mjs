@@ -49,7 +49,7 @@ for (const [os, cpu, libc, expected] of [
   ['darwin', 'arm64', undefined, 'darwin-arm64'], ['darwin', 'x64', undefined, 'darwin-x64'],
   ['win32', 'arm64', undefined, 'win32-arm64'], ['win32', 'x64', undefined, 'win32-x64'],
   ['linux', 'x64', 'glibc', 'linux-x64-glibc'], ['linux', 'x64', 'musl', 'none'],
-  ['linux', 'arm64', 'glibc', 'none'], ['linux', 'arm64', 'musl', 'none'], ['linux', 'arm', 'glibc', 'none'],
+  ['linux', 'arm64', 'glibc', 'linux-arm64-glibc'], ['linux', 'arm64', 'musl', 'none'], ['linux', 'arm', 'glibc', 'none'],
   ['freebsd', 'x64', undefined, 'none'], ['win32', 'ia32', undefined, 'none'],
 ]) test(`npm installs ${expected === 'none' ? 'no engine' : `only ${expected}`} for ${os}/${cpu}${libc ? `/${libc}` : ''}`, t => {
   assertInstalled(install(t, { os, cpu, libc }), expected === 'none' ? [] : [expected]);
@@ -58,7 +58,8 @@ for (const [os, cpu, libc, expected] of [
 // WASM is opt-in on every host: a consumer that depends on it receives it, without --force, beside any native default.
 for (const [os, cpu, libc, native] of [
   ['linux', 'x64', 'musl', undefined], ['darwin', 'arm64', undefined, 'darwin-arm64'],
-  ['linux', 'x64', 'glibc', 'linux-x64-glibc'], ['win32', 'ia32', undefined, undefined],
+  ['linux', 'x64', 'glibc', 'linux-x64-glibc'], ['linux', 'arm64', 'glibc', 'linux-arm64-glibc'],
+  ['win32', 'ia32', undefined, undefined],
 ]) test(`npm installs explicitly requested WASM${native ? ` beside ${native}` : ''} for ${os}/${cpu}${libc ? `/${libc}` : ''}`, t => {
   assertInstalled(install(t, { os, cpu, libc }, [wasmName]), [...(native ? [native] : []), 'wasm']);
 });

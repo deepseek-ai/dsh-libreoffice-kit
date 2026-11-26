@@ -17,22 +17,26 @@ const hosts = {
 test('an empty selection builds every declared target and no undeclared recipe', () => {
   const plan = planEngineBuilds('', hosts);
   assert.deepEqual(plan.planned.map(row => row.platform).sort(),
-    ['darwin-arm64', 'darwin-x64', 'linux-x64-glibc', 'wasm', 'win32-arm64', 'win32-x64']);
+    ['darwin-arm64', 'darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'wasm', 'win32-arm64', 'win32-x64']);
   assert.ok(plan.planned.every(row => row.declared));
   assert.deepEqual(plan.native.map(row => row.platform).sort(), ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64']);
-  assert.deepEqual(plan.linux, [{ platform: 'linux-x64-glibc', ...hosts['linux-x64-glibc'], declared: true }]);
+  assert.deepEqual(plan.linux, ['linux-arm64-glibc', 'linux-x64-glibc'].map(platform => ({ platform, ...hosts[platform], declared: true })));
   assert.equal(plan.wasm.runner, 'wasm');
 });
 
 test('an explicit selection may add an undeclared development recipe and marks it', () => {
-  const plan = planEngineBuilds(' linux-arm64-glibc ', hosts);
-  assert.deepEqual(plan.planned, [{ platform: 'linux-arm64-glibc', ...hosts['linux-arm64-glibc'], declared: false }]);
+  const recipe = { platform: 'future-linux', os: 'linux' };
+  const host = { runner: 'future-runner', container: 'manylinux' };
+  const matrices = { declared: [], recipes: [recipe] };
+  const plan = planEngineBuilds(' future-linux ', { ...hosts, 'future-linux': host }, matrices);
+  assert.deepEqual(plan.planned, [{ platform: 'future-linux', ...host, declared: false }]);
+  assert.throws(() => planEngineBuilds('future-linux', hosts, matrices), /development target future-linux/);
   assert.deepEqual(plan.native, []);
   assert.equal(plan.linux.length, 1);
   assert.equal(plan.wasm, undefined);
-  assert.match(planSummary(plan).join('\n'), /`linux-arm64-glibc` on `linux-arm` in `manylinux_2_28` \(undeclared development target/);
-  const mixed = planEngineBuilds('wasm,linux-x64-glibc,darwin-x64', hosts);
-  assert.deepEqual(mixed.planned.map(row => row.platform).sort(), ['darwin-x64', 'linux-x64-glibc', 'wasm']);
+  assert.match(planSummary(plan).join('\n'), /`future-linux` on `future-runner` in `manylinux` \(undeclared development target/);
+  const mixed = planEngineBuilds('wasm,linux-x64-glibc,linux-arm64-glibc,darwin-x64', hosts);
+  assert.deepEqual(mixed.planned.map(row => row.platform).sort(), ['darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'wasm']);
   assert.doesNotMatch(planSummary(mixed).join('\n'), /undeclared/);
 });
 
@@ -41,19 +45,18 @@ test('unknown targets and missing runner families fail the plan', () => {
   assert.throws(() => planEngineBuilds('linux-x64-musl', hosts), /Unknown build target/);
   const { 'linux-x64-glibc': _declared, ...withoutDeclared } = hosts;
   assert.throws(() => planEngineBuilds('wasm', withoutDeclared), /declared target linux-x64-glibc/);
-  const { 'linux-arm64-glibc': _development, ...withoutDevelopment } = hosts;
-  assert.doesNotThrow(() => planEngineBuilds('', withoutDevelopment));
-  assert.throws(() => planEngineBuilds('linux-arm64-glibc', withoutDevelopment), /development target linux-arm64-glibc/);
+  const { 'linux-arm64-glibc': _arm, ...withoutArm } = hosts;
+  assert.throws(() => planEngineBuilds('', withoutArm), /declared target linux-arm64-glibc/);
 });
 
 test('candidates require payloads for declared targets and SDK prebuilds for SDK platforms only', () => {
   const artifacts = candidateArtifacts();
-  assert.deepEqual(artifacts.payloads.sort(), ['darwin-arm64', 'darwin-x64', 'linux-x64-glibc', 'wasm', 'win32-arm64', 'win32-x64']
+  assert.deepEqual(artifacts.payloads.sort(), ['darwin-arm64', 'darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'wasm', 'win32-arm64', 'win32-x64']
     .map(platform => `core-payload-${platform}`));
   assert.deepEqual(artifacts.sdkPrebuilds, sdkTargets.map(platform => `sdk-prebuild-${platform}`));
   assert.ok(!artifacts.sdkPrebuilds.includes('sdk-prebuild-linux-x64-glibc'));
-  assert.ok(!artifacts.payloads.includes('core-payload-linux-arm64-glibc'));
-  assert.deepEqual(artifacts.native.sort(), ['darwin-arm64', 'darwin-x64', 'linux-x64-glibc', 'win32-arm64', 'win32-x64']);
+  assert.ok(!artifacts.sdkPrebuilds.includes('sdk-prebuild-linux-arm64-glibc'));
+  assert.deepEqual(artifacts.native.sort(), ['darwin-arm64', 'darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'win32-arm64', 'win32-x64']);
   assert.throws(() => candidateArtifacts(['darwin-arm64', 'wasm']), /SDK platform darwin-x64 is not a declared engine target/);
 });
 

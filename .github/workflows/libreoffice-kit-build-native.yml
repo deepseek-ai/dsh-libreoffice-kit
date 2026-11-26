@@ -20,7 +20,7 @@
 # build natively on a host of their own architecture, inside a pinned manylinux_2_28
 # container (AlmaLinux 8, glibc 2.28, gcc-toolset) that fixes the glibc floor to the one
 # DSH's Linux runtime wheels require. An explicit `platforms` input may name an undeclared
-# development recipe (for example linux-arm64-glibc) to prove that it compiles; candidate
+# development recipe to prove that it compiles; candidate
 # assembly imports declared targets only.
 name: LibreOffice Kit build native
 
@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       platforms:
-        description: Comma-separated targets to build; empty builds every declared target, an explicit list may add undeclared development recipes such as linux-arm64-glibc
+        description: Comma-separated targets to build; empty builds every declared target (including both Linux glibc engines)
         type: string
         default: ''
       jobs:
@@ -407,6 +407,8 @@ jobs:
         run: node scripts/checkout-core.mjs
       - name: Build the ${{ matrix.platform }} engine
         run: node scripts/build-native.mjs --platform ${{ matrix.platform }} --jobs ${{ steps.resources.outputs.jobs }}
+      - name: Check the staged ELF glibc floor
+        run: node -e "require('node:assert/strict').equal(require('./packages/${{ matrix.platform }}/prebuilds.json').engine.glibcMinimum, '2.28')"
       - name: Archive the staged engine
         run: node scripts/archive-engine.mjs ${{ matrix.platform }}
       - name: Upload the staged engine payload
