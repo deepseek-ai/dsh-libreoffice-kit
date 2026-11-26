@@ -124,8 +124,12 @@ struct MachMessage {
 static_assert(offsetof(MachMessage, text) % 4 == 0, "Mach message sizes are multiples of 4 bytes");
 /**
  * Receive one protocol message and decode it into `packet`: 1 data, 0 timeout, -1 failure, -2 a message of another
- * shape or one larger than `msg` (destroyed), -3 the watched peer's dead-name notice. Releasing a notification
- * request's send-once right posts a notice that is -2.
+ * shape, one larger than `msg`, or one carrying a port right the protocol never sends (destroyed), -3 the watched
+ * peer's dead-name notice. Releasing a notification request's send-once right posts a notice that is -2.
+ *
+ * Only a send right may arrive. Our descriptors carry the connection port and the IOSurface as send rights, and no
+ * message sends a receive or send-once right, or a reply right in its header; such a right would outlive its message,
+ * because the success path only deallocates a send right.
  */
 int receive_mach(mach_port_t port, uint32_t timeout, MachMessage& msg, uint32_t& pid, Packet& packet) {
   std::memset(&msg.header, 0, sizeof(msg.header));
@@ -140,6 +144,7 @@ int receive_mach(mach_port_t port, uint32_t timeout, MachMessage& msg, uint32_t&
   const size_t size = msg.header.msgh_size;
   if (size < offsetof(MachMessage, wire) || size > offsetof(MachMessage, trailer) || !(msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
       msg.body.msgh_descriptor_count != 1 || msg.port.type != MACH_MSG_PORT_DESCRIPTOR ||
+      (msg.port.name && msg.port.disposition != MACH_MSG_TYPE_PORT_SEND) || msg.header.msgh_remote_port != MACH_PORT_NULL ||
       !decode_packet(reinterpret_cast<const char*>(&msg.wire), size - offsetof(MachMessage, wire), true, packet)) {
     mach_msg_destroy(&msg.header); return -2;
   }

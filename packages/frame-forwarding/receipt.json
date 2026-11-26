@@ -17,7 +17,7 @@
     "src/graphite-interop-internal.hxx": "012bba82e8e0e49f8ed9e62a357d61d5932d248582eafbcd914358d46711bfab",
     "src/producer.cc": "8e90a7d0ee173e2c62823d4962288581e34fb3567cf6e8942aa3fa9935dc0e21",
     "src/producer-internal.h": "7ebe4756fa7d693567be6fbff3b25e6c29a3be474f0ac42fd51986ecdd14bc72",
-    "src/transport.cc": "76b0c41ac52e2c27b2021dbcbfdfd436ad42a213cd7bad7af3ee8db0749c23b8",
+    "src/transport.cc": "a50e77d9f9a76b70bf231aed9690a60ba152bdfae8f657062f8360a5a59edd55",
     "src/transport.h": "3f48ffcd54a1d2e996f8a282862eba7d4db9de6d24b9ce139585045ea70cdc53",
     "src/relay-transport.inc": "3e96b42414c3397ed59fc3323ee29de040f9889c0c474c277e02fd077a92c607",
     "src/graphite-interop.cc": "4f2de8e9ad4bd1aef9220c95d3660937980893f12af006116bed720e7dfaf013"
