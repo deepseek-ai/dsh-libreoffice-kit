@@ -49,8 +49,6 @@ interface EngineInstallation {
 export interface NativeEngine extends EngineInstallation {
   readonly backend: 'native'
   readonly executable: string
-  /** Older pinned helpers load private files and do not implement the native preview protocol. */
-  readonly legacyInputPath?: true
 }
 
 /** A resolved shared Node WebAssembly engine. */
@@ -252,8 +250,7 @@ async function readEngine(packageFile: string, backend: EngineBackend, target: s
   if (backend === 'native') {
     const executable = await engineAsset(root, engine.executable, 'executable', 'file')
     const directory = await engineAsset(root, engine.programDirectory, 'programDirectory', 'directory')
-    return { backend, root, programDirectory: directory, executable,
-      ...(['0.1.1', '0.1.5'].includes(String(pkg.version)) ? { legacyInputPath: true as const } : {}), ...glibcFloor }
+    return { backend, root, programDirectory: directory, executable, ...glibcFloor }
   }
   // The WASM engine addresses its program resources inside the module's virtual filesystem.
   const programDirectory = String(engine.programDirectory)

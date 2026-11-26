@@ -31,7 +31,7 @@ export async function discoverRuntime(options?: ConverterOptions): Promise<Runti
   try {
     const engine = await resolveEngine(options?.resolveEnginePackage)
     // Linux engines are qualified for conversion and rendering only; openDocument rejects them as well.
-    const nativePreview = engine.backend === 'native' && !engine.legacyInputPath && !platformTarget()?.startsWith('linux-')
+    const nativePreview = engine.backend === 'native' && !platformTarget()?.startsWith('linux-')
     return { version: ENGINE_VERSION, backend: engine.backend, nativePreview,
       cliPath: fileURLToPath(new URL('./cli.js', import.meta.url)),
       nodeApiPath: fileURLToPath(new URL('./index.js', import.meta.url)) }

@@ -161,7 +161,7 @@ describe('document inspection', () => {
 })
 
 describe('engine resolution', () => {
-  it('selects preview-capable alpha7 engines on macOS and Windows and rejects older helpers', async () => {
+  it('selects the pinned macOS and Windows engines and rejects older helpers', async () => {
     const fixture = await engineFixture()
     try {
       for (const platform of ['darwin', 'win32']) for (const arch of ['x64', 'arm64']) {
@@ -173,9 +173,7 @@ describe('engine resolution', () => {
         }
         const resolve = () => resolveEngine(() => join(fixture.native, 'package.json'), () => true, { platform, arch })
         await writeVersion(ENGINE_VERSIONS[target]!)
-        const engine = await resolve()
-        expect(engine).toMatchObject({ backend: 'native' })
-        expect(engine).not.toHaveProperty('legacyInputPath')
+        await expect(resolve()).resolves.toMatchObject({ backend: 'native', executable: join(fixture.native, 'helper') })
         await writeVersion(platform === 'win32' ? '0.1.5' : '0.1.2')
         await expect(resolve()).rejects.toThrow(/incompatible or incomplete/)
       }

@@ -217,27 +217,6 @@ describe('native helper environment', () => {
 describe('native helper transport', () => {
   const options = resolveOptions({ fontDirectories: [], timeoutMs: 30_000 })
 
-  it('retained helpers receive a private source file and no binary stdin prefix', async () => {
-    await withTemporaryDirectory(async root => {
-      const output = join(root, 'out.pdf')
-      const { engine, profile } = await helperEngine(root, `${readArguments}
-const fs = require('node:fs');
-if (args['--input-bytes'] || args['--input-format']) throw new Error('unexpected memory protocol');
-let stdinBytes = 0;
-process.stdin.on('data', bytes => { stdinBytes += bytes.length; });
-process.stdin.on('end', () => {
-  if (stdinBytes !== 0) throw new Error('legacy stdin must be empty');
-  if (fs.readFileSync(args['--input-path'], 'utf8') !== 'legacy document') throw new Error('source differs');
-  fs.writeFileSync(args['--output-path'], '%PDF-fixture');
-  console.log(JSON.stringify({ ok: true }));
-});\n`)
-      await runNative({ ...engine, legacyInputPath: true }, options, { bytes: Buffer.from('legacy document'), format: 'docx' },
-        output, profile, [], [], new AbortController().signal)
-      expect(await readFile(output, 'utf8')).toBe('%PDF-fixture')
-      expect(await readFile(join(profile, 'source.docx'), 'utf8')).toBe('legacy document')
-    })
-  })
-
   it('disables printer discovery in the conversion process', async () => {
     await withTemporaryDirectory(async root => {
       const output = join(root, 'environment.json')
@@ -260,11 +239,15 @@ console.log(JSON.stringify({ ok: true }));\n`)
 const fs = require('node:fs');
 fs.writeFileSync(args['--output-path'], '%PDF-fixture');
 fs.writeFileSync(${JSON.stringify(join(root, 'arguments.json'))}, JSON.stringify(args));
+fs.writeFileSync(${JSON.stringify(join(root, 'stdin.bin'))}, fs.readFileSync(0));
 console.log(JSON.stringify({ ok: true }));\n`))
-      await runNative(engine, options, { bytes: Buffer.from('fixture'), format: 'docx' }, output, profile, [], substitutionsArgument, new AbortController().signal, { format: 'csv', recalculate: false, sheet: 'Summary 中文' })
+      const bytes = Uint8Array.of(0, 13, 10, 255)
+      await runNative(engine, options, { bytes, format: 'docx' }, output, profile, [], substitutionsArgument, new AbortController().signal, { format: 'csv', recalculate: false, sheet: 'Summary 中文' })
       expect(await readFile(output, 'utf8')).toBe('%PDF-fixture')
       const recorded = JSON.parse(await readFile(join(root, 'arguments.json'), 'utf8')) as string[]
-      expect(recorded).toMatchObject({ '--format': 'csv', '--recalculate': 'false', '--sheet': 'Summary 中文' })
+      expect(recorded).toMatchObject({ '--input-format': 'docx', '--input-bytes': '4', '--format': 'csv', '--recalculate': 'false', '--sheet': 'Summary 中文' })
+      expect(recorded).not.toHaveProperty('--input-path')
+      expect(await readFile(join(root, 'stdin.bin'))).toEqual(Buffer.from(bytes))
       expect(Object.keys(recorded)).toContain('--program-directory')
       expect(Object.values(recorded)).toContain(String(options.maxOutputBytes))
       expect(Object.values(recorded)).toContain(String(options.maxImageResolution))

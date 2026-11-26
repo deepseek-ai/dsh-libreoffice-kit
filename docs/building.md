@@ -322,7 +322,7 @@ npm publication is a separate action. When requested, follow [Publishing to npm]
 
 An unpublished prerelease may use an immutable candidate revision tag, for example `libreoffice-kit-v0.2.0-alpha6+candidate.2`. Set `LIBREOFFICE_KIT_RELEASE_TAG` to that exact tag while packing. The source, receipts, publication inventory and workflow dispatch retain it; the npm package version remains `0.2.0-alpha6`. Never move an earlier tag or replace its assets. Retained engine versions must exist on npm and publication verifies their identical bytes before skipping them.
 
-The four macOS and Windows native `0.2.4` candidates require the installed conversion, CLI, image, native preview and GPU SDK lifecycle checks; both `0.2.4` Linux glibc candidates require the installed conversion, CLI and image checks, without SDK or native preview evidence. The portable WASM `0.2.4` package is compiled from the pinned Core and Emscripten recipe and requires fresh installed-package qualification. Native input-memory loading applies only to newer helpers; retained helpers use operation-owned private files.
+The four macOS and Windows native `0.2.4` candidates require the installed conversion, CLI, image, native preview and GPU SDK lifecycle checks; both `0.2.4` Linux glibc candidates require the installed conversion, CLI and image checks, without SDK or native preview evidence. The portable WASM `0.2.4` package is compiled from the pinned Core and Emscripten recipe and requires fresh installed-package qualification. All native helpers pinned by this adapter receive document bytes over stdin.
 
 ### Retained engine payloads
 

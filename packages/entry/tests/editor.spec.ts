@@ -84,8 +84,6 @@ it('rejects an unsupported JavaScript backend before launching', async () => {
 it('rejects engines without native preview before staging any files', async () => {
   fixture.engine.mockResolvedValueOnce({ backend: 'wasm', root: '/engine', programDirectory: '/program', loader: '/loader', wasm: '/wasm', data: '/data', metadata: '/metadata' })
   await expect(open()).rejects.toThrow('Native editing requires a preview-capable native engine package.')
-  fixture.engine.mockResolvedValueOnce({ backend: 'native', executable: '/fixture/engine', programDirectory: '/fixture/program', legacyInputPath: true })
-  await expect(open()).rejects.toThrow('Native editing requires a preview-capable native engine package.')
   // Linux engines are qualified for conversion and rendering only.
   for (const target of ['linux-x64-glibc', 'linux-arm64-glibc']) {
     fixture.target.mockReturnValue(target)

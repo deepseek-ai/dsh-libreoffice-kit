@@ -18,10 +18,6 @@ it('Linux native engines convert and render without native preview', async () =>
     expect(await discoverRuntime()).toMatchObject({ backend: 'native', nativePreview: false })
   }
 })
-it('retained PDF helpers do not advertise native preview', async () => {
-  vi.mocked(resolveEngine).mockResolvedValue({ backend: 'native', root: '/engine', executable: '/engine/helper', programDirectory: '/engine/program', legacyInputPath: true })
-  expect(await discoverRuntime()).toMatchObject({ backend: 'native', nativePreview: false })
-})
 it('WASM exposes conversion without native preview', async () => {
   vi.mocked(resolveEngine).mockResolvedValue({ backend: 'wasm', root: '/engine', programDirectory: '/program', loader: '/loader', wasm: '/wasm', data: '/data', metadata: '/metadata' })
   expect(await discoverRuntime()).toMatchObject({ backend: 'wasm', nativePreview: false })

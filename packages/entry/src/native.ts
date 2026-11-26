@@ -124,30 +124,16 @@ export async function withNativeEngine<T>(engine: NativeEngine, profile: string,
   try { return await run(prepared.engine) } finally { await prepared.release() }
 }
 
-/**
- * Prepare the document transport accepted by the pinned helper.
- * @param engine - Resolved helper and input protocol.
- * @param input - Owned document bytes and validated format.
- * @param profile - Private directory retained until the helper exits and removed by the operation owner.
- * @param signal - Cancellation of input preparation.
- * @returns Helper arguments and an optional binary stdin prefix.
- */
-export async function prepareNativeInput(engine: NativeEngine, input: { bytes: Uint8Array; format: string }, profile: string,
-  signal: AbortSignal): Promise<{ args: string[]; bytes?: Uint8Array }> {
-  signal.throwIfAborted()
-  if (engine.legacyInputPath) {
-    const path = join(profile, `source.${input.format}`)
-    await writeFile(path, input.bytes, { flag: 'wx', mode: 0o600, signal })
-    return { args: ['--input-path', path] }
-  }
-  return { args: ['--input-bytes', String(input.bytes.byteLength), '--input-format', input.format], bytes: input.bytes }
+/** The native helper reads the declared byte count from stdin before any operation frames. */
+export function nativeInputArgs(bytes: Uint8Array, format: string): string[] {
+  return ['--input-bytes', String(bytes.byteLength), '--input-format', format]
 }
 
 /**
  * Run one native conversion and await bounded result transport.
  * @param engine - Resolved native engine installation.
  * @param options - Validated conversion limits.
- * @param input - Owned source bytes and format; older pinned helpers receive a private input file.
+ * @param input - Owned source bytes and format.
  * @param output - Private PDF path inside the conversion scratch directory.
  * @param profile - Conversion-owned profile directory.
  * @param fonts - Installed font files the helper may load.
@@ -165,9 +151,7 @@ export async function runNative(engine: NativeEngine, options: ResolvedOptions, 
   return withNativeEngine(engine, profile, async engine => {
     signal.throwIfAborted()
     const env = nativeEnvironment(profile, engine.programDirectory)
-    const transport = await prepareNativeInput(engine, input, profile, signal)
-    signal.throwIfAborted()
-    const child = spawnNative(engine.executable, ['--program-directory', engine.programDirectory, ...transport.args,
+    const child = spawnNative(engine.executable, ['--program-directory', engine.programDirectory, ...nativeInputArgs(input.bytes, input.format),
       '--output-path', output, '--profile-directory', profile, '--max-output-bytes', String(options.maxOutputBytes),
       '--max-image-resolution', String(options.maxImageResolution), '--format', operation.format, '--recalculate', String(operation.recalculate),
       ...(operation.sheet === undefined ? [] : ['--sheet', operation.sheet]), ...fonts.flatMap(path => ['--font-file', path])],
@@ -185,7 +169,7 @@ export async function runNative(engine: NativeEngine, options: ResolvedOptions, 
     })
     child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-65_536) })
     child.stdin.on('error', error => { failure ??= error; child.kill('SIGKILL') })
-    child.stdin.end(transport.bytes)
+    child.stdin.end(input.bytes)
     try {
       const code = await new Promise<number | null>((resolve, reject) => {
         child.once('error', (error) => { failure ??= error })
