@@ -96,7 +96,7 @@ The [Node package manifest](packages/entry/package.json) declares the native eng
 | `@deepseek-ai/libreoffice-kit-win32-x64` | Native helper for Windows x64; requires the Microsoft Visual C++ v14 x64 Redistributable. |
 | `@deepseek-ai/libreoffice-kit-wasm` | Portable Node WASM engine, installed manually with the exact `ENGINE_VERSIONS.wasm` version, for hosts without a usable native engine. |
 
-Linux ARM64 support is preliminary: [CI built and staged the aarch64 engine](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45420041191); conversion and rendering with the packed 0.2.4 candidate still need qualification on an ARM64 Linux host.
+Linux ARM64 support is preliminary. The [previous CI build](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45762201299) compiled successfully but crashed on ordinary documents. The engine must be rebuilt with the UNO instruction-cache fix and qualified for conversion and rendering on ARM64 before release.
 
 The WASM package has no npm `os`, CPU, or libc restriction, so a direct dependency installs it on any host without `--force`; installation eligibility alone does not certify every host. Document layout and PDF serialization remain on the CPU; macOS and Windows native editors can select Graphite for GPU drawing.
 

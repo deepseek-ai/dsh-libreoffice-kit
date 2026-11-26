@@ -72,7 +72,7 @@ configuration; the helper links the GCC C++ runtime statically, so staging rejec
 that still needs `libstdc++.so.6` or `libgcc_s.so.1`.
 An empty `platforms` input builds all seven engines, including both Linux targets.
 Use `platforms=linux-x64-glibc,linux-arm64-glibc` for a Linux-only build; this is not a complete candidate.
-Linux ARM64 support is preliminary: [CI built and staged the aarch64 engine](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45420041191); conversion and rendering with the packed 0.2.4 candidate still need qualification on an ARM64 Linux host.
+On static Linux ARM64, [patch 0102](../engine/native/patches/0102-linux-arm64-static-clear-cache.patch) makes the UNO bridge flush its generated code with `__builtin___clear_cache`. The helper statically links libgcc and hides its symbols, so looking up `__clear_cache` at runtime returned a null function pointer. Qualify the rebuilt engine on ARM64 with glibc 2.28 as well as on a newer distribution before release.
 Each macOS and Windows job also builds its frame-forwarding SDK prebuild with `--arch`, so one
 dispatch produces the complete engine family plus the four SDK targets the adapter pack
 requires. The run uploads a `core-payload-<platform>` artifact for every target and a

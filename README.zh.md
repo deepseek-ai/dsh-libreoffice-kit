@@ -96,7 +96,7 @@ try {
 | `@deepseek-ai/libreoffice-kit-win32-x64` | Windows x64 原生 helper；需要 Microsoft Visual C++ v14 x64 Redistributable。 |
 | `@deepseek-ai/libreoffice-kit-wasm` | 通用 Node WASM 引擎，供没有可用原生引擎的宿主手动安装，版本须与 `ENGINE_VERSIONS.wasm` 精确一致。 |
 
-Linux ARM64 为初步支持：[CI 已在 aarch64 上编译并暂存引擎](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45420041191)；打包后的 0.2.4 候选仍需在 ARM64 Linux 宿主验证实际转换和渲染。
+Linux ARM64 为初步支持。[先前的 CI 构建](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45762201299) 编译成功，但处理普通文档时会崩溃。发布前须用修复 UNO 指令缓存刷新的配方重建，并在 ARM64 上验证转换和渲染。
 
 WASM 包不声明 npm `os`、CPU 或 libc 限制，作为直接依赖在任何宿主上都能安装，无需 `--force`；安装条件本身不代表每种宿主都已验证。文档排版与 PDF 序列化仍由 CPU 完成；macOS 和 Windows 原生编辑器可选择 Graphite 进行 GPU 绘制。
 

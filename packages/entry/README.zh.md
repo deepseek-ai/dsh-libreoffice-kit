@@ -26,7 +26,7 @@ npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4
 
 转换器优先使用已安装且兼容的原生引擎，否则选择已安装的 WASM 引擎。两者都没有时以 `unavailable` 拒绝创建；其 cause 说明为何没有可用的原生引擎，并给出上面的安装命令。已安装的包损坏时以 `unavailable` 拒绝。转换失败不会切换引擎。
 
-两种 Linux 引擎都在 manylinux_2_28（glibc 2.28）中构建，C++ 运行时静态链接；宿主只需 glibc 2.28 或更新版本以及 zlib。它们仅支持转换和 raster 渲染，`discoverRuntime().nativePreview` 为 false，`openDocument()` 会拒绝；没有 Skia GPU 后端或共享纹理输出。Linux ARM64 为初步支持：[CI 已在 aarch64 上编译并暂存引擎](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45420041191)；打包后的 0.2.4 候选仍需在 ARM64 Linux 宿主验证实际转换和渲染。
+两种 Linux 引擎都在 manylinux_2_28（glibc 2.28）中构建，C++ 运行时静态链接；宿主只需 glibc 2.28 或更新版本以及 zlib。它们仅支持转换和 raster 渲染，`discoverRuntime().nativePreview` 为 false，`openDocument()` 会拒绝；没有 Skia GPU 后端或共享纹理输出。Linux ARM64 为初步支持。[先前的 CI 构建](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45762201299) 编译成功，但处理普通文档时会崩溃。发布前须用修复 UNO 指令缓存刷新的配方重建，并在 ARM64 上验证转换和渲染。
 
 ```js
 import { createConverter } from '@deepseek-ai/libreoffice-kit';

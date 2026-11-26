@@ -1,0 +1,19 @@
+Flush generated UNO vtable code with the compiler builtin on static Linux AArch64.
+0099 links libgcc statically and the helper hides its archive symbols. Looking up
+__clear_cache with dlsym(RTLD_DEFAULT, ...) therefore returns NULL, which
+VtableFactory::flushCode calls while opening even an ordinary Office document.
+Use the existing builtin path so the linker resolves the cache flush at build time.
+Keep the dynamic Linux lookup and the Android/macOS compiler branches unchanged.
+
+diff --git a/bridges/source/cpp_uno/gcc3_linux_aarch64/cpp2uno.cxx b/bridges/source/cpp_uno/gcc3_linux_aarch64/cpp2uno.cxx
+--- a/bridges/source/cpp_uno/gcc3_linux_aarch64/cpp2uno.cxx
++++ b/bridges/source/cpp_uno/gcc3_linux_aarch64/cpp2uno.cxx
+@@ -583,7 +583,7 @@
+ void bridges::cpp_uno::shared::VtableFactory::flushCode(
+     unsigned char const * begin, unsigned char const * end)
+ {
+-#if !defined ANDROID && !defined MACOSX
++#if !defined ANDROID && !defined MACOSX && !(defined LINUX && defined DISABLE_DYNLOADING)
+     static void (*clear_cache)(unsigned char const *, unsigned char const *)
+         = reinterpret_cast<void (*)(unsigned char const *, unsigned char const *)>
+             (dlsym(RTLD_DEFAULT, "__clear_cache"));

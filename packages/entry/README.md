@@ -26,7 +26,7 @@ npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4
 
 The adapter prefers a compatible installed native engine and otherwise selects the installed WASM engine. Without either, creation rejects with `unavailable`; its cause states why no native engine was usable and gives the install command above. A corrupt installed package rejects with `unavailable`. Conversion failures never switch engines.
 
-Both Linux engines are built in manylinux_2_28 (glibc 2.28) with a statically linked C++ runtime; the host needs only glibc 2.28 or newer and zlib. They convert and render with raster only; `discoverRuntime().nativePreview` is false and `openDocument()` rejects. Neither Skia GPU backend nor shared-texture output is available. Linux ARM64 support is preliminary: [CI built and staged the aarch64 engine](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45420041191); conversion and rendering with the packed 0.2.4 candidate still need qualification on an ARM64 Linux host.
+Both Linux engines are built in manylinux_2_28 (glibc 2.28) with a statically linked C++ runtime; the host needs only glibc 2.28 or newer and zlib. They convert and render with raster only; `discoverRuntime().nativePreview` is false and `openDocument()` rejects. Neither Skia GPU backend nor shared-texture output is available. Linux ARM64 support is preliminary. The [previous CI build](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45762201299) compiled successfully but crashed on ordinary documents. The engine must be rebuilt with the UNO instruction-cache fix and qualified for conversion and rendering on ARM64 before release.
 
 ```js
 import { createConverter } from '@deepseek-ai/libreoffice-kit';
