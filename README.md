@@ -28,6 +28,12 @@ Requires Node.js **22.19.0 or newer**. Once the candidate is published, install 
 npm install @deepseek-ai/libreoffice-kit@0.2.4
 ```
 
+This installs at most one engine: the native engine for macOS or Windows on ARM64/x64, or glibc Linux on ARM64/x64. Linux engines require glibc 2.28 or newer at runtime. Hosts without a matching target, such as musl Linux, Linux ARM32, or FreeBSD, get no engine by default and need the portable WASM engine, which is never installed automatically and must match the adapter exactly:
+
+```sh
+npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4
+```
+
 The package installs the `dsoffice` command. From a local installation:
 
 ```sh
@@ -63,7 +69,7 @@ The `@deepseek-ai/libreoffice-kit/editor` entry opens one native process per DOC
 
 Native Word, Excel and PowerPoint views hide comment bodies, anchors, tags, cell indicators and hover popups in both read-only and editing modes. Original-format snapshots retain comment text, authors and reply links; the editor provides no comment viewer.
 
-On macOS and Windows, `renderBackend` selects how the native editor draws. The default `"auto"` uses LibreOffice's existing Skia Ganesh GPU backend (Vulkan on Windows, Metal on macOS) and keeps CPU drawing when the driver is denylisted or the GPU context cannot start; the resolved backend is reported so callers can surface that fallback. `"ganesh"` requires the GPU backend and rejects the open when it is unavailable, `"graphite"` opts into the experimental Dawn/WebGPU recorder, and `"raster"` forces CPU drawing for diagnostics. Failures never select another backend silently. Graphite recording failures and WebGPU device errors stop GPU output and report the first failure. The 0.2.4 candidate pins 0.2.4 native preview engines for macOS and Windows on ARM64 and x64; WASM uses the rebuilt 0.2.4 engine. Shared-image receivers still release frames after display completion, and switching backends requires explicitly opening a new document process.
+On macOS and Windows, `renderBackend` selects how the native editor draws. The default `"auto"` uses LibreOffice's existing Skia Ganesh GPU backend (Vulkan on Windows, Metal on macOS) and keeps CPU drawing when the driver is denylisted or the GPU context cannot start; the resolved backend is reported so callers can surface that fallback. `"ganesh"` requires the GPU backend and rejects the open when it is unavailable, `"graphite"` opts into the experimental Dawn/WebGPU recorder, and `"raster"` forces CPU drawing for diagnostics. Failures never select another backend silently. Graphite recording failures and WebGPU device errors stop GPU output and report the first failure. The 0.2.4 candidate pins 0.2.4 native preview engines for macOS and Windows on ARM64 and x64; the new 0.2.4 Linux glibc engines draw with raster only, and WASM uses the rebuilt 0.2.4 engine. Shared-image receivers still release frames after display completion, and switching backends requires explicitly opening a new document process.
 
 ## Font control
 
@@ -78,19 +84,23 @@ This improves control over font choice, but does not guarantee identical output 
 
 ## Engines and distribution
 
-The [Node package manifest](packages/entry/package.json) declares the compatible engines:
+The [Node package manifest](packages/entry/package.json) declares the native engines as optional dependencies; the WASM engine is released alongside them but installed only on request:
 
 | Engine | Role |
 | --- | --- |
 | `@deepseek-ai/libreoffice-kit-darwin-arm64` | Native helper for macOS on Apple Silicon. |
 | `@deepseek-ai/libreoffice-kit-darwin-x64` | Native helper for Intel macOS. |
+| `@deepseek-ai/libreoffice-kit-linux-arm64-glibc` | Preliminary native helper for Linux ARM64; same glibc 2.28 and zlib requirements and conversion/rendering-only capabilities as x64. |
+| `@deepseek-ai/libreoffice-kit-linux-x64-glibc` | Native helper for Linux x64; requires glibc 2.28 or newer and zlib. Built in manylinux_2_28 with a statically linked C++ runtime. Conversion and rendering only: no native preview (`openDocument()` rejects). |
 | `@deepseek-ai/libreoffice-kit-win32-arm64` | Native helper for Windows ARM64; requires ARM64 Node.js and the Microsoft Visual C++ v14 ARM64 Redistributable. |
 | `@deepseek-ai/libreoffice-kit-win32-x64` | Native helper for Windows x64; requires the Microsoft Visual C++ v14 x64 Redistributable. |
-| `@deepseek-ai/libreoffice-kit-wasm` | Shared Node WASM engine for hosts without a usable native package. |
+| `@deepseek-ai/libreoffice-kit-wasm` | Portable Node WASM engine, installed manually with the exact `ENGINE_VERSIONS.wasm` version, for hosts without a usable native engine. |
 
-Other native directories are development recipes, not additional released targets. The shared WASM package excludes macOS and Windows through npm `os` and has no CPU or libc restriction; installation eligibility alone does not certify every host. Document layout and PDF serialization remain on the CPU; desktop native editors can select Graphite for GPU drawing.
+Linux ARM64 support is preliminary: [CI built and staged the aarch64 engine](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45420041191); conversion and rendering with the packed 0.2.4 candidate still need qualification on an ARM64 Linux host.
 
-npm installs the matching native package on macOS and Windows and the portable WASM package on other hosts. The adapter prefers a compatible installed native engine and otherwise uses WASM, including targets without a native build such as Linux ARM32. A corrupt installed native engine still rejects with `unavailable`; conversion failures do not switch engines. Native preview is available only when `discoverRuntime().nativePreview` is true.
+The WASM package has no npm `os`, CPU, or libc restriction, so a direct dependency installs it on any host without `--force`; installation eligibility alone does not certify every host. Document layout and PDF serialization remain on the CPU; macOS and Windows native editors can select Graphite for GPU drawing.
+
+A normal installation downloads at most one engine: the matching native package, or none. The adapter prefers a compatible installed native engine. When none is usable — the host has no native target (for example musl Linux, Linux ARM32, FreeBSD, Windows ia32), the native package is not installed, or the host glibc is below the native minimum — it uses a manually installed WASM engine; without one, conversion rejects with `unavailable` and an error naming `npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4`. A corrupt installed native engine still rejects with `unavailable`; conversion failures do not switch engines. Native preview is available only when `discoverRuntime().nativePreview` is true: with preview-capable macOS and Windows engines. Linux engines convert and render only; `openDocument()` rejects them.
 
 The adapter locates engine packages with Node module resolution from its own installation. Applications that store engine files elsewhere, such as Electron applications that unpack them from an ASAR archive, pass the same `resolveEnginePackage(name)` option to `createConverter`, `createConverterFactory`, `openDocument`, and `discoverRuntime`. It returns the absolute path of the named engine package's `package.json`, or throws an error with code `MODULE_NOT_FOUND` when the native package is absent. The adapter itself contains no Electron or ASAR handling; see the [package README](packages/entry/README.md#engine-package-resolver) and the [Electron example](docs/packaging.md#engine-package-resolver-for-electron-applications).
 

@@ -8,7 +8,7 @@
 
 二进制 `.doc`、`.xls`、`.ppt` 输入必须是 OLE 复合文档，例如 Office 97–2003 文件。不支持改后缀的 RTF/HTML 和 `.wps`。二进制输入的 `missingFonts` 为空，因为其字体表由 LibreOffice 读取，而不是由 OOXML 检查器读取。
 
-Node API 与各平台引擎独立指定版本。0.2.4 candidate 指定 0.2.4 的 macOS 与 Windows ARM64/x64 引擎，并使用重新编译的通用 0.2.4 WASM 引擎。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。`discoverRuntime().nativePreview` 区分原生预览与 PDF 转换能力。缺少原生包时选择 WASM；已安装的包损坏时拒绝。
+Node API 与各平台引擎独立指定版本。0.2.4 candidate 指定 0.2.4 的 macOS 与 Windows ARM64/x64 引擎、新增的 0.2.4 Linux ARM64/x64 glibc 引擎，并使用重新编译的通用 0.2.4 WASM 引擎。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。`discoverRuntime().nativePreview` 区分原生预览与 PDF 转换能力；Linux 引擎只支持转换和渲染。没有可用的原生引擎时选择手动安装的 WASM 引擎；已安装的包损坏时拒绝。
 
 ## 安装与使用
 
@@ -18,7 +18,15 @@ Node API 与各平台引擎独立指定版本。0.2.4 candidate 指定 0.2.4 的
 npm install @deepseek-ai/libreoffice-kit@0.2.4
 ```
 
-npm 在 macOS 和 Windows 上安装匹配平台的原生引擎，在其他宿主上安装共享 WASM 引擎。转换器优先使用已安装且兼容的原生引擎；平台没有原生包或可选原生包未安装、且已安装 WASM 时选择 WASM。如仍需在 macOS 或 Windows 上使用 WASM，请把 `@deepseek-ai/libreoffice-kit-wasm` 加为直接依赖；npm 安装时需要 `--force`，pnpm 的 `supportedArchitectures` 会遵守这一排除，无法用来选中它。已安装的包损坏时以 `unavailable` 拒绝。转换失败不会切换引擎。
+正常安装最多下载一个引擎：在 macOS、Windows（ARM64/x64）以及 glibc Linux（ARM64/x64）上安装匹配的原生引擎，在其他宿主上不安装任何引擎。WASM 引擎永远不会被自动安装。没有可用原生引擎的宿主——musl Linux、Linux ARM32、FreeBSD、Windows ia32、glibc 低于原生引擎下限的宿主，或安装时省略了原生包——需要把它加为直接依赖，版本必须与 `ENGINE_VERSIONS.wasm` 精确一致。它在任何宿主（包括 macOS 和 Windows）上都能安装，无需 `--force`：
+
+```sh
+npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4
+```
+
+转换器优先使用已安装且兼容的原生引擎，否则选择已安装的 WASM 引擎。两者都没有时以 `unavailable` 拒绝创建；其 cause 说明为何没有可用的原生引擎，并给出上面的安装命令。已安装的包损坏时以 `unavailable` 拒绝。转换失败不会切换引擎。
+
+两种 Linux 引擎都在 manylinux_2_28（glibc 2.28）中构建，C++ 运行时静态链接；宿主只需 glibc 2.28 或更新版本以及 zlib。它们仅支持转换和 raster 渲染，`discoverRuntime().nativePreview` 为 false，`openDocument()` 会拒绝；没有 Skia GPU 后端或共享纹理输出。Linux ARM64 为初步支持：[CI 已在 aarch64 上编译并暂存引擎](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45420041191)；打包后的 0.2.4 候选仍需在 ARM64 Linux 宿主验证实际转换和渲染。
 
 ```js
 import { createConverter } from '@deepseek-ai/libreoffice-kit';
@@ -35,7 +43,7 @@ try {
 }
 ```
 
-原生与 WASM 引擎是按平台筛选的可选依赖。应用构建方必须验证所需引擎已安装：macOS/Windows 使用原生引擎，Linux 使用 WASM。必需引擎缺失时，`createConverter()` 以 `unavailable` 拒绝。
+原生引擎是按平台筛选的可选依赖；WASM 是消费者显式声明的依赖。应用构建方必须验证所需引擎已安装：macOS/Windows 和 glibc Linux（ARM64/x64）使用原生引擎，其他需要支持的宿主使用 WASM。必需引擎缺失时，`createConverter()` 以 `unavailable` 拒绝。
 
 每个转换器串行执行渲染。一次渲染会创建独立的原生进程或 Node worker 以及私有配置目录，因此字体、文档状态和失败不会泄漏到后续渲染。截止时间在获得转换槽位之后开始计算。`AbortSignal` 可以取消排队中或进行中的工作；取消和 `dispose()` 都会等待进程或 worker 退出并完成临时文件清理。已释放的转换器会拒绝后续工作。
 
@@ -82,9 +90,9 @@ Windows 上，引擎可执行文件或程序目录路径达到 260 个字符时�
 
 从 0.1.3 迁移到 0.2.0 预览版时，需要同时更新 Node adapter 和其精确匹配的平台引擎；0.1.3 引擎不能处理新增的编辑器启动选项。现有转换调用保持原有行为；需要此前 CPU 路径的编辑器调用必须设置 `renderBackend: "raster"`，因为省略它现在会选择 `"auto"`。打开桌面文档时可显式选择 `graphite`，共享 receiver 连接、输入顺序和释放责任保持一致。切换后端需要新进程：先导出当前内存快照，在旧编辑器关闭前用 `renderBackend: "raster"` 打开替代进程，并由调用方恢复视图。快照保留文档内容，但不保留旧的撤销/重做历史或正在运行的放映。导出或替代进程初始化失败时，应保留旧编辑器及其未保存文档。
 
-Graphite 后端不可用的设备会拒绝初始化；Linux 原生开发引擎仅支持 raster。共享绘制借用的 WebGPU 对象留在原生文档进程内，不通过 Node 或浏览器传递 device。GPU 提交和完成由 Dawn 管理，跨进程共享访问、帧配额和消费者释放仍由原生 SDK 管理。单独提交 WebGPU queue 不表示显示消费者已使用完该图像。
+Graphite 后端不可用的设备会拒绝初始化；Linux 原生引擎仅支持 raster，向它请求共享输出时连接阶段报 `frame-forwarding-unavailable` 错误，stdio 上的 raster 像素回复正常。共享绘制借用的 WebGPU 对象留在原生文档进程内，不通过 Node 或浏览器传递 device。GPU 提交和完成由 Dawn 管理，跨进程共享访问、帧配额和消费者释放仍由原生 SDK 管理。单独提交 WebGPU queue 不表示显示消费者已使用完该图像。
 
-打开文档要求已安装的引擎提供编辑器协议 4 和 frame-forwarding 协议 1。缺失或不兼容的协议会使初始化失败，不会选择其他引擎。
+打开文档要求已安装的引擎提供编辑器协议 4 和 frame-forwarding 协议 2。缺失或不兼容的协议会使初始化失败，不会选择其他引擎。
 
 `getSelection()` 返回当前选区的纯文本或 HTML。原生 JSON 回复以 `maxOutputBytes` 为预算，最低为 1 MiB；超出预算时只拒绝当前操作，文档保持打开。Escape 即使带有修饰键也只取消选择，不打开原生命令弹窗。
 
@@ -112,7 +120,7 @@ Node API 通过 `ENGINE_VERSION` 报告其发布版本；`ENGINE_VERSIONS` 独�
 
 - 宿主有原生目标时，`name` 先是平台包（`@deepseek-ai/libreoffice-kit-<target>`）；选择 WASM 时为 `@deepseek-ai/libreoffice-kit-wasm`。
 - 同步返回该包 `package.json` 的绝对路径。返回相对路径、不存在的路径、非文件路径或非字符串结果均视为错误，不会回退到 WASM。
-- 要表示原生包不存在，抛出 `code` 为 `MODULE_NOT_FOUND` 的错误（与 `require.resolve` 一致）；随后通过同一解析器选择 WASM。抛出其他值均视为错误。
+- 要表示原生包不存在，抛出 `code` 为 `MODULE_NOT_FOUND` 的错误（与 `require.resolve` 一致）；随后通过同一解析器选择 WASM。对 WASM 包抛出同样的错误表示未安装 WASM，适配器随后以给出精确 WASM 安装命令的错误拒绝，并把解析器的错误作为其 `cause`。抛出其他值均视为错误。
 - 包是否存在只由解析器决定：解析器报告缺失的包，适配器不会再检查自身安装位置。要报告包存在但不完整，请抛出其他错误。
 - 转换器、factory 和 `discoverRuntime()` 以 code 为 `unavailable` 的 `ConversionError` 拒绝上述错误，原始错误保留在 `cause` 中。`openDocument()` 与其处理其他引擎错误的方式一致，直接以原始错误拒绝。
 
@@ -145,7 +153,7 @@ macOS 或 Windows 上省略 `fontDirectories` 时，默认发现还会检查 Mic
 
 Node WASM 的图像降采样使用 LibreOffice 的 CPU 图像过滤器。文本排版、字体匹配和 PDF 序列化同样由 CPU 完成。
 
-为获得可复现的比较结果，请使用相同的文档、字体、DPI 和限制；WASM 安装在 Linux 上运行。报告时应把引擎启动时间和转换时间一起给出；每次渲染都会启动一个全新的引擎。WASM 资源和平台载荷都带有各自的源码、许可证和完整性清单。
+为获得可复现的比较结果，请使用相同的文档、字体、DPI 和限制；WASM 安装显式加入 WASM 包并省略原生包。报告时应把引擎启动时间和转换时间一起给出；每次渲染都会启动一个全新的引擎。WASM 资源和平台载荷都带有各自的源码、许可证和完整性清单。
 
 ## 源码与许可
 
@@ -158,7 +166,7 @@ Node WASM 的图像降采样使用 LibreOffice 的 CPU 图像过滤器。文本�
 - 字体导入和输出限制不能约束全部原生内存或临时磁盘使用。原生平台引擎的字体解析可能与 WASM 不同。
 - npm 安装使用按平台选择的可选包。自行打包引擎的应用需要保留所选包的完整内容，包括资源和许可声明。
 - Windows 需要系统安装与 Node.js 架构一致的 Microsoft Visual C++ v14 Redistributable（x64 或 ARM64）；包中不捆绑该运行库。Windows ARM64 引擎需要使用 ARM64 Node.js。
-- 预览版声明 macOS 和 Windows 的 ARM64、x64 原生引擎，以及供 Linux 使用的共享 Node WASM 引擎；其他原生平台仅保留开发构建配方。
+- 预览版声明 macOS 和 Windows 的 ARM64、x64 原生引擎和 Linux x64 glibc 原生引擎（glibc 2.28 及以上，仅 raster），以及由消费者手动安装的共享 Node WASM 引擎。
 
 ## 帧转发 SDK
 
