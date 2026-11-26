@@ -69,7 +69,7 @@ BUILD-side tools, the Perl modules configure checks, and meson/ninja in the imag
 selects. Container jobs run as root, so the job sets `container`, which Core's Makefile
 requires before it accepts a root build. zlib is the only system library of the Linux
 configuration; the helper links the GCC C++ runtime statically, so staging rejects any ELF
-that still needs `libstdc++.so.6` or `libgcc_s.so.1`.
+that still needs `libstdc++.so.6` or `libgcc_s.so.1`. Before archiving, each Linux job runs the staged helper with DejaVu Sans to convert `test/fixtures/color-blocks.docx` into a PDF. This one-minute smoke test does not replace installed-candidate qualification.
 An empty `platforms` input builds all seven engines, including both Linux targets.
 Use `platforms=linux-x64-glibc,linux-arm64-glibc` for a Linux-only build; this is not a complete candidate.
 On static Linux ARM64, [patch 0102](../engine/native/patches/0102-linux-arm64-static-clear-cache.patch) makes the UNO bridge flush its generated code with `__builtin___clear_cache`. The helper statically links libgcc and hides its symbols, so looking up `__clear_cache` at runtime returned a null function pointer. Qualify the rebuilt engine on ARM64 with glibc 2.28 as well as on a newer distribution before release.

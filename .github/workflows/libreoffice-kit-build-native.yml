@@ -360,7 +360,7 @@ jobs:
           for attempt in 1 2 3; do
             if timeout 600 dnf -y --disablerepo='epel*' --setopt=timeout=30 --setopt=retries=3 \
                 --setopt=install_weak_deps=False --setopt=tsflags=nodocs install \
-                gperf flex nasm zip which file findutils diffutils fontconfig-devel \
+                gperf flex nasm zip which file findutils diffutils fontconfig-devel dejavu-sans-fonts \
                 perl-Time-Piece perl-Digest-MD5 perl-Digest-SHA perl-Archive-Zip perl-File-Temp \
                 perl-Time-HiRes perl-IPC-Cmd perl-Getopt-Long perl-Unicode-Normalize; then break; fi
             test "$attempt" -lt 3
@@ -409,6 +409,9 @@ jobs:
         run: node scripts/build-native.mjs --platform ${{ matrix.platform }} --jobs ${{ steps.resources.outputs.jobs }}
       - name: Check the staged ELF glibc floor
         run: node -e "require('node:assert/strict').equal(require('./packages/${{ matrix.platform }}/prebuilds.json').engine.glibcMinimum, '2.28')"
+      - name: Smoke test the staged Linux engine (DOCX to PDF)
+        timeout-minutes: 1
+        run: node scripts/smoke-linux-engine.mjs ${{ matrix.platform }}
       - name: Archive the staged engine
         run: node scripts/archive-engine.mjs ${{ matrix.platform }}
       - name: Upload the staged engine payload
