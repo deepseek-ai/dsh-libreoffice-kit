@@ -124,8 +124,8 @@ struct MachMessage {
 static_assert(offsetof(MachMessage, text) % 4 == 0, "Mach message sizes are multiples of 4 bytes");
 /**
  * Receive one protocol message and decode it into `packet`: 1 data, 0 timeout, -1 failure, -2 a message of another
- * shape (destroyed), -3 the watched peer's dead-name notice. Releasing a notification request's send-once right posts
- * a notice that is -2.
+ * shape or one larger than `msg` (destroyed), -3 the watched peer's dead-name notice. Releasing a notification
+ * request's send-once right posts a notice that is -2.
  */
 int receive_mach(mach_port_t port, uint32_t timeout, MachMessage& msg, uint32_t& pid, Packet& packet) {
   std::memset(&msg.header, 0, sizeof(msg.header));
@@ -133,6 +133,8 @@ int receive_mach(mach_port_t port, uint32_t timeout, MachMessage& msg, uint32_t&
       MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) | MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
       0, sizeof(msg), port, timeout, MACH_PORT_NULL);
   if (result == MACH_RCV_TIMED_OUT) return 0;
+  // Without MACH_RCV_LARGE the kernel has already destroyed the oversized message; the port keeps working.
+  if (result == MACH_RCV_TOO_LARGE) return -2;
   if (result != KERN_SUCCESS) return -1;
   if (msg.header.msgh_id == MACH_NOTIFY_DEAD_NAME) { mach_msg_destroy(&msg.header); return -3; }
   const size_t size = msg.header.msgh_size;
