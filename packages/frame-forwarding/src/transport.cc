@@ -125,13 +125,14 @@ static_assert(offsetof(MachMessage, text) % 4 == 0, "Mach message sizes are mult
 /**
  * Receive one protocol message and decode it into `packet`: 1 data, 0 timeout, -1 failure, -2 a message of another
  * shape, one larger than `msg`, or one carrying a port right the protocol never sends (destroyed), -3 the watched
- * peer's dead-name notice. Releasing a notification request's send-once right posts a notice that is -2.
+ * peer's dead-name notice, -4 a dead-name notice for a port `watched` no longer names (released, ignored). Releasing a
+ * notification request's send-once right posts a notice that is -2.
  *
  * Only a send right may arrive. Our descriptors carry the connection port and the IOSurface as send rights, and no
  * message sends a receive or send-once right, or a reply right in its header; such a right would outlive its message,
  * because the success path only deallocates a send right.
  */
-int receive_mach(mach_port_t port, uint32_t timeout, MachMessage& msg, uint32_t& pid, Packet& packet) {
+int receive_mach(mach_port_t port, mach_port_t watched, uint32_t timeout, MachMessage& msg, uint32_t& pid, Packet& packet) {
   std::memset(&msg.header, 0, sizeof(msg.header));
   auto result = mach_msg(&msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
       MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) | MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
@@ -140,7 +141,21 @@ int receive_mach(mach_port_t port, uint32_t timeout, MachMessage& msg, uint32_t&
   // Without MACH_RCV_LARGE the kernel has already destroyed the oversized message; the port keeps working.
   if (result == MACH_RCV_TOO_LARGE) return -2;
   if (result != KERN_SUCCESS) return -1;
-  if (msg.header.msgh_id == MACH_NOTIFY_DEAD_NAME) { mach_msg_destroy(&msg.header); return -3; }
+  if (msg.header.msgh_id == MACH_NOTIFY_DEAD_NAME) {
+    // Every notice carries one dead-name reference that its receiver owns, and the notice names that dead name in a
+    // bare field, so destroying the message releases no reference at all.
+    if ((msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+        msg.header.msgh_size < sizeof(mach_dead_name_notification_t) - sizeof(mach_msg_format_0_trailer_t)) {
+      mach_msg_destroy(&msg.header); return -2;
+    }
+    const auto name = reinterpret_cast<const mach_dead_name_notification_t*>(&msg)->not_port;
+    // A notice for a port this connection replaced keeps its entry alive until this reference is released, and a
+    // forged one names no right at all; only a dead name here is the notice's own reference.
+    mach_port_type_t type = 0;
+    if (name && mach_port_type(mach_task_self(), name, &type) == KERN_SUCCESS && (type & MACH_PORT_TYPE_DEAD_NAME))
+      mach_port_deallocate(mach_task_self(), name);
+    return name == watched ? -3 : -4;
+  }
   const size_t size = msg.header.msgh_size;
   if (size < offsetof(MachMessage, wire) || size > offsetof(MachMessage, trailer) || !(msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
       msg.body.msgh_descriptor_count != 1 || msg.port.type != MACH_MSG_PORT_DESCRIPTOR ||
@@ -239,8 +254,8 @@ class MachChannel final : public Channel {
   int receive_packet(Received& out, uint32_t timeout) override {
     if (stopped_) return -1;
     MachMessage msg; uint32_t pid = 0;
-    const auto result = receive_mach(local_, timeout, msg, pid, out.packet);
-    if (result == 0 || result == -2) return stopped_ ? -1 : 0;
+    const auto result = receive_mach(local_, remote_, timeout, msg, pid, out.packet);
+    if (result == 0 || result == -2 || result == -4) return stopped_ ? -1 : 0;
     if (result < 0) return -1;
     out.pid = pid;
     if (pid != source_pid_) { mach_msg_destroy(&msg.header); return -1; }
@@ -274,7 +289,7 @@ class MachListener final : public Listener {
     if (stopped_) return -1;
     MachMessage msg; uint32_t pid = 0;
     candidate.hello = Received{};
-    const auto result = receive_mach(port_, timeout, msg, pid, candidate.hello.packet);
+    const auto result = receive_mach(port_, MACH_PORT_NULL, timeout, msg, pid, candidate.hello.packet);
     if (result == 0 || result <= -2) return stopped_ ? -1 : 0;
     if (result < 0) return -1;
     if (candidate.hello.packet.kind != hello || !msg.port.name || msg.port.disposition != MACH_MSG_TYPE_PORT_SEND) { mach_msg_destroy(&msg.header); return 0; }
