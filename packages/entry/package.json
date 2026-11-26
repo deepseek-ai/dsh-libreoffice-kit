@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/libreoffice-kit",
   "description": "Convert, recalculate, and render Office documents with prebuilt LibreOffice",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "publishConfig": {
     "access": "public"
   },
@@ -125,7 +125,8 @@
   "optionalDependencies": {
     "@deepseek-ai/libreoffice-kit-darwin-arm64": "workspace:*",
     "@deepseek-ai/libreoffice-kit-darwin-x64": "workspace:*",
-    "@deepseek-ai/libreoffice-kit-wasm": "workspace:*",
+    "@deepseek-ai/libreoffice-kit-linux-arm64-glibc": "workspace:*",
+    "@deepseek-ai/libreoffice-kit-linux-x64-glibc": "workspace:*",
     "@deepseek-ai/libreoffice-kit-win32-arm64": "workspace:*",
     "@deepseek-ai/libreoffice-kit-win32-x64": "workspace:*",
     "koffi": "3.1.1"

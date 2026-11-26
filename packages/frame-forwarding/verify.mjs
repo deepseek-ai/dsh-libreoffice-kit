@@ -60,7 +60,7 @@ export async function verifyFrameForwardingPackage(directory, target) {
   const root = join(directory, 'prebuilds', name);
   const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
   const sdk = JSON.parse(await readFile(join(directory, 'sdk.json'), 'utf8'));
-  if (typeof sdk.version !== 'string' || !sdk.version || sdk.protocolVersion !== 1
+  if (typeof sdk.version !== 'string' || !sdk.version || sdk.protocolVersion !== 2
     || !sameCapabilities(sdk.capabilities) || !sameCapabilities(manifest.capabilities)
     || JSON.stringify(sdk.platforms) !== JSON.stringify(targets)
     || JSON.stringify(sdk.buildSources) !== JSON.stringify(buildSources)

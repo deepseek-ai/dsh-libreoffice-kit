@@ -7,11 +7,11 @@ import { npmEnvironment, pnpm, run } from './pack-utils.mjs';
 import { assert, sha256, verifyEnginePackage } from './verify-artifacts.mjs';
 import { auditMacOS } from './audit-macos.mjs';
 import { verifyKitPackage } from './verify-kit.mjs';
-import { hostTarget, isMain, kitDirectory, readJson, root, supportsNativePreview, tarballName } from './platform-matrix.mjs';
+import { hostTarget, isMain, kitDirectory, readJson, supportsNativePreview, root, tarballName, wasmName } from './platform-matrix.mjs';
 import { materializeEngineArchive } from './engine-archive.mjs';
 import { assertRenderingEvidence } from './rendering-evidence.mjs';
 import { installOffline } from './install-offline.mjs';
-import { capabilities as frameForwardingCapabilities } from '../packages/frame-forwarding/scripts/metadata.mjs';
+import { capabilities as frameForwardingCapabilities, targets as frameForwardingTargets } from '../packages/frame-forwarding/scripts/metadata.mjs';
 
 /**
  * Resolve the adapter tarball the rehearsal installs: the candidate directory's
@@ -38,13 +38,14 @@ export function packAdapter(directory, work) {
   return { manifest, file };
 }
 
-/** Qualify every native host's SDK and its engine's supported preview operations. */
+/** Qualify every native host's engine and supported preview operations, and the SDK on its prebuilt platforms. */
 export function verifyPackedInstall(directory, options = {}) {
   const wasmOnly = options.wasmOnly ?? (!options.nativeOnly && process.platform === 'linux');
   const { nativeOnly = !wasmOnly, expectedBackend = wasmOnly ? 'wasm' : 'native', keep } = options;
   assert(!(wasmOnly && nativeOnly), 'wasmOnly and nativeOnly are mutually exclusive');
-  // The WASM package declares `os: ["!darwin", "!win32"]`, so normal installation omits it there.
-  assert(nativeOnly || !['darwin', 'win32'].includes(process.platform), 'WASM does not install on macOS or Windows; qualify it on another host');
+  // The adapter never installs WASM; WASM qualification and fallback rehearsal depend on it explicitly. macOS and
+  // Windows qualify only their native engine because their platform audits inspect the installed native package.
+  assert(nativeOnly || !['darwin', 'win32'].includes(process.platform), 'macOS and Windows qualify only their native engine; qualify WASM on another host');
   if (keep) assert(!existsSync(keep), `Retained installation destination already exists: ${keep}`);
   const release = readJson(join(directory, 'release.json'));
   assert(release.schemaVersion === 1, 'Unsupported release manifest');
@@ -53,6 +54,9 @@ export function verifyPackedInstall(directory, options = {}) {
   const selected = release.packages.filter((record) => [...(nativeOnly ? [] : ['wasm']), ...(wasmOnly ? [] : [platform])].includes(record.platform));
   assert(selected.length === (wasmOnly || nativeOnly ? 1 : 2), 'Release manifest omits an installed engine');
   const nativePreview = !wasmOnly && supportsNativePreview(selected.find(record => record.platform === platform));
+  // The frame-forwarding SDK ships prebuilds only for its own platforms; Linux engines have none.
+  const frameForwardingHost = !wasmOnly && frameForwardingTargets.includes(platform);
+  assert(!options.frameForwardingLifecycle || frameForwardingHost, `The frame-forwarding SDK has no prebuild for ${wasmOnly ? 'WASM' : platform}`);
   for (const record of [...release.packages.filter(record => !record.registry), ...release.dependencies]) {
     assert(sha256(join(directory, record.file)) === record.sha256, `Tarball checksum mismatch: ${record.file}`);
   }
@@ -62,8 +66,13 @@ export function verifyPackedInstall(directory, options = {}) {
     const adapter = packAdapter(directory, work);
     const consumer = join(work, 'consumer');
     const archives = [...installs, ...release.dependencies.map(record => ({ ...record, file: join(directory, record.file) }))];
-    installOffline(consumer, adapter, archives, work);
+    // A consumer that wants WASM names the release's exact WASM archive, the same source its override supplies.
+    const wasm = installs.find(record => record.platform === 'wasm');
+    installOffline(consumer, adapter, archives, work, { direct: nativeOnly ? [] : [wasm] });
     for (const record of selected) verifyEnginePackage(join(consumer, 'node_modules', ...record.name.split('/')));
+    const installedWasm = join(consumer, 'node_modules', ...wasmName.split('/'));
+    if (nativeOnly) assert(!existsSync(installedWasm), 'Default installation must not install the WASM engine');
+    else assert(readJson(join(installedWasm, 'package.json')).version === wasm.version, 'Installed WASM engine differs from the release version');
     if (wasmOnly && platform) {
       const installedNative = join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`);
       if (existsSync(installedNative)) renameSync(installedNative, join(work, 'omitted-native'));
@@ -71,7 +80,7 @@ export function verifyPackedInstall(directory, options = {}) {
     const macOS = !wasmOnly && process.platform === 'darwin' ? auditMacOS(join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`)) : undefined;
     verifyKitPackage(join(consumer, 'node_modules', ...adapter.manifest.name.split('/')), true);
     let frameForwarding;
-    if (!wasmOnly) {
+    if (frameForwardingHost) {
       const sdkConsumer = join(work, 'sdk-consumer');
       installOffline(sdkConsumer, adapter, archives, work, { omitOptional: true });
       assert(!existsSync(join(sdkConsumer, 'node_modules/koffi')), 'SDK-only installation contains Office pipe dependencies');
@@ -84,7 +93,7 @@ export function verifyPackedInstall(directory, options = {}) {
       frameForwarding = JSON.parse(run(process.execPath,
         [join(root, 'packages/frame-forwarding/scripts/verify-installed.mjs'), installedKit, platform],
         { cwd: sdkConsumer, env: sdkEnvironment, timeout: 180_000 }));
-      assert(frameForwarding.version === release.version && frameForwarding.protocolVersion === 1
+      assert(frameForwarding.version === release.version && frameForwarding.protocolVersion === 2
         && JSON.stringify(frameForwarding.capabilities) === JSON.stringify(frameForwardingCapabilities)
         && frameForwarding.sourceCommit === release.source.commit && frameForwarding.target === platform,
       'Installed frame-forwarding identity differs from the candidate');
@@ -132,7 +141,7 @@ export function verifyPackedInstall(directory, options = {}) {
       result.mixedEntryPoints = true;
       result.hiddenAnnotations = true;
     }
-    // Only hosts that install both engines, such as Linux development natives, rehearse the fallback.
+    // Hosts qualifying both engines, which installed WASM explicitly beside the native default, rehearse the fallback.
     if (!wasmOnly && !nativeOnly) {
       const installedNative = join(consumer, 'node_modules', '@deepseek-ai', `libreoffice-kit-${platform}`);
       const omittedNative = join(work, 'omitted-native');

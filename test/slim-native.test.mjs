@@ -211,6 +211,16 @@ test(`${platform} static payload keeps required layouts while dropping editing a
 
 }
 
+for (const platform of ['linux-x64-glibc', 'linux-arm64-glibc']) test(`${platform} static staging drops the unused splash launcher`, t => {
+  const { directory, put } = fixture(t);
+  put('program/program/oosplash', 'launcher');
+  put('program/program/fundamentalrc', 'runtime');
+  assert.deepEqual(pruneNativePayload(directory, platform, 'program/program'), { removed: [], removedBytes: 0 });
+  assert.deepEqual(pruneNativePayload(directory, platform, 'program/program', { staticLibraries: true }),
+    { removed: ['program/program/oosplash'], removedBytes: 8 });
+  assert.equal(readFileSync(join(directory, 'program/program/fundamentalrc'), 'utf8'), 'runtime');
+});
+
 test('symbol cleanup retains dynamic exports, signs macOS files, and checks the resulting signature', t => {
   const { directory, put } = fixture(t);
   const binary = Buffer.alloc(64); binary.writeUInt32LE(0xfeedfacf);

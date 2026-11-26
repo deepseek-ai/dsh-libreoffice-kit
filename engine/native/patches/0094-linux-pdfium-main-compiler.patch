@@ -1,0 +1,23 @@
+Compile PDFium with the main compiler in Linux native builds.
+When GCC is the main compiler, configure adopts any clang on PATH as
+LO_CLANG_CC/LO_CLANG_CXX, and gb_Library_use_clang then builds PDFium with it.
+That clang still uses the main GCC's libstdc++ headers; Ubuntu 22.04's clang 14
+rejects GCC 13's <chrono> (hh_mm_ss consteval). Selecting the compiler from
+whatever clang a host happens to provide also makes the recipe host-dependent.
+Keep Clang for PDFium on macOS and Windows, whose main compilers are Clang.
+
+diff --git a/external/pdfium/Library_pdfium.mk b/external/pdfium/Library_pdfium.mk
+--- a/external/pdfium/Library_pdfium.mk
++++ b/external/pdfium/Library_pdfium.mk
+@@ -13,7 +13,11 @@
+ 
+ $(eval $(call gb_Library_set_warnings_disabled,pdfium))
+ 
++# Linux native engines compile PDFium with the main GCC toolchain. A host Clang
++# found on PATH need not support that toolchain's libstdc++ headers.
++ifneq ($(OS),LINUX)
+ $(eval $(call gb_Library_use_clang,pdfium))
++endif
+ #This currently results in all sorts of compile complaints
+ #$(eval $(call gb_Library_set_precompiled_header,pdfium,external/pdfium/inc/pch/precompiled_pdfium))
+ # The clang-cl provided with at least VS 2019 16.11.28 is known-broken with -std:c++20:

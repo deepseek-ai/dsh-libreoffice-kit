@@ -96,7 +96,7 @@ export class EditorTransport {
       this.emit({ kind: 'presentation', part: c.part as number, ended: c.ended }); return
     }
     if (c.kind === 'ready') {
-      if (c.protocol !== 4 || c.frameForwardingProtocol !== 1 || frame.pixels.length !== 0)
+      if (c.protocol !== 4 || c.frameForwardingProtocol !== 2 || frame.pixels.length !== 0)
         throw new Error('Native editor requires editor protocol 4 and frame-forwarding protocol 1.')
       // Protocol 1 engines built before transferable channels authorize producers by PID, which receivers refuse.
       if (c.frameForwardingTransferable !== true)

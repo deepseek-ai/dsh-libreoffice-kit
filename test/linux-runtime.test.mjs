@@ -133,11 +133,18 @@ test('other platforms do not acquire Debian libraries', () => {
 
 for (const platform of ['linux-arm64-glibc', 'linux-x64-glibc']) test(`static ${platform} validates its closure without restoring NSS`, t => {
   const f = fixture(t, platform);
-  f.needed['libsofficeapp.so'] = ['libstdc++.so.6', 'libgcc_s.so.1'];
+  f.needed['libsofficeapp.so'] = ['libz.so.1', 'libm.so.6'];
   const options = { ...f.options, staticLibraries: true, acquire: () => assert.fail('static Core must not acquire NSS') };
   const before = JSON.stringify(f.prebuild);
   stageLinuxRuntime(f.directory, f.prebuild, options);
   assert.equal(JSON.stringify(f.prebuild), before);
   f.needed['libsofficeapp.so'].push('libnss3.so');
   assert.throws(() => stageLinuxRuntime(f.directory, f.prebuild, options), /Unbundled Linux runtime dependency/);
+});
+
+for (const library of ['libstdc++.so.6', 'libgcc_s.so.1']) test(`static Linux closure rejects a dynamic ${library}`, t => {
+  const f = fixture(t, 'linux-x64-glibc');
+  f.needed['libsofficeapp.so'] = ['libz.so.1', library];
+  const options = { ...f.options, staticLibraries: true, acquire: () => assert.fail('static Core must not acquire NSS') };
+  assert.throws(() => stageLinuxRuntime(f.directory, f.prebuild, options), new RegExp(`Unbundled Linux runtime dependency: .* needs ${library.replace(/[+.]/g, '\\$&')}`));
 });

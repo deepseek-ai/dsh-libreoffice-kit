@@ -11,8 +11,12 @@ const packages = [
   { name: 'libsqlite3-0', component: 'SQLite', files: ['libsqlite3.so.0'] },
 ];
 const receiptPath = 'sources/linux-runtime/receipt.json';
-/** Foundational glibc host libraries allowed by staging and installed loader verification. */
-export const baseLibraries = new Set(['libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0', 'librt.so.1', 'libresolv.so.2', 'libutil.so.1', 'libstdc++.so.6', 'libgcc_s.so.1', 'libz.so.1']);
+/**
+ * Foundational glibc host libraries allowed by staging and installed loader verification.
+ * The GCC C++ runtime is linked statically: a host libstdc++ older than the build
+ * toolchain's would otherwise raise the real floor above the recorded glibc minimum.
+ */
+export const baseLibraries = new Set(['libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0', 'librt.so.1', 'libresolv.so.2', 'libutil.so.1', 'libz.so.1']);
 
 /** Parse one Debian control stanza, including folded checksum lists. */
 export function debianFields(text) {

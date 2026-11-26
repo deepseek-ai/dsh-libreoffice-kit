@@ -4,7 +4,7 @@ import { spawnNative } from './native-process.ts'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { join, resolve } from 'node:path'
-import { prepareNativeFontProfile, prepareNativeInput, nativeEnvironment, withNativeEngine } from './native.ts'
+import { prepareNativeFontProfile, nativeInputArgs, nativeEnvironment, withNativeEngine } from './native.ts'
 import { ConversionError, failureCode } from './errors.ts'
 import { selectedPages, type ImageRenderSpec, type RenderedImage, type RenderImagesResult } from './image-operations.ts'
 import { dataArea, parseCellRange, rangeName, sheetPartInfo, sheetRangeRectangle, type Rectangle, type SheetGeometry } from './sheet-geometry.ts'
@@ -92,10 +92,9 @@ export async function renderImagesWithNative(request: {
   await mkdir(profile, { mode: 0o700 })
   await prepareNativeFontProfile(profile, substitutions)
   return withNativeEngine<RenderImagesResult>(engine, profile, async engine => {
-    const transport = await prepareNativeInput(engine, { bytes: source, format: operation.extension }, profile, signal)
     signal.throwIfAborted()
     const child = spawnNative(engine.executable, ['--operation', 'render-images', '--program-directory', engine.programDirectory,
-      ...transport.args, '--scratch-directory', scratch, '--profile-directory', profile,
+      ...nativeInputArgs(source, operation.extension), '--scratch-directory', scratch, '--profile-directory', profile,
       '--max-output-bytes', String(options.maxOutputBytes), '--max-image-resolution', String(options.maxImageResolution),
       ...fonts.flatMap(path => ['--font-file', path])],
     nativeEnvironment(profile, engine.programDirectory))
@@ -115,7 +114,7 @@ export async function renderImagesWithNative(request: {
     const abort = (): void => { stopped ??= signal.reason; child.kill('SIGKILL') }
     signal.addEventListener('abort', abort, { once: true })
     child.stdin.on('error', error => { stopped ??= error; child.kill('SIGKILL') })
-    if (transport.bytes) child.stdin.write(transport.bytes)
+    child.stdin.write(source)
     const next = async (): Promise<string> => {
       signal.throwIfAborted()
       if (lines.length > 0) return lines.shift()!

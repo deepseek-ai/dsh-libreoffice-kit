@@ -23,21 +23,22 @@ test('pnpm packs exact engine versions for prepared local archives and keeps dev
   }
   assert.equal(packed.dependencies.fflate, manifest.dependencies.fflate);
   assert.deepEqual(manifest, before);
-  assert.equal(kitManifest().optionalDependencies[wasmName], 'workspace:*');
+  assert.equal(kitManifest().optionalDependencies[wasmName], undefined);
   assert.equal(verifyKitMetadata(packed, true), packed);
 });
 
-test('packing rejects stale engine versions and an altered native target set', () => {
-  const wasm = resolvedManifest();
-  wasm.optionalDependencies[wasmName] = '0.0.0';
-  assert.throws(() => packKitManifest(wasm), /declared platform version/);
+test('packing rejects stale engine versions, an altered native target set, and any WASM dependency', () => {
+  for (const field of ['optionalDependencies', 'dependencies']) for (const version of [engineVersion('wasm'), '0.0.0']) {
+    const wasm = resolvedManifest();
+    wasm[field][wasmName] = version;
+    assert.throws(() => packKitManifest(wasm), /WASM engine must not be an adapter dependency/);
+  }
   const native = resolvedManifest();
   native.optionalDependencies[Object.keys(native.optionalDependencies)[0]] = '0.0.0';
   assert.throws(() => packKitManifest(native), /declared platform version/);
   const missing = resolvedManifest();
   delete missing.optionalDependencies[Object.keys(missing.optionalDependencies)[0]];
   assert.throws(() => packKitManifest(missing), /Optional dependency matrix/);
-  assert.equal(verifyKitMetadata(resolvedManifest(), true).optionalDependencies[wasmName], engineVersion('wasm'));
 });
 
 test('the workspace enables the narrow pack hook and unrelated packages retain their dependencies', () => {

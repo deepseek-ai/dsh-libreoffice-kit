@@ -189,10 +189,10 @@ function unpublishedFixture(retained = {}) {
   return { source, read, names };
 }
 
-test('candidate preflight checks all six source-pinned package versions', () => {
+test('candidate preflight checks all eight source-pinned package versions', () => {
   const f = unpublishedFixture();
   requireUnpublishedSource(f.source, manifest => { f.names.push(manifest.name); return { kind: 'absent' }; }, f.read);
-  assert.deepEqual(f.names, ['@deepseek-ai/libreoffice-kit', ...['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm'].map(platform => `@deepseek-ai/libreoffice-kit-${platform}`)]);
+  assert.deepEqual(f.names, ['@deepseek-ai/libreoffice-kit', ...['darwin-arm64', 'darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'win32-arm64', 'win32-x64', 'wasm'].map(platform => `@deepseek-ai/libreoffice-kit-${platform}`)]);
 });
 
 test('retained engine pins must exist while the adapter and new engine versions must be unpublished', () => {
@@ -216,7 +216,7 @@ test('occupied versions, uncertain registry responses and invalid source metadat
   ]) assert.throws(() => requireUnpublishedSource(f.source, () => assert.fail('No registry query for invalid metadata'), read));
 });
 
-test('standalone unpublished preflight reaches all six registry checks without an import-cycle deadlock', t => {
+test('standalone unpublished preflight reaches all eight registry checks without an import-cycle deadlock', t => {
   const f = fixture();
   const directory = mkdtempSync(join(tmpdir(), 'kit-preflight-cli-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -228,7 +228,7 @@ test('standalone unpublished preflight reaches all six registry checks without a
     const endpoint = `repos/${sourceRepository}/${path}`;
     return [endpoint, f.read(['api', endpoint]).stdout];
   }));
-  for (const platform of ['entry', 'darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm']) {
+  for (const platform of ['entry', 'darwin-arm64', 'darwin-x64', 'linux-arm64-glibc', 'linux-x64-glibc', 'win32-arm64', 'win32-x64', 'wasm']) {
     const manifest = { name: `@deepseek-ai/libreoffice-kit${platform === 'entry' ? '' : `-${platform}`}`, version: f.source.version };
     responses[`repos/${sourceRepository}/contents/packages/${platform}/package.json?ref=${f.source.commit}`]
       = JSON.stringify({ encoding: 'base64', content: Buffer.from(JSON.stringify(manifest)).toString('base64') });
@@ -259,5 +259,5 @@ syncBuiltinESMExports();
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), f.source);
   const inspected = readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)[1]);
-  assert.equal(new Set(inspected).size, 6);
+  assert.equal(new Set(inspected).size, 8);
 });

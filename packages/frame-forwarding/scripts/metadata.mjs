@@ -38,14 +38,14 @@ export function hashFile(file) {
 export function updateSdkMetadata(root = sdkRoot) {
   const kitFile = existsSync(join(root, '../package.json')) ? join(root, '../package.json') : join(root, '../entry/package.json');
   const kit = JSON.parse(readFileSync(kitFile, 'utf8'));
-  const sdk = { version: kit.version, protocolVersion: 1, capabilities, header: 'include/dsh_frame_forwarding.h',
+  const sdk = { version: kit.version, protocolVersion: 2, capabilities, header: 'include/dsh_frame_forwarding.h',
     sources: ['src/transport.cc', 'src/producer.cc'], cxxStandard: 17, platforms: targets,
     staticLibraries: Object.fromEntries(targets.map(target => [target,
       `prebuilds/${target}/${target.startsWith('win32-') ? 'dsh_frame_forwarding_sdk.lib' : 'libdsh_frame_forwarding_sdk.a'}`])),
     buildSources };
   writeFileSync(join(root, 'sdk.json'), JSON.stringify(sdk, null, 2) + '\n');
   writeFileSync(join(root, 'receipt.json'), JSON.stringify({ package: '@deepseek-ai/libreoffice-kit',
-    version: kit.version, protocolVersion: 1, capabilities,
+    version: kit.version, protocolVersion: 2, capabilities,
     files: Object.fromEntries(['LICENSE', ...webgpuSources].map(file => [file, hashFile(join(root, file))])) }, null, 2) + '\n');
   return sdk;
 }

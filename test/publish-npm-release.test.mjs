@@ -22,7 +22,7 @@ function fixture(t, changeManifest = manifest => manifest, engineVersions = {}, 
   const directory = mkdtempSync(join(tmpdir(), 'kit-npm-publisher-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
   const destination = join(directory, 'npm');
-  const adapterManifest = changeAdapter({ ...kitManifest(), optionalDependencies: { ...Object.fromEntries(releaseTargets([]).map(platform => [`${enginePrefix}-${platform}`, engineVersions[platform] ?? engineVersion(platform)])), koffi: '3.1.1' } });
+  const adapterManifest = changeAdapter({ ...kitManifest(), optionalDependencies: { ...Object.fromEntries(releaseTargets([]).filter(platform => platform !== 'wasm').map(platform => [`${enginePrefix}-${platform}`, engineVersions[platform] ?? engineVersion(platform)])), koffi: '3.1.1' } });
   const version = adapterManifest.version;
   const env = { GITHUB_REF: `refs/tags/${releaseTag(version)}`, GITHUB_SHA: '1'.repeat(40) };
   const platforms = releaseTargets([]);
@@ -46,7 +46,7 @@ function fixture(t, changeManifest = manifest => manifest, engineVersions = {}, 
   const adapter = { sha256: sha256(join(directory, adapterFile)) };
   save('verification.json', { source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, platforms: platforms.map(platform => ({
     platform, source, sourceCommit: env.GITHUB_SHA, releaseManifestSha256, nativeInstalled: platform !== 'wasm', wasmInstalled: platform === 'wasm', passed: true,
-    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, hiddenAnnotations: true, adapter, frameForwarding: { version, protocolVersion: 1, capabilities: ['transferable-tx', 'producer-local-handles'], sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
+    [platform === 'wasm' ? 'wasm' : 'native']: { installScripts: true, compilerFreeInstall: true, optionalDependenciesPreserved: true, backgroundPreview: true, hiddenAnnotations: true, adapter, frameForwarding: { version, protocolVersion: 2, capabilities: ['transferable-tx', 'producer-local-handles'], sourceCommit: env.GITHUB_SHA, target: platform, sha256: '4'.repeat(64), lifecycle: true, typescriptConsumer: true, officeEnginesInstalled: 0 }, embeddedGraphics: { pdfInEmf: true },
       rendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       cliRendering: renderingEvidenceFixture(platform === 'wasm' ? 'wasm' : 'native'),
       formats: Object.fromEntries(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].map(format => [format, { backend: platform === 'wasm' ? 'wasm' : 'native', pdfBytes: 200 }])) },
@@ -60,6 +60,8 @@ test('npm validation binds every prepared archive to the candidate and keeps eng
   const { directory, destination, env, publication, release } = fixture(t);
   const validated = await validateNpmPublication(directory, destination, env);
   assert.deepEqual(validated.packages.map(record => record.name), publication.packages.map(record => record.name));
+  assert.deepEqual(validated.packages.slice(0, -1).map(record => record.name).filter(name => name.includes('-linux-')).sort(),
+    [`${enginePrefix}-linux-arm64-glibc`, `${enginePrefix}-linux-x64-glibc`]);
   assert.equal(validated.packages.at(-1).name, kitManifest().name);
   assert.equal(validated.packages.at(-1).engineInstall, undefined);
   assert.deepEqual(validated.packages[0].engineInstall, { bytes: release.packages[0].install.bytes, sha256: release.packages[0].install.sha256 });
@@ -235,8 +237,9 @@ test('preview releases skip identical published macOS packages and publish the r
     writes.push(args[1]);
     return publishSuccess(args, publication);
   } });
-  assert.deepEqual(writes, ['/temporary/win32-arm64.tgz', '/temporary/win32-x64.tgz', '/temporary/wasm.tgz', '/temporary/entry.tgz']);
-  assert.equal(result.published, 4);
+  const remaining = releaseTargets([]).filter(platform => !platform.startsWith('darwin-'));
+  assert.deepEqual(writes, [...remaining.map(platform => `/temporary/${platform}.tgz`), '/temporary/entry.tgz']);
+  assert.equal(result.published, remaining.length + 1);
   assert.equal(result.skippedPublished, 2);
 });
 
@@ -251,7 +254,7 @@ test('already published WASM is retained while new native engines and the adapte
     return publishSuccess(args, publication);
   } });
   assert.deepEqual(writes, [...releaseTargets([]).filter(platform => platform !== 'wasm').map(platform => `/temporary/${platform}.tgz`), '/temporary/entry.tgz']);
-  assert.equal(result.published, 5);
+  assert.equal(result.published, releaseTargets([]).length);
   assert.equal(result.skippedPublished, 1);
 });
 
@@ -523,10 +526,11 @@ test('retained npm engines qualify offline without a release attachment or anoth
   assert.equal(createHash('sha256').update(retainedInstallTar(directory, record)).digest('hex'), record.install.sha256);
   const destination = join(directory, 'retained-publication');
   const publication = prepareNpmRelease(directory, destination, env);
-  assert.equal(publication.packages.length, 5);
+  // Every attached native engine and the adapter; the retained WASM engine stays a registry reference.
+  assert.equal(publication.packages.length, releaseTargets([]).length);
   assert.ok(publication.packages.every(item => item.name !== record.name));
   assert.equal(publication.retained[0].name, record.name);
-  assert.equal((await validateNpmPublication(directory, destination, env)).packages.length, 5);
+  assert.equal((await validateNpmPublication(directory, destination, env)).packages.length, releaseTargets([]).length);
   assert.ok(publicationAssets(release).every(file => typeof file === 'string' && !file.includes('wasm')));
   writePublicationIndex(directory, release, release.source.repository);
   assert.ok(!readFileSync(join(directory, 'SHA256SUMS'), 'utf8').includes('wasm'));

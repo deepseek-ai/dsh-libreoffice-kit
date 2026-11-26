@@ -1,0 +1,29 @@
+Link the frame-forwarding transport only on macOS and Windows.
+0075 adds the SDK transport and producer to every static build, but the SDK has
+IOSurface and D3D11 transports only, so Linux fails on windows.h. The editor still
+references the producer C API, so other static native builds link the repository's
+frame-forwarding-unavailable implementation: connecting reports that the platform
+has no shared-texture transport, and raster replies over stdio are unchanged.
+
+diff --git a/desktop/Library_sofficeapp.mk b/desktop/Library_sofficeapp.mk
+--- a/desktop/Library_sofficeapp.mk
++++ b/desktop/Library_sofficeapp.mk
+@@ -164,10 +164,18 @@
+ # vim: set ts=4 sw=4 et:
+ 
+ ifeq ($(DISABLE_DYNLOADING),TRUE)
++ifneq ($(filter MACOSX WNT,$(OS)),)
+ $(eval $(call gb_Library_add_exception_objects,sofficeapp,\
+     desktop/source/lib/dsh_frame_forwarding_transport \
+     desktop/source/lib/dsh_frame_forwarding_producer \
+ ))
++else
++# The frame-forwarding SDK has transports only for macOS and Windows; other
++# native engines are raster-only and reject shared output at connection.
++$(eval $(call gb_Library_add_exception_objects,sofficeapp,\
++    desktop/source/lib/dsh_frame_forwarding_unavailable \
++))
++endif
+ ifeq ($(OS),MACOSX)
+ $(eval $(call gb_Library_use_system_darwin_frameworks,sofficeapp,IOSurface CoreFoundation))
+ $(eval $(call gb_Library_add_libs,sofficeapp,-lbsm))

@@ -1,0 +1,23 @@
+Repeat extern on svidl's weak static-build type definitions.
+Static non-Windows builds emit each SfxType as an extern declaration followed by
+a __attribute__((__weak__)) constinit const definition. The definition inherits
+external linkage from the earlier declaration, which Clang accepts, but GCC checks
+the weak attribute before merging the declarations and rejects it ("weak
+declaration must be public"). Upstream only builds static Linux with Clang
+(OSS-Fuzz). Writing extern on the definition gives the same linkage on every
+compiler.
+
+diff --git a/idl/source/objects/types.cxx b/idl/source/objects/types.cxx
+--- a/idl/source/objects/types.cxx
++++ b/idl/source/objects/types.cxx
+@@ -250,7 +250,9 @@
+     // write the implementation part
+     rOutStm.WriteOString( "#ifdef SFX_TYPEMAP" ) << endl;
+     rOutStm.WriteOString( "#if !defined(_WIN32) && (defined(DISABLE_DYNLOADING) && (defined(ANDROID) || defined(IOS) || defined(__EMSCRIPTEN__) || defined(LINUX) || defined(MACOSX)))" ) << endl;
+-    rOutStm.WriteOString( "__attribute__((__weak__))" ) << endl;
++    // The definition repeats extern: GCC checks that a weak declaration is public
++    // before merging it with the extern declaration written above.
++    rOutStm.WriteOString( "__attribute__((__weak__)) extern" ) << endl;
+     rOutStm.WriteOString( "#elif defined(_WIN32) && defined(DISABLE_DYNLOADING)" ) << endl;
+     rOutStm.WriteOString( "__declspec(selectany)" ) << endl;
+     rOutStm.WriteOString( "#endif" ) << endl;

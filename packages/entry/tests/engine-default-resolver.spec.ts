@@ -15,7 +15,7 @@ vi.mock('node:module', async original => {
   }
 })
 
-const { resolveEngine } = await import('../src/engine.ts')
+const { ENGINE_VERSIONS, resolveEngine } = await import('../src/engine.ts')
 const darwin = { platform: 'darwin', arch: 'arm64' } as const
 const NATIVE = '@deepseek-ai/libreoffice-kit-darwin-arm64'
 const sentinel = new Error('wasm sentinel')
@@ -39,5 +39,18 @@ it('rejects a MODULE_NOT_FOUND that names another module instead of selecting WA
   probe.resolve = () => { throw failure }
   try {
     await expect(resolveEngine(undefined, () => false, darwin)).rejects.toBe(failure)
+  } finally { probe.resolve = undefined }
+})
+
+it('reports an absent WASM package only when Node resolution names its package.json', async () => {
+  const absent = notFound("Cannot find module '@deepseek-ai/libreoffice-kit-wasm/package.json'")
+  const unrelated = notFound("Cannot find module 'unrelated'")
+  const nativeAbsent = (wasm: Error) => (id: string): never => { throw id.includes('-wasm/') ? wasm : notFound(`Cannot find module '${NATIVE}/package.json'`) }
+  try {
+    probe.resolve = nativeAbsent(absent)
+    await expect(resolveEngine(undefined, () => false, darwin)).rejects.toMatchObject({
+      message: expect.stringContaining(`npm install @deepseek-ai/libreoffice-kit-wasm@${ENGINE_VERSIONS.wasm}`), cause: absent })
+    probe.resolve = nativeAbsent(unrelated)
+    await expect(resolveEngine(undefined, () => false, darwin)).rejects.toBe(unrelated)
   } finally { probe.resolve = undefined }
 })

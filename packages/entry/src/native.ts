@@ -28,26 +28,45 @@ function fontSearchName(value: string): string {
   return LOCALIZED_FONT_SEARCH_NAMES.get(name) ?? name
 }
 
+function xmlText(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')
+}
+
 /**
- * Write missing-family choices into the private profile's VCL substitution table.
+ * Fontconfig rules for helpers that resolve fonts through Fontconfig. On Linux, VCL asks Fontconfig's pre-match
+ * substitution before its own substitution table, so each missing document family accepts its selected substitute
+ * with the requested family's binding; a closer language match therefore cannot replace it. The rules declare no
+ * font directories: the helper registers the imported files, which keeps host fonts excluded.
+ */
+function nativeFontConfig(substitutions: readonly FontSubstitution[]): string {
+  const aliases = substitutions.map(({ family, substitute }) =>
+    `<alias binding="same"><family>${xmlText(family)}</family><accept><family>${xmlText(substitute)}</family></accept></alias>`)
+  return `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>${aliases.join('')}</fontconfig>\n`
+}
+
+/**
+ * Write missing-family choices into the private profile's VCL substitution table, and on Linux into the profile's
+ * Fontconfig rules, which the helper selects in place of the host configuration.
  * Installed originals and metric-compatible fonts are resolved before this table by LibreOffice.
  * @param profile - Existing, conversion-owned profile directory.
  * @param substitutions - Missing document families and the selected installed family.
- * @returns Resolves after the exclusive profile file is written; empty choices still disable the interactive CSV warning.
+ * @param platform - Host operating system.
+ * @returns Resolves after the exclusive profile files are written; empty choices still disable the interactive CSV warning.
  */
-export async function prepareNativeFontProfile(profile: string, substitutions: readonly FontSubstitution[]): Promise<void> {
+export async function prepareNativeFontProfile(profile: string, substitutions: readonly FontSubstitution[],
+  platform: string = process.platform): Promise<void> {
   const families = new Map<string, string>(substitutions.map(({ family, substitute }) => [fontSearchName(family), substitute] as const))
   for (const [family, substitute] of [...families]) {
     for (let alias = METRIC_SEARCH_NAMES.get(family); alias; alias = METRIC_SEARCH_NAMES.get(alias)) {
       if (!families.has(alias)) families.set(alias, substitute)
     }
   }
-  const escape = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')
-  const nodes = [...families].map(([family, substitute]) => `<node oor:name="${escape(family)}" oor:op="replace"><prop oor:name="SubstFonts" oor:op="fuse"><value>${escape(substitute)}</value></prop></node>`).join('')
+  const nodes = [...families].map(([family, substitute]) => `<node oor:name="${xmlText(family)}" oor:op="replace"><prop oor:name="SubstFonts" oor:op="fuse"><value>${xmlText(substitute)}</value></prop></node>`).join('')
   const xml = profileXml(nodes)
   const user = join(profile, 'user')
   await mkdir(user, { mode: 0o700 })
   await writeFile(join(user, 'registrymodifications.xcu'), xml, { flag: 'wx', mode: 0o600 })
+  if (platform === 'linux') await writeFile(join(profile, 'fonts.conf'), nativeFontConfig(substitutions), { flag: 'wx', mode: 0o600 })
 }
 
 /**
@@ -105,30 +124,16 @@ export async function withNativeEngine<T>(engine: NativeEngine, profile: string,
   try { return await run(prepared.engine) } finally { await prepared.release() }
 }
 
-/**
- * Prepare the document transport accepted by the pinned helper.
- * @param engine - Resolved helper and input protocol.
- * @param input - Owned document bytes and validated format.
- * @param profile - Private directory retained until the helper exits and removed by the operation owner.
- * @param signal - Cancellation of input preparation.
- * @returns Helper arguments and an optional binary stdin prefix.
- */
-export async function prepareNativeInput(engine: NativeEngine, input: { bytes: Uint8Array; format: string }, profile: string,
-  signal: AbortSignal): Promise<{ args: string[]; bytes?: Uint8Array }> {
-  signal.throwIfAborted()
-  if (engine.legacyInputPath) {
-    const path = join(profile, `source.${input.format}`)
-    await writeFile(path, input.bytes, { flag: 'wx', mode: 0o600, signal })
-    return { args: ['--input-path', path] }
-  }
-  return { args: ['--input-bytes', String(input.bytes.byteLength), '--input-format', input.format], bytes: input.bytes }
+/** The native helper reads the declared byte count from stdin before any operation frames. */
+export function nativeInputArgs(bytes: Uint8Array, format: string): string[] {
+  return ['--input-bytes', String(bytes.byteLength), '--input-format', format]
 }
 
 /**
  * Run one native conversion and await bounded result transport.
  * @param engine - Resolved native engine installation.
  * @param options - Validated conversion limits.
- * @param input - Owned source bytes and format; older pinned helpers receive a private input file.
+ * @param input - Owned source bytes and format.
  * @param output - Private PDF path inside the conversion scratch directory.
  * @param profile - Conversion-owned profile directory.
  * @param fonts - Installed font files the helper may load.
@@ -146,9 +151,7 @@ export async function runNative(engine: NativeEngine, options: ResolvedOptions, 
   return withNativeEngine(engine, profile, async engine => {
     signal.throwIfAborted()
     const env = nativeEnvironment(profile, engine.programDirectory)
-    const transport = await prepareNativeInput(engine, input, profile, signal)
-    signal.throwIfAborted()
-    const child = spawnNative(engine.executable, ['--program-directory', engine.programDirectory, ...transport.args,
+    const child = spawnNative(engine.executable, ['--program-directory', engine.programDirectory, ...nativeInputArgs(input.bytes, input.format),
       '--output-path', output, '--profile-directory', profile, '--max-output-bytes', String(options.maxOutputBytes),
       '--max-image-resolution', String(options.maxImageResolution), '--format', operation.format, '--recalculate', String(operation.recalculate),
       ...(operation.sheet === undefined ? [] : ['--sheet', operation.sheet]), ...fonts.flatMap(path => ['--font-file', path])],
@@ -166,7 +169,7 @@ export async function runNative(engine: NativeEngine, options: ResolvedOptions, 
     })
     child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-65_536) })
     child.stdin.on('error', error => { failure ??= error; child.kill('SIGKILL') })
-    child.stdin.end(transport.bytes)
+    child.stdin.end(input.bytes)
     try {
       const code = await new Promise<number | null>((resolve, reject) => {
         child.once('error', (error) => { failure ??= error })

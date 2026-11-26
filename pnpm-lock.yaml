@@ -69,9 +69,12 @@ importers:
       '@deepseek-ai/libreoffice-kit-darwin-x64':
         specifier: workspace:*
         version: link:../darwin-x64
-      '@deepseek-ai/libreoffice-kit-wasm':
+      '@deepseek-ai/libreoffice-kit-linux-arm64-glibc':
         specifier: workspace:*
-        version: link:../wasm
+        version: link:../linux-arm64-glibc
+      '@deepseek-ai/libreoffice-kit-linux-x64-glibc':
+        specifier: workspace:*
+        version: link:../linux-x64-glibc
       '@deepseek-ai/libreoffice-kit-win32-arm64':
         specifier: workspace:*
         version: link:../win32-arm64

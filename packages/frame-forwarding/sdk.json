@@ -1,6 +1,6 @@
 {
-  "version": "0.2.3",
-  "protocolVersion": 1,
+  "version": "0.2.4",
+  "protocolVersion": 2,
   "capabilities": [
     "transferable-tx",
     "producer-local-handles"

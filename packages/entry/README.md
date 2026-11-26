@@ -8,17 +8,25 @@ The conversion and native preview entry points can run together in one process, 
 
 Binary `.doc`, `.xls`, and `.ppt` inputs must be OLE compound documents, such as Office 97–2003 files. Renamed RTF/HTML and `.wps` inputs are unsupported. `missingFonts` is empty for binary inputs because their font tables are interpreted by LibreOffice rather than the OOXML inspector.
 
-The Node API version is independent of its platform engine versions. The 0.2.3 candidate selects 0.2.3 macOS and Windows ARM64/x64 engines and a rebuilt portable 0.2.3 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion. Missing native packages select WASM; malformed installed packages reject.
+The Node API version is independent of its platform engine versions. The 0.2.4 candidate selects 0.2.4 macOS and Windows ARM64/x64 engines, new 0.2.4 Linux glibc engines for ARM64 and x64, and a rebuilt portable 0.2.4 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion; Linux engines convert and render only. Without a usable native engine the adapter selects a manually installed WASM engine; malformed installed packages reject.
 
 ## Installation and usage
 
-Use Node.js 22.19.0 or newer. This command applies after 0.2.3 is published; unpublished candidates must be built and qualified from source first:
+Use Node.js 22.19.0 or newer. This command applies after 0.2.4 is published; unpublished candidates must be built and qualified from source first:
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.3
+npm install @deepseek-ai/libreoffice-kit@0.2.4
 ```
 
-npm installs the matching native engine on macOS and Windows and the shared WASM engine on other hosts. The adapter prefers a compatible installed native engine, then selects WASM when it is installed and no native package supports the host or the optional native package is absent. To use WASM on macOS or Windows anyway, add `@deepseek-ai/libreoffice-kit-wasm` as a direct dependency; npm requires `--force` for that install, and pnpm `supportedArchitectures` cannot select it because it honors the exclusion. A corrupt installed package rejects with `unavailable`. Conversion failures never switch engines.
+A normal installation downloads at most one engine: the matching native engine on macOS and Windows (ARM64/x64) and on glibc Linux (ARM64/x64), and nothing on other hosts. The WASM engine is never installed automatically. Hosts without a usable native engine — musl Linux, Linux ARM32, FreeBSD, Windows ia32, a host whose glibc is below the native minimum, or an installation that omitted the native package — need it as a direct dependency with exactly the `ENGINE_VERSIONS.wasm` version. It installs on any host, including macOS and Windows, without `--force`:
+
+```sh
+npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4
+```
+
+The adapter prefers a compatible installed native engine and otherwise selects the installed WASM engine. Without either, creation rejects with `unavailable`; its cause states why no native engine was usable and gives the install command above. A corrupt installed package rejects with `unavailable`. Conversion failures never switch engines.
+
+Both Linux engines are built in manylinux_2_28 (glibc 2.28) with a statically linked C++ runtime; the host needs only glibc 2.28 or newer and zlib. They convert and render with raster only; `discoverRuntime().nativePreview` is false and `openDocument()` rejects. Neither Skia GPU backend nor shared-texture output is available. Linux ARM64 support is preliminary. The [previous CI build](https://github.com/deepseek-harness/libreoffice-kit/actions/runs/45762201299) compiled successfully but crashed on ordinary documents. The engine must be rebuilt with the UNO instruction-cache fix and qualified for conversion and rendering on ARM64 before release.
 
 ```js
 import { createConverter } from '@deepseek-ai/libreoffice-kit';
@@ -35,7 +43,7 @@ try {
 }
 ```
 
-Native and WASM engines are platform-filtered optional dependencies. Application builders must verify the required engine is installed: native on macOS/Windows, WASM on Linux. A missing required engine rejects `createConverter()` with `unavailable`.
+Native engines are platform-filtered optional dependencies; WASM is an explicit consumer dependency. Application builders must verify the required engine is installed: native on macOS/Windows and glibc Linux on x64/ARM64, WASM on every other host they support. A missing required engine rejects `createConverter()` with `unavailable`.
 
 Each converter serializes renders. A render creates a separate native process or Node worker and private profile, so fonts, document state, and failures do not leak into later renders. The deadline begins after acquiring its conversion slot. An `AbortSignal` cancels queued or active work; cancellation and `dispose()` await process or worker exit and scratch cleanup. Disposed converters reject further work.
 
@@ -82,9 +90,9 @@ Native document loading sends owned bytes over the helper's stdin into a seekabl
 
 When migrating from 0.1.3 to the 0.2.0 preview, update the Node adapter and its exact platform engines together; engines from 0.1.3 cannot serve the new editor startup options. Existing conversion calls keep their behavior, while editor calls that need the previous CPU path must set `renderBackend: "raster"`; omission now selects `"auto"`. Opt into `graphite` when opening a desktop document and retain the same shared receiver attachment, input ordering and release responsibilities. Changing backends requires a new process: export the current in-memory snapshot, open its replacement with `renderBackend: "raster"` before closing the old editor, and restore the view in the owner. The snapshot preserves document content, not the old undo/redo stack or running slideshow state. If export or replacement initialization fails, retain the old editor and its unsaved document.
 
-Devices without a usable Graphite backend reject initialization; Linux development native engines support raster only. Borrowed WebGPU objects remain in the native document process; no device is passed through Node or a browser. Dawn manages GPU submission and completion, while the native SDK manages shared access across processes, frame credits, and consumer release. Submitting a WebGPU queue alone does not mean a display consumer has finished using an image.
+Devices without a usable Graphite backend reject initialization; the Linux native engine supports raster only, and requesting shared output from it fails at connection with a `frame-forwarding-unavailable` error while raster pixel replies over stdio work normally. Borrowed WebGPU objects remain in the native document process; no device is passed through Node or a browser. Dawn manages GPU submission and completion, while the native SDK manages shared access across processes, frame credits, and consumer release. Submitting a WebGPU queue alone does not mean a display consumer has finished using an image.
 
-Opening requires editor protocol 4 and frame-forwarding protocol 1 from the installed engine. A missing or incompatible protocol rejects initialization without selecting another engine.
+Opening requires editor protocol 4 and frame-forwarding protocol 2 from the installed engine. A missing or incompatible protocol rejects initialization without selecting another engine.
 
 `getSelection()` returns plain text or HTML for the active selection. Native JSON replies use `maxOutputBytes` with a 1 MiB minimum; a reply exceeding that budget rejects the operation while keeping the document open. Escape cancels selection even with modifiers and does not open native command popups.
 
@@ -112,7 +120,7 @@ By default the adapter locates engine packages with Node module resolution from 
 
 - `name` is the platform package (`@deepseek-ai/libreoffice-kit-<target>`) when the host has a native target, then `@deepseek-ai/libreoffice-kit-wasm` if WASM is selected.
 - Return the absolute path of that package's `package.json` synchronously. A relative path, a missing path, a path that is not a file, or a non-string result is an error; it never falls back to WASM.
-- To report that the native package is absent, throw an error whose `code` is `MODULE_NOT_FOUND`, as `require.resolve` does. WASM is then selected through the same resolver. Any other thrown value is an error.
+- To report that the native package is absent, throw an error whose `code` is `MODULE_NOT_FOUND`, as `require.resolve` does. WASM is then selected through the same resolver. The same code for the WASM package reports that WASM is not installed; the adapter then rejects with an error naming the exact WASM install command, with the resolver's error as its `cause`. Any other thrown value is an error.
 - The resolver alone decides whether its packages exist: the adapter does not probe its own installation for a package the resolver reports missing. Throw a different error to report a present but incomplete package.
 - Converters, factories, and `discoverRuntime()` reject these errors as `ConversionError` with code `unavailable` and the original error as `cause`. `openDocument()` rejects with the original error, as it does for its other engine errors.
 
@@ -145,7 +153,7 @@ Native conversion writes missing-family choices into its private LibreOffice pro
 
 Node WASM image downscaling uses LibreOffice's CPU image filter. Text layout, font matching, and PDF serialization are CPU work as well.
 
-For reproducible comparisons, use identical documents, fonts, DPI, and limits; WASM installations run on Linux. Report engine startup together with conversion time; every render starts a fresh engine. The WASM assets and platform payloads carry their source, license, and integrity manifests.
+For reproducible comparisons, use identical documents, fonts, DPI, and limits; WASM installations add the WASM package explicitly and omit the native package. Report engine startup together with conversion time; every render starts a fresh engine. The WASM assets and platform payloads carry their source, license, and integrity manifests.
 
 ## Source and license
 
@@ -158,7 +166,7 @@ This package is licensed under [MPL-2.0](LICENSE). The engine packages include `
 - Font import and output limits do not bound all native memory or temporary disk use. Native platform engines may resolve fonts differently from WASM.
 - Installations from npm use platform-specific optional packages. Applications that bundle engines must retain the complete selected package, including its resources and notices.
 - Windows requires the Microsoft Visual C++ v14 Redistributable matching the Node.js architecture (x64 or ARM64); it is not bundled. Use ARM64 Node.js for the Windows ARM64 engine.
-- The preview declares macOS and Windows native engines for ARM64 and x64 and a shared Node WASM engine for Linux. Other native platforms are development recipes.
+- The preview declares native engines for macOS and Windows on ARM64 and x64 and for glibc Linux on x64 and ARM64 (2.28 or newer, raster-only), plus a shared Node WASM engine that consumers install manually.
 
 ## Frame forwarding SDK
 

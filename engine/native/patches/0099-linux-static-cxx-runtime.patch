@@ -1,0 +1,18 @@
+Link the GCC C++ runtime statically into Linux native helpers.
+Linux engines record the glibc floor of their build environment. A helper that
+links libstdc++.so.6 and libgcc_s.so.1 dynamically additionally requires the
+toolchain's GLIBCXX/CXXABI versions, which hosts with a sufficient glibc can lack.
+-static-libstdc++ -static-libgcc removes both dependencies; with --gc-sections and
+--exclude-libs=ALL the helper's size changes by less than 0.1%.
+
+diff --git a/desktop/Executable_soffice_bin.mk b/desktop/Executable_soffice_bin.mk
+--- a/desktop/Executable_soffice_bin.mk
++++ b/desktop/Executable_soffice_bin.mk
+@@ -49,6 +49,7 @@
+ $(eval $(call gb_Executable_add_ldflags,soffice_bin,/OPT:REF /OPT:ICF /INCREMENTAL:NO /MAP:$(WORKDIR)/dsh-native-static.map))
+ else
+ $(eval $(call gb_Executable_add_ldflags,soffice_bin,-Wl$(COMMA)--gc-sections -Wl$(COMMA)--exclude-libs$(COMMA)ALL -Wl$(COMMA)-Map=$(WORKDIR)/dsh-native-static.map))
++$(eval $(call gb_Executable_add_ldflags,soffice_bin,-static-libstdc++ -static-libgcc))
+ endif
+ else
+ $(eval $(call gb_Executable_add_cobjects,soffice_bin,\

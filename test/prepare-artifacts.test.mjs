@@ -16,11 +16,11 @@ import { run } from '../scripts/pack-utils.mjs';
 import { reversionEngine } from '../scripts/reversion-engine.mjs';
 
 test('runtime targets prepare declared native engines and the portable WASM fallback', () => {
-  assert.deepEqual(artifactPlan('node24-linux-x64,node24-win-x64'), ['win32-x64', 'wasm']);
-  assert.deepEqual(artifactPlan('node24-macos-arm64,node24-linux-arm64'), ['darwin-arm64', 'wasm']);
+  assert.deepEqual(artifactPlan('node24-linux-x64,node24-win-x64'), ['linux-x64-glibc', 'win32-x64', 'wasm']);
+  assert.deepEqual(artifactPlan('node24-macos-arm64,node24-linux-arm64'), ['darwin-arm64', 'linux-arm64-glibc', 'wasm']);
   assert.deepEqual(artifactPlan('node24-macos-x64,node24-win-arm64'), ['darwin-x64', 'win32-arm64', 'wasm']);
-  assert.deepEqual(artifactPlan('node24-linux-arm64'), ['wasm']);
-  assert.deepEqual(artifactPlan(), ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm']);
+  assert.deepEqual(artifactPlan('node24-linux-arm64'), ['linux-arm64-glibc', 'wasm']);
+  assert.deepEqual(artifactPlan(), ['linux-x64-glibc', 'linux-arm64-glibc', 'darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'wasm']);
   assert.throws(() => artifactPlan('node24-linux-x64,'), /Unknown or empty/);
   assert.throws(() => artifactPlan('node24-freebsd-x64'), /Unknown or empty/);
 });
@@ -100,7 +100,7 @@ function fixture(t, platform = 'darwin-arm64') {
   const wasm = platform === 'wasm';
   const files = ['engine/build-identity.mjs', 'engine/ui-resource-policy.mjs', ...(wasm
     ? ['engine/core-source.mjs', ...['source.json', 'source.mjs', 'autogen.input', 'lok.cxx', 'build.mjs', 'stage.mjs', 'slim.mjs', ...readdirSync(join(root, 'engine/wasm-source/patches')).map(file => `patches/${file}`)].map(file => `engine/wasm-source/${file}`)]
-    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/load-diagnostics.hxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/graphite.hxx', 'engine/native/graphite.cxx', 'engine/native/ganesh.hxx', 'engine/native/ganesh.cxx', 'engine/native/ganesh-metal.mm', 'engine/native/ganesh-vulkan.cxx', 'engine/native/frame-forwarding-sdk.mjs', ...frameForwardingSdkFiles(root), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles()])];
+    : ['engine/core-source.mjs', 'engine/native/worker.cxx', 'engine/native/load-diagnostics.hxx', 'engine/native/slideshow-probe.cxx', 'engine/native/editor-session.cxx', 'engine/native/editor-pixels.hxx', 'engine/native/editor-render.hxx', 'engine/native/frame-forwarding-unavailable.cxx', 'engine/native/graphite.hxx', 'engine/native/graphite.cxx', 'engine/native/ganesh.hxx', 'engine/native/ganesh.cxx', 'engine/native/ganesh-metal.mm', 'engine/native/ganesh-vulkan.cxx', 'engine/native/frame-forwarding-sdk.mjs', ...frameForwardingSdkFiles(root), 'engine/native/configure.mjs', 'engine/native/core-patches.mjs', 'scripts/build-native.mjs', 'scripts/stage-native.mjs', 'scripts/slim-native.mjs', ...corePatchFiles()])];
   for (const file of files) put(`sources/${file}`, readFileSync(join(root, file)));
   put('sources/core-source.json', JSON.stringify(source));
   if (!wasm) {

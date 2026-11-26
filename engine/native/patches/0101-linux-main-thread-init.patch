@@ -1,0 +1,28 @@
+Initialize VCL and the Sfx application on the calling thread on Linux as well.
+The native worker selects SAL_LOK_OPTIONS=unipoll on every platform, so
+lo_initialize never starts lo_startmain/soffice_main. 0002 creates the Sfx
+application synchronously only on iOS, macOS and Windows; a Linux static helper
+therefore loads documents without SfxApplication and crashes in
+SfxApplication::GetFilterMatcher(). Use the same initialization on Linux.
+
+diff --git a/desktop/source/lib/init.cxx b/desktop/source/lib/init.cxx
+--- a/desktop/source/lib/init.cxx
++++ b/desktop/source/lib/init.cxx
+@@ -159,7 +159,7 @@
+ #include <com/sun/star/view/XSelectionSupplier.hpp>
+ 
+ #include <editeng/flstitem.hxx>
+-#if defined IOS || defined MACOSX || defined _WIN32
++#if defined IOS || defined MACOSX || defined _WIN32 || defined LINUX
+ #include <sfx2/app.hxx>
+ #endif
+ #include <sfx2/objsh.hxx>
+@@ -8425,7 +8425,7 @@
+             // CommandLineArgs):
+             desktop::Desktop::GetCommandLineArgs().setHeadless();
+ 
+-#if defined IOS || defined MACOSX || defined _WIN32
++#if defined IOS || defined MACOSX || defined _WIN32 || defined LINUX
+             if (InitVCL())
+             {
+                 static bool bFirstTime = true;

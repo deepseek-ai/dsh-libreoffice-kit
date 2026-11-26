@@ -1,12 +1,13 @@
 {
   "schemaVersion": 1,
-  "version": "0.1.1",
+  "version": "0.2.4",
   "platform": "linux-arm64-glibc",
   "status": "unbuilt",
   "engine": {
     "kind": "native",
     "executable": "bin/dsoffice",
-    "programDirectory": "program"
+    "programDirectory": "program",
+    "glibcMinimum": "2.28"
   },
   "files": {},
   "source": null,

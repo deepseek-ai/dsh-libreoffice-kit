@@ -7,11 +7,11 @@ import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import type { ConverterOptions } from './index.ts'
 import { resolveOptions } from './options.ts'
-import { resolveEngine } from './engine.ts'
+import { platformTarget, resolveEngine } from './engine.ts'
 import { FontSnapshotState } from './font-snapshot-state.ts'
 import { inspectDocument } from './document.ts'
 import { createFontLoader, preloadFonts } from './font-loader.ts'
-import { nativeEnvironment, prepareNativeEngine, prepareNativeFontProfile } from './native.ts'
+import { nativeEnvironment, nativeInputArgs, prepareNativeEngine, prepareNativeFontProfile } from './native.ts'
 import { EditorTransport } from './editor-transport.ts'
 import { editorInteger as number, decodeEditorPixels as pixels, type EditorFrame } from './editor-protocol.ts'
 import type { EditorArguments, EditorCommand, EditorEvent, EditorInfo, EditorInput, EditorPixels, EditorRectangle, EditorPaintRectangle, EditorViewport, OfficeFormat, PresentationControl } from './editor-types.ts'
@@ -179,7 +179,9 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
   const signal = request.signal ? AbortSignal.any([request.signal, lifetime.signal]) : lifetime.signal
   signal.throwIfAborted()
   const engine = await resolveEngine(request.options?.resolveEnginePackage)
-  if (engine.backend !== 'native' || engine.legacyInputPath) throw new Error('Native editing requires a preview-capable native engine package.')
+  if (engine.backend !== 'native') throw new Error('Native editing requires a preview-capable native engine package.')
+  // Linux engines are qualified for conversion and rendering only, matching discoverRuntime().nativePreview.
+  if (platformTarget()?.startsWith('linux-')) throw new Error('Native editing is unavailable with Linux engines, which support conversion and rendering only.')
   const scratch = await mkdtemp(join(tmpdir(), 'libreoffice-editor-'))
   let transport: EditorTransport | undefined
   let prepared: Awaited<ReturnType<typeof prepareNativeEngine>> | undefined
@@ -198,7 +200,7 @@ export async function openDocument(request: OpenDocumentOptions): Promise<Editor
     prepared = await prepareNativeEngine(engine, profile)
     const selected = prepared.engine
     transport = new EditorTransport(selected.executable, ['--operation', 'edit', '--program-directory', selected.programDirectory,
-      '--render-backend', renderBackend, '--graphite-cache-bytes', String(graphiteCacheBytes), '--input-bytes', String(source.byteLength), '--input-format', request.format, '--scratch-directory', scratch, '--profile-directory', profile, '--writable', String(writable),
+      '--render-backend', renderBackend, '--graphite-cache-bytes', String(graphiteCacheBytes), ...nativeInputArgs(source, request.format), '--scratch-directory', scratch, '--profile-directory', profile, '--writable', String(writable),
       '--max-output-bytes', String(options.maxOutputBytes), '--max-image-resolution', String(options.maxImageResolution),
       ...fonts.files.flatMap(path => ['--font-file', path])], nativeEnvironment(profile, selected.programDirectory), options.timeoutMs,
       Math.min(options.maxOutputBytes, 4096 * 4096 * 4), signal, Math.max(1024 * 1024, options.maxOutputBytes), source, progress)

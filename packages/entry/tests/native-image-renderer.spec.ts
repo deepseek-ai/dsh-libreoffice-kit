@@ -17,7 +17,7 @@ vi.mock('node:child_process', async importOriginal => {
 const roots: string[] = []
 afterEach(async () => { vi.clearAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 
-it.each([['text', false], ['pdf', false], ['spreadsheet', false], ['text', true], ['pdf', true], ['spreadsheet', true]] as const)('renders a native %s tile with legacy input %s', async (documentType, legacyInputPath) => {
+it.each(['text', 'pdf', 'spreadsheet'] as const)('renders a native %s tile after the binary stdin prefix', async documentType => {
   const root = await mkdtemp(join(tmpdir(), 'libreoffice-native-images-'))
   roots.push(root)
   const inputPath = join(root, documentType === 'pdf' ? 'input.pdf' : documentType === 'spreadsheet' ? 'input.xlsx' : 'input.docx')
@@ -33,11 +33,9 @@ const readline = require('node:readline')
 const pathApi = require('node:path')
 const args = process.argv.slice(2)
 const value = name => args[args.indexOf(name) + 1]
-const legacy = args.includes('--input-path')
-const pdf = legacy ? value('--input-path').endsWith('.pdf') : value('--input-format') === 'pdf'
-if (legacy && fs.readFileSync(value('--input-path')).length === 0) throw new Error('missing legacy source')
+const pdf = value('--input-format') === 'pdf'
 const stream = new (require('node:stream').PassThrough)()
-let remaining = legacy ? 0 : Number(value('--input-bytes'))
+let remaining = Number(value('--input-bytes'))
 process.stdin.on('data', chunk => {
   const length = Math.min(remaining, chunk.length)
   remaining -= length
@@ -64,7 +62,7 @@ readline.createInterface({ input: stream }).on('line', line => {
 `, { mode: 0o700 })
   const operation = resolveImageRender({ inputPath, outputDir, dpi: 96 })
   const result = await renderImagesWithNative({
-    engine: { backend: 'native', root, programDirectory: root, executable: helper, ...(legacyInputPath ? { legacyInputPath: true } : {}) },
+    engine: { backend: 'native', root, programDirectory: root, executable: helper },
     options: resolveOptions({ fontDirectories: [] }), source: await readFile(inputPath),
     scratch, profile, fonts: [], substitutions: [], missingFonts: [], operation,
     signal: new AbortController().signal,
