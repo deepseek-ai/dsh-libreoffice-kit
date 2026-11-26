@@ -122,68 +122,95 @@ struct MachMessage {
   mach_msg_audit_trailer_t trailer;
 };
 static_assert(offsetof(MachMessage, text) % 4 == 0, "Mach message sizes are multiples of 4 bytes");
+static_assert(offsetof(MachMessage, trailer) >= sizeof(mach_no_senders_notification_t) - sizeof(mach_msg_format_0_trailer_t),
+    "no-senders notification fits before the audit trailer");
 /**
  * Receive one protocol message and decode it into `packet`: 1 data, 0 timeout, -1 failure, -2 a message of another
- * shape, one larger than `msg`, or one carrying a port right the protocol never sends (destroyed), -3 the watched
- * peer's dead-name notice, -4 a dead-name notice for a port `watched` no longer names (released, ignored). Releasing a
- * notification request's send-once right posts a notice that is -2.
+ * layout, one larger than `msg`, or one carrying a port right the protocol never sends (destroyed), -3 a kernel
+ * no-senders notice on a watched connection port.
  *
- * Only a send right may arrive. Our descriptors carry the connection port and the IOSurface as send rights, and no
- * message sends a receive or send-once right, or a reply right in its header; such a right would outlive its message,
- * because the success path only deallocates a send right.
+ * Only a send right may arrive in the single port descriptor. Our descriptors carry the connection port and the
+ * IOSurface as send rights, and no message sends a receive or send-once right, or a reply right in its header; such a
+ * right would outlive its message, because the success path only deallocates a send right.
+ *
+ * When `watch_no_senders` is true, only a genuine kernel `MACH_NOTIFY_NO_SENDERS` notification (non-complex, no reply
+ * port, delivered via the notification's send-once right, and carrying the kernel audit token pid 0) returns -3. Every
+ * other unexpected or rejected message is destroyed with `mach_msg_destroy` before returning -2, so a forged
+ * notification carrying a reply right or descriptor cannot leave any right in the process.
  */
-int receive_mach(mach_port_t port, mach_port_t watched, uint32_t timeout, MachMessage& msg, uint32_t& pid, Packet& packet) {
+int receive_mach(mach_port_t port, bool watch_no_senders, uint32_t timeout, MachMessage& msg, uint32_t& pid, Packet& packet) {
   std::memset(&msg.header, 0, sizeof(msg.header));
-  auto result = mach_msg(&msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
+  const auto result = mach_msg(&msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
       MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) | MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
       0, sizeof(msg), port, timeout, MACH_PORT_NULL);
   if (result == MACH_RCV_TIMED_OUT) return 0;
   // Without MACH_RCV_LARGE the kernel has already destroyed the oversized message; the port keeps working.
   if (result == MACH_RCV_TOO_LARGE) return -2;
   if (result != KERN_SUCCESS) return -1;
-  if (msg.header.msgh_id == MACH_NOTIFY_DEAD_NAME) {
-    // Every notice carries one dead-name reference that its receiver owns, and the notice names that dead name in a
-    // bare field, so destroying the message releases no reference at all.
-    if ((msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
-        msg.header.msgh_size < sizeof(mach_dead_name_notification_t) - sizeof(mach_msg_format_0_trailer_t)) {
-      mach_msg_destroy(&msg.header); return -2;
-    }
-    const auto name = reinterpret_cast<const mach_dead_name_notification_t*>(&msg)->not_port;
-    // A notice for a port this connection replaced keeps its entry alive until this reference is released, and a
-    // forged one names no right at all; only a dead name here is the notice's own reference.
-    mach_port_type_t type = 0;
-    if (name && mach_port_type(mach_task_self(), name, &type) == KERN_SUCCESS && (type & MACH_PORT_TYPE_DEAD_NAME))
-      mach_port_deallocate(mach_task_self(), name);
-    return name == watched ? -3 : -4;
-  }
   const size_t size = msg.header.msgh_size;
-  if (size < offsetof(MachMessage, wire) || size > offsetof(MachMessage, trailer) || !(msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
-      msg.body.msgh_descriptor_count != 1 || msg.port.type != MACH_MSG_PORT_DESCRIPTOR ||
-      (msg.port.name && msg.port.disposition != MACH_MSG_TYPE_PORT_SEND) || msg.header.msgh_remote_port != MACH_PORT_NULL ||
-      !decode_packet(reinterpret_cast<const char*>(&msg.wire), size - offsetof(MachMessage, wire), true, packet)) {
+  const size_t trailer_offset = (size + 3u) & ~size_t{3};
+  if (size < sizeof(mach_msg_header_t) || trailer_offset > offsetof(MachMessage, trailer)) {
     mach_msg_destroy(&msg.header); return -2;
   }
-  auto* trailer = reinterpret_cast<mach_msg_audit_trailer_t*>(reinterpret_cast<char*>(&msg) + msg.header.msgh_size);
-  if (trailer->msgh_trailer_size < sizeof(mach_msg_audit_trailer_t)) { mach_msg_destroy(&msg.header); return -2; }
-  pid = static_cast<uint32_t>(audit_token_to_pid(trailer->msgh_audit));
+  const auto* trailer = reinterpret_cast<const mach_msg_audit_trailer_t*>(
+      reinterpret_cast<const char*>(&msg) + trailer_offset);
+  if (trailer->msgh_trailer_size < sizeof(mach_msg_audit_trailer_t)) {
+    mach_msg_destroy(&msg.header); return -2;
+  }
+  const pid_t sender_pid = audit_token_to_pid(trailer->msgh_audit);
+  // Neither protocol packets nor kernel notifications may carry a reply right in the header.
+  if (msg.header.msgh_remote_port != MACH_PORT_NULL || MACH_MSGH_BITS_REMOTE(msg.header.msgh_bits) != 0) {
+    mach_msg_destroy(&msg.header); return -2;
+  }
+  if (watch_no_senders && msg.header.msgh_id == MACH_NOTIFY_NO_SENDERS) {
+    // Only the kernel holds the notification send-once right and audit pid 0; a peer with a send right cannot forge it.
+    const bool valid_notice = !(msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX)
+        && MACH_MSGH_BITS_LOCAL(msg.header.msgh_bits) == MACH_MSG_TYPE_PORT_SEND_ONCE
+        && sender_pid == 0
+        && size >= sizeof(mach_no_senders_notification_t) - sizeof(mach_msg_format_0_trailer_t);
+    mach_msg_destroy(&msg.header);
+    return valid_notice ? -3 : -2;
+  }
+  if (sender_pid <= 0 || size < offsetof(MachMessage, wire) || size > offsetof(MachMessage, trailer)
+      || !(msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX)
+      || msg.body.msgh_descriptor_count != 1 || msg.port.type != MACH_MSG_PORT_DESCRIPTOR
+      || (msg.port.name && msg.port.disposition != MACH_MSG_TYPE_PORT_SEND)
+      || !decode_packet(reinterpret_cast<const char*>(&msg.wire), size - offsetof(MachMessage, wire), true, packet)) {
+    mach_msg_destroy(&msg.header); return -2;
+  }
+  pid = static_cast<uint32_t>(sender_pid);
   return 1;
 }
-mach_port_t allocate_port() {
+mach_port_t allocate_receive_port() {
   mach_port_t port = MACH_PORT_NULL;
-  if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port) != KERN_SUCCESS) throw std::runtime_error("Cannot allocate frame-forwarding Mach port");
+  if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port) != KERN_SUCCESS)
+    throw std::runtime_error("Cannot allocate frame-forwarding Mach port");
+  return port;
+}
+mach_port_t allocate_listener_port() {
+  mach_port_t port = allocate_receive_port();
   if (mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS) {
-    mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1); throw std::runtime_error("Cannot allocate frame-forwarding Mach port");
+    mach_port_destroy(mach_task_self(), port);
+    throw std::runtime_error("Cannot allocate frame-forwarding Mach port");
   }
   return port;
 }
 void destroy_port(mach_port_t port) {
   if (!port) return;
-  mach_port_deallocate(mach_task_self(), port);
-  mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+  mach_port_destroy(mach_task_self(), port);
+}
+/** Drop any send rights a timed-out `MAKE_SEND` hand-off left on our own receive port. */
+void drop_local_sends(mach_port_t port) {
+  mach_port_urefs_t refs = 0;
+  if (mach_port_get_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, &refs) == KERN_SUCCESS && refs > 0)
+    mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, -static_cast<mach_port_delta_t>(refs));
 }
 /**
- * One producer connection. The producer's hello carries its reply port; the receiver answers on it with ready, whose
- * descriptor is the connection port this channel receives on, so every connection owns its ports.
+ * One producer connection. The producer's hello carries the single send right to its receive port; the receiver
+ * answers on it with ready, carrying the single send right to its connection port. Each side watches its own receive
+ * port with `MACH_NOTIFY_NO_SENDERS`, so peer exit or disconnect wakes the reader without creating dead-name
+ * notification references on `remote_`; a receive that times out also reads `remote_`'s type, which covers a candidate
+ * that armed no notice and a peer that vanished before its notice was requested.
  */
 class MachChannel final : public Channel {
   mach_port_t local_ = MACH_PORT_NULL, remote_ = MACH_PORT_NULL;
@@ -192,35 +219,33 @@ class MachChannel final : public Channel {
   uint32_t source_pid_;
   std::atomic<bool> stopped_{false};
   std::atomic<uint32_t> peer_{0};
+  /** True once `local_`'s single send right reached the peer and `MACH_NOTIFY_NO_SENDERS` is armed on `local_`. */
+  std::atomic<bool> senders_watched_{false};
   std::mutex writes_;
-  void watch_peer() {
+  /** Request `MACH_NOTIFY_NO_SENDERS` once the peer owns the only send right to `local_` (`mscount` >= 1). */
+  void watch_no_senders() {
     mach_port_t previous = MACH_PORT_NULL;
-    auto result = mach_port_request_notification(mach_task_self(), remote_, MACH_NOTIFY_DEAD_NAME, 0, local_, MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous);
+    const auto result = mach_port_request_notification(
+        mach_task_self(), local_, MACH_NOTIFY_NO_SENDERS, 1, local_, MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous);
     if (previous) mach_port_deallocate(mach_task_self(), previous);
-    if (result != KERN_SUCCESS) stopped_ = true;
-  }
-  /** Cancel the dead-name request so releasing the right posts no port-deleted notice. */
-  void unwatch_peer() {
-    mach_port_t previous = MACH_PORT_NULL;
-    mach_port_request_notification(mach_task_self(), remote_, MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL, MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous);
-    if (previous) mach_port_deallocate(mach_task_self(), previous);
+    if (result == KERN_SUCCESS) senders_watched_.store(true, std::memory_order_release);
+    else stopped_ = true;
   }
  public:
   /** Producer side: discover the listener; ready later replaces it with the connection port. */
   explicit MachChannel(const Endpoint& endpoint) : server_(false), source_pid_(endpoint.pid) {
-    local_ = allocate_port();
+    local_ = allocate_receive_port();
     if (bootstrap_look_up(bootstrap_port, const_cast<char*>(endpoint.name.c_str()), &remote_) != KERN_SUCCESS) {
       destroy_port(local_); throw std::runtime_error("Cannot discover frame-forwarding Mach endpoint");
     }
-    watch_peer();
   }
   /** Receiver side: adopt the candidate's reply port and open a connection port for it. */
   MachChannel(mach_port_t reply, uint32_t pid) : remote_(reply), server_(true), source_pid_(pid) {
-    try { local_ = allocate_port(); } catch (...) { mach_port_deallocate(mach_task_self(), reply); throw; }
-    peer_ = pid; watch_peer();
+    try { local_ = allocate_receive_port(); } catch (...) { mach_port_deallocate(mach_task_self(), reply); throw; }
+    peer_ = pid;
   }
   ~MachChannel() override {
-    if (remote_) { unwatch_peer(); mach_port_deallocate(mach_task_self(), remote_); }
+    if (remote_) mach_port_deallocate(mach_task_self(), remote_);
     destroy_port(local_);
   }
   uint32_t peer_pid() const override { return peer_; }
@@ -240,28 +265,50 @@ class MachChannel final : public Channel {
     msg.port.type = MACH_MSG_PORT_DESCRIPTOR;
     msg.port.disposition = MACH_MSG_TYPE_COPY_SEND;
     mach_port_t surface_port = MACH_PORT_NULL;
-    if ((!server_ && packet.kind == hello) || (server_ && packet.kind == ready)) msg.port.name = local_;
-    else if (resource) msg.port.name = surface_port = IOSurfaceCreateMachPort(reinterpret_cast<IOSurfaceRef>(resource));
+    const bool hands_local = (!server_ && packet.kind == hello) || (server_ && packet.kind == ready);
+    if (hands_local) {
+      msg.port.name = local_;
+      msg.port.disposition = MACH_MSG_TYPE_MAKE_SEND;
+    } else if (resource) {
+      msg.port.name = surface_port = IOSurfaceCreateMachPort(reinterpret_cast<IOSurfaceRef>(resource));
+    }
     const auto text_size = encode_header(packet, msg.wire);
     const uint32_t aligned_text = (text_size + 3u) & ~3u;
     std::memcpy(msg.text, packet.text, text_size);
     std::memset(msg.text + text_size, 0, aligned_text - text_size);
     msg.header.msgh_size = static_cast<mach_msg_size_t>(offsetof(MachMessage, text) + aligned_text);
-    auto result = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, msg.header.msgh_size, 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL);
+    const auto result = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, msg.header.msgh_size, 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL);
+    if ((result & ~MACH_MSG_MASK) == MACH_SEND_TIMED_OUT) {
+      // A timed-out send returns the copied or created rights in `msg`, separately owned from our own ports.
+      mach_msg_destroy(&msg.header);
+      if (hands_local) drop_local_sends(local_);
+    }
     if (surface_port) mach_port_deallocate(mach_task_self(), surface_port);
-    return result == KERN_SUCCESS;
+    if (result == KERN_SUCCESS && hands_local) watch_no_senders();
+    return result == KERN_SUCCESS && !stopped_;
   }
   int receive_packet(Received& out, uint32_t timeout) override {
     if (stopped_) return -1;
     MachMessage msg; uint32_t pid = 0;
-    const auto result = receive_mach(local_, remote_, timeout, msg, pid, out.packet);
-    if (result == 0 || result == -2 || result == -4) return stopped_ ? -1 : 0;
+    const auto result = receive_mach(local_, senders_watched_.load(std::memory_order_acquire), timeout, msg, pid, out.packet);
+    if (result == 0) {
+      // A peer that vanished between the hand-off and the no-senders request leaves a send count of zero, which the
+      // kernel answers with no notice ever; a timed-out receive is where its dead port then shows up. Queued packets
+      // are read first, so a goodbye that arrived before the peer exited still ends the connection without a reason.
+      mach_port_type_t type = 0;
+      if (remote_ && (mach_port_type(mach_task_self(), remote_, &type) != KERN_SUCCESS || (type & MACH_PORT_TYPE_DEAD_NAME))) {
+        stopped_ = true;
+        return -1;
+      }
+      return stopped_ ? -1 : 0;
+    }
+    if (result == -2) return stopped_ ? -1 : 0;
     if (result < 0) return -1;
     out.pid = pid;
     if (pid != source_pid_) { mach_msg_destroy(&msg.header); return -1; }
     if (!server_ && out.packet.kind == ready && msg.port.name) {
       // The connection port replaces the listener for every later packet.
-      unwatch_peer(); mach_port_deallocate(mach_task_self(), remote_); remote_ = msg.port.name; msg.port.name = MACH_PORT_NULL; watch_peer();
+      mach_port_deallocate(mach_task_self(), remote_); remote_ = msg.port.name; msg.port.name = MACH_PORT_NULL;
     } else if (out.packet.kind == frame && msg.port.name) {
       out.resource = reinterpret_cast<uintptr_t>(IOSurfaceLookupFromMachPort(msg.port.name));
     }
@@ -275,7 +322,7 @@ class MachListener final : public Listener {
   std::atomic<bool> stopped_{false};
  public:
   explicit MachListener(const Endpoint& endpoint) : name_(endpoint.name) {
-    port_ = allocate_port();
+    port_ = allocate_listener_port();
     if (bootstrap_register(bootstrap_port, const_cast<char*>(name_.c_str()), port_) != KERN_SUCCESS) {
       destroy_port(port_); throw std::runtime_error("Cannot register frame-forwarding Mach endpoint");
     }
@@ -289,7 +336,7 @@ class MachListener final : public Listener {
     if (stopped_) return -1;
     MachMessage msg; uint32_t pid = 0;
     candidate.hello = Received{};
-    const auto result = receive_mach(port_, MACH_PORT_NULL, timeout, msg, pid, candidate.hello.packet);
+    const auto result = receive_mach(port_, false, timeout, msg, pid, candidate.hello.packet);
     if (result == 0 || result <= -2) return stopped_ ? -1 : 0;
     if (result < 0) return -1;
     if (candidate.hello.packet.kind != hello || !msg.port.name || msg.port.disposition != MACH_MSG_TYPE_PORT_SEND) { mach_msg_destroy(&msg.header); return 0; }
