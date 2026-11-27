@@ -8,20 +8,20 @@ The conversion and native preview entry points can run together in one process, 
 
 Binary `.doc`, `.xls`, and `.ppt` inputs must be OLE compound documents, such as Office 97–2003 files. Renamed RTF/HTML and `.wps` inputs are unsupported. `missingFonts` is empty for binary inputs because their font tables are interpreted by LibreOffice rather than the OOXML inspector.
 
-The Node API version is independent of its platform engine versions. The 0.2.4 candidate selects 0.2.4 macOS and Windows ARM64/x64 engines, new 0.2.4 Linux glibc engines for ARM64 and x64, and a rebuilt portable 0.2.4 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion; Linux engines convert and render only. Without a usable native engine the adapter selects a manually installed WASM engine; malformed installed packages reject.
+The Node API version is independent of its platform engine versions. The 0.2.5-rc1 candidate selects 0.2.5-rc1 macOS and Windows ARM64/x64 engines, new 0.2.5-rc1 Linux glibc engines for ARM64 and x64, and a rebuilt portable 0.2.5-rc1 WASM engine. `ENGINE_VERSION` and `discoverRuntime().version` identify the Node API; `ENGINE_VERSIONS` lists the exact compatible engine versions. `discoverRuntime().nativePreview` distinguishes native preview support from PDF conversion; Linux engines convert and render only. Without a usable native engine the adapter selects a manually installed WASM engine; malformed installed packages reject.
 
 ## Installation and usage
 
-Use Node.js 22.19.0 or newer. This command applies after 0.2.4 is published; unpublished candidates must be built and qualified from source first:
+Use Node.js 22.19.0 or newer. This command applies after 0.2.5-rc1 is published; unpublished candidates must be built and qualified from source first:
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.4
+npm install @deepseek-ai/libreoffice-kit@0.2.5-rc1
 ```
 
 A normal installation downloads at most one engine: the matching native engine on macOS and Windows (ARM64/x64) and on glibc Linux (ARM64/x64), and nothing on other hosts. The WASM engine is never installed automatically. Hosts without a usable native engine — musl Linux, Linux ARM32, FreeBSD, Windows ia32, a host whose glibc is below the native minimum, or an installation that omitted the native package — need it as a direct dependency with exactly the `ENGINE_VERSIONS.wasm` version. It installs on any host, including macOS and Windows, without `--force`:
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4
+npm install @deepseek-ai/libreoffice-kit-wasm@0.2.5-rc1
 ```
 
 The adapter prefers a compatible installed native engine and otherwise selects the installed WASM engine. Without either, creation rejects with `unavailable`; its cause states why no native engine was usable and gives the install command above. A corrupt installed package rejects with `unavailable`. Conversion failures never switch engines.

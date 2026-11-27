@@ -10,7 +10,7 @@ kind: "package-library"
 
 ## 当前目标
 
-**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.4` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
+**在 Node.js 中实现字体友好的 Office 转换、渲染和原生编辑。** `0.2.5-rc1` 候选版提供常驻的 DOCX、XLSX、PPTX 编辑和可选的原生 Skia Graphite 绘制，同时保留格式转换、工作簿重算、CLI、直接 PNG 渲染和共享 converter factory 字体缓存。
 
 Windows Ganesh 共享输出要求 Vulkan 外部内存与 Win32 keyed mutex 支持。实测 Adreno X2-45 驱动 32.0.163.2 不具备这些能力：显式指定 `"ganesh"` 会报告不可用，`"auto"` 则解析为 `"raster"`。Graphite 使用 Dawn/WebGPU，已在该设备上单独验证。
 
@@ -22,16 +22,16 @@ API 支持 Office 导出与重算，以及 Office/PDF 输入的直接 PNG 渲染
 
 ## 快速开始
 
-需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.4` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
+需要 **Node.js 22.19.0 或更新版本**。候选版发布后，可安装 `0.2.5-rc1` 及其可选引擎依赖；发布前请按[构建指南](docs/building.md)准备并验证本地包：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.4
+npm install @deepseek-ai/libreoffice-kit@0.2.5-rc1
 ```
 
 此命令最多安装一个引擎：macOS 或 Windows 的 ARM64/x64 原生引擎，或 glibc Linux 的 ARM64/x64 原生引擎。Linux 引擎运行时要求 glibc 不低于 2.28。musl Linux、Linux ARM32、FreeBSD 等其他宿主默认不安装任何引擎，需要手动安装通用 WASM 引擎；WASM 永远不会被自动安装，版本必须与适配器精确一致：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4
+npm install @deepseek-ai/libreoffice-kit-wasm@0.2.5-rc1
 ```
 
 此包安装 `dsoffice` 命令。使用本地安装的命令：
@@ -69,7 +69,7 @@ try {
 
 原生 Word、Excel 和 PowerPoint 视图在只读和编辑模式下均隐藏批注正文、锚点、标签、单元格角标和悬浮提示。原格式快照保留批注正文、作者和回复关系；编辑器不提供批注查看界面。
 
-在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。Graphite 录制失败或 WebGPU 设备报错时停止 GPU 输出，并报告首次失败原因。0.2.4 candidate 为 macOS 和 Windows 的 ARM64/x64 平台指定 0.2.4 原生预览引擎；新增的 0.2.4 Linux ARM64/x64 glibc 引擎仅支持 raster 绘制；WASM 使用重新编译的 0.2.4 引擎。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
+在 macOS 和 Windows 上，`renderBackend` 决定原生编辑器的绘制方式。默认 `"auto"` 使用 LibreOffice 现有的 Skia Ganesh GPU 后端（Windows 用 Vulkan、macOS 用 Metal）；当驱动进入黑名单或 GPU 上下文无法启动时保持 CPU 绘制，并把这个解析结果上报给调用方以显式告警。`"ganesh"` 强制要求 GPU 后端，不可用时直接拒绝打开；`"graphite"` 选择实验性的 Dawn/WebGPU 录制路径；`"raster"` 强制 CPU 绘制，用于诊断。任何失败都不会静默切换后端。Graphite 录制失败或 WebGPU 设备报错时停止 GPU 输出，并报告首次失败原因。0.2.5-rc1 candidate 为 macOS 和 Windows 的 ARM64/x64 平台指定 0.2.5-rc1 原生预览引擎；新增的 0.2.5-rc1 Linux ARM64/x64 glibc 引擎仅支持 raster 绘制；WASM 使用重新编译的 0.2.5-rc1 引擎。共享图像的接收端仍负责显示完成后的释放；切换后端需要显式打开新的文档进程。
 
 ## 字体控制
 
@@ -100,7 +100,7 @@ Linux ARM64 为初步支持。[先前的 CI 构建](https://github.com/deepseek-
 
 WASM 包不声明 npm `os`、CPU 或 libc 限制，作为直接依赖在任何宿主上都能安装，无需 `--force`；安装条件本身不代表每种宿主都已验证。文档排版与 PDF 序列化仍由 CPU 完成；macOS 和 Windows 原生编辑器可选择 Graphite 进行 GPU 绘制。
 
-正常安装最多下载一个引擎：匹配的原生包，或者不下载。转换器优先使用已安装且兼容的原生引擎。没有可用的原生引擎时——宿主没有原生目标（例如 musl Linux、Linux ARM32、FreeBSD、Windows ia32）、原生包未安装，或宿主 glibc 低于原生引擎下限——使用手动安装的 WASM 引擎；未安装 WASM 时以 `unavailable` 拒绝，错误信息给出 `npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4`。已安装的原生引擎损坏时仍以 `unavailable` 拒绝；转换失败不会切换引擎。只有 `discoverRuntime().nativePreview` 为 true 时才提供原生预览，即使用支持预览的 macOS 与 Windows 引擎时。Linux 引擎只支持转换和渲染，`openDocument()` 会拒绝。
+正常安装最多下载一个引擎：匹配的原生包，或者不下载。转换器优先使用已安装且兼容的原生引擎。没有可用的原生引擎时——宿主没有原生目标（例如 musl Linux、Linux ARM32、FreeBSD、Windows ia32）、原生包未安装，或宿主 glibc 低于原生引擎下限——使用手动安装的 WASM 引擎；未安装 WASM 时以 `unavailable` 拒绝，错误信息给出 `npm install @deepseek-ai/libreoffice-kit-wasm@0.2.5-rc1`。已安装的原生引擎损坏时仍以 `unavailable` 拒绝；转换失败不会切换引擎。只有 `discoverRuntime().nativePreview` 为 true 时才提供原生预览，即使用支持预览的 macOS 与 Windows 引擎时。Linux 引擎只支持转换和渲染，`openDocument()` 会拒绝。
 
 适配器从自身安装位置按 Node 模块解析查找引擎包。引擎文件存放在其他位置的应用（例如从 ASAR 归档解包引擎的 Electron 应用），向 `createConverter`、`createConverterFactory`、`openDocument` 和 `discoverRuntime` 传入同一个 `resolveEnginePackage(name)` 选项。它返回指定引擎包 `package.json` 的绝对路径；原生包不存在时抛出 code 为 `MODULE_NOT_FOUND` 的错误。适配器本身不包含 Electron 或 ASAR 处理；见[包 README](packages/entry/README.zh.md#引擎包解析器)和 [Electron 示例](docs/packaging.md#engine-package-resolver-for-electron-applications)。
 
