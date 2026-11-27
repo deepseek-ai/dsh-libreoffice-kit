@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/libreoffice-kit-linux-arm64-glibc",
-  "version": "0.2.4",
+  "version": "0.2.5-rc1",
   "type": "module",
   "license": "MPL-2.0",
   "engines": {
