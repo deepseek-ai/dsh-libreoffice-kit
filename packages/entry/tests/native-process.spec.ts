@@ -1,4 +1,9 @@
 import { once } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { spawnNative } from '../src/native-process.ts'
 
@@ -74,5 +79,34 @@ it('closes after a protocol reader pauses stdout and rejects the response', asyn
     child.stdout.resume(); child.stderr.resume()
     if (child.exitCode === null) child.kill('SIGKILL')
     await closed
+  }
+})
+
+it('closes when the protocol reader pauses after the helper has already exited', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'native-late-response-'))
+  const signal = join(root, 'respond')
+  const child = spawnNative(process.execPath,
+    [fileURLToPath(new URL('./native-late-response.mjs', import.meta.url)), 'exit', signal, '{"ok":false}'], process.env)
+  child.stderr.resume()
+  const closed = once(child, 'close')
+  const reader = createInterface({ input: child.stdout })
+  const response = once(reader, 'line')
+  try {
+    // The owner observes the helper's exit first; only then does the inherited stdout answer.
+    while (child.exitCode === null) await new Promise(resolve => setTimeout(resolve, 5))
+    await writeFile(signal, '')
+    expect(await response).toEqual(['{"ok":false}'])
+    reader.close()
+    await Promise.race([closed, new Promise<void>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('A protocol reader that paused after exit prevented cleanup')), 2000)
+      void closed.then(() => clearTimeout(timer))
+    })])
+    expect(child.stdout.readableFlowing).toBe(false)
+    expect(child.stdout.destroyed).toBe(true)
+    expect(child.stderr.destroyed).toBe(true)
+  } finally {
+    child.stdout.resume(); child.stderr.resume()
+    await closed
+    await rm(root, { recursive: true, force: true })
   }
 })

@@ -64,7 +64,7 @@ npm exec -- dsoffice recalculate --input budget.xlsx --output recalculated.xlsx
 
 转换 worker 以空的 `execArgv` 运行包内发布的 JavaScript；`--input-type=module` 之类的调用方启动参数不会被继承。
 
-Windows 的转换、图像渲染和持久编辑 helper 使用匿名标准输入输出管道，继承调用方的令牌和 Job 限制。管道保持二进制像素帧完整，helper 等待命令时的管道轮询不会占用 libuv 工作线程。取消及工作表选择失败后，关闭会等待进程退出并读完输出，包括协议读取器已暂停 stdout 的情况；此传输方式不授予额外的文件系统或网络权限。
+Windows 的转换、图像渲染和持久编辑 helper 使用匿名标准输入输出管道，继承调用方的令牌和 Job 限制。管道保持二进制像素帧完整，helper 等待命令时的管道轮询不会占用 libuv 工作线程。取消、工作表选择失败以及 helper 报告失败后退出时，关闭都会等待进程退出并读完输出，无论协议读取器在 helper 退出之前还是之后暂停 stdout；此传输方式不授予额外的文件系统或网络权限。
 
 原生转换和图片渲染 helper 设置 `SAL_DISABLE_PRINTERLIST=1` 与 `SAL_DISABLE_DEFAULTPRINTER=1`，禁用打印机枚举和默认打印机查询。文档预览和导出不需要实体打印机；这些子进程设置可避免打印机驱动弹窗及网络打印机连接等待，不会修改系统打印机设置。
 

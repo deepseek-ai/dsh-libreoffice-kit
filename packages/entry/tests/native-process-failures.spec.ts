@@ -238,3 +238,31 @@ it('drains paused protocol streams after process exit and releases every descrip
     await closed
   }
 })
+
+it('ends a protocol reader that pauses after the helper exit already resumed stdout', async () => {
+  const { child, failures, closed } = observe()
+  let response: Buffer | undefined = Buffer.from('{"ok":false}\n')
+  system.peek.mockImplementation((handle, _buffer, _size, _read, available) => {
+    if (handle !== 3 || response === undefined) return 0
+    available[0] = response.length
+    return 1
+  })
+  system.read.mockImplementation((_fd, buffer: Buffer) => { const count = response!.copy(buffer); response = undefined; return count })
+  child.stderr.resume()
+  // The reader rejects its response and stops (as readline.close() pauses) after process exit, before pipe EOF.
+  child.stdout.once('data', () => child.stdout.pause())
+  processChild.emit('close', 1, null)
+  try {
+    await Promise.race([closed, new Promise<void>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Pipe EOF after a late pause did not close the helper')), 1000)
+      void closed.then(() => clearTimeout(timer))
+    })])
+    expect(child.stdout.readableFlowing).toBe(false)
+    expect(child.stdout.destroyed).toBe(true)
+    expect(failures).toEqual([])
+    expect(handles.size).toBe(0)
+  } finally {
+    child.stdout.resume()
+    await closed
+  }
+})

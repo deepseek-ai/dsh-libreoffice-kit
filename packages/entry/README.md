@@ -64,7 +64,7 @@ Right-to-left worksheets produce readable PNG text with column A on the right. A
 
 Conversion workers run the package's shipped JavaScript with an empty `execArgv`; consumer launch flags such as `--input-type=module` are not inherited.
 
-Windows conversion, image-rendering, and persistent-editing helpers use anonymous stdio pipes and inherit the caller's token and Job restrictions. The pipes preserve binary pixel frames, and polling does not occupy libuv worker threads while a helper waits for commands. Closure waits for process exit and output drainage after cancellation and rejected worksheet selections, including when the protocol reader has paused stdout; this transport does not grant additional filesystem or network access.
+Windows conversion, image-rendering, and persistent-editing helpers use anonymous stdio pipes and inherit the caller's token and Job restrictions. The pipes preserve binary pixel frames, and polling does not occupy libuv worker threads while a helper waits for commands. Closure waits for process exit and output drainage after cancellation, rejected worksheet selections, and failures the helper reports before exiting, including when the protocol reader pauses stdout before or after the helper exits; this transport does not grant additional filesystem or network access.
 
 Native conversion and image-rendering helpers disable printer enumeration and default-printer lookup with `SAL_DISABLE_PRINTERLIST=1` and `SAL_DISABLE_DEFAULTPRINTER=1`. Document previews and exports do not need a physical printer; these child-process settings prevent printer-driver dialogs and network-printer connection waits without changing the system's printer settings.
 

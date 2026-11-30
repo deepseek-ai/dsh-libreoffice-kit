@@ -70,6 +70,8 @@ function windowsPipes() {
           if (code !== 109) throw new Error(`PeekNamedPipe failed: ${code}`)
           ended = true
           readable.push(null)
+          // As Node's own pipe sockets do at EOF: a reader that paused with an empty buffer still ends.
+          readable.read(0)
           return
         }
         if (available[0]! > 0) {

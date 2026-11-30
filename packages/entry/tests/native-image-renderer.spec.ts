@@ -1,9 +1,12 @@
+import { writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { spawn, type SpawnOptions } from 'node:child_process'
 import { renderImagesWithNative } from '../src/native-image-renderer.ts'
+import { ConversionError } from '../src/errors.ts'
 import { resolveImageRender } from '../src/image-operations.ts'
 import { resolveOptions } from '../src/options.ts'
 import { encodePng } from '../src/png.ts'
@@ -112,3 +115,30 @@ require('node:readline').createInterface({ input: process.stdin }).once('line', 
   else await expect(operation).rejects.toThrow(/exited 17 before responding.*fixture renderer exited/)
   expect(closed).toBe(true)
 })
+
+it.each([['only the error', undefined], ['trailing output', 'trailing diagnostics']] as const)(
+  'rejects an error response that arrives after the helper exit with %s', async (_case, trailing) => {
+    const root = await mkdtemp(join(tmpdir(), 'libreoffice-native-late-error-'))
+    roots.push(root)
+    const outputDir = join(root, 'images')
+    const scratch = join(root, 'scratch')
+    const signal = join(root, 'respond')
+    await Promise.all([mkdir(outputDir), mkdir(scratch)])
+    const fixture = fileURLToPath(new URL('./native-late-response.mjs', import.meta.url))
+    const response = JSON.stringify({ ok: false, code: 'invalid-document', error: 'PDFium could not open the PDF' })
+    const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process')
+    vi.mocked(spawn).mockImplementationOnce((_file, _args, options) => {
+      const child = actual.spawn(process.execPath, [fixture, 'exit', signal, response, ...(trailing === undefined ? [] : [trailing])], options)
+      // Release the error response only after the owner has observed the helper exit, as a fast native exit does.
+      child.once('exit', () => writeFileSync(signal, ''))
+      return child
+    })
+    const operation = renderImagesWithNative({
+      engine: { backend: 'native', root, programDirectory: root, executable: fixture },
+      options: resolveOptions({ fontDirectories: [] }), source: new Uint8Array(),
+      scratch, profile: join(root, 'profile'), fonts: [], substitutions: [], missingFonts: [],
+      operation: resolveImageRender({ inputPath: join(root, 'broken.pdf'), outputDir, dpi: 96 }), signal: new AbortController().signal,
+    })
+    await expect(operation).rejects.toBeInstanceOf(ConversionError)
+    await expect(operation).rejects.toMatchObject({ code: 'invalid-document', message: 'LibreOffice native rendering failed: PDFium could not open the PDF' })
+  })

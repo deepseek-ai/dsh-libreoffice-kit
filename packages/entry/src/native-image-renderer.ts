@@ -201,6 +201,8 @@ export async function renderImagesWithNative(request: {
     } finally {
       signal.removeEventListener('abort', abort)
       output.close()
+      // Closing readline pauses stdout; discard later output so the helper still drains to EOF and closes.
+      child.stdout.resume()
       if (child.exitCode === null) child.kill('SIGKILL')
       await closed.catch(() => {})
       if (stopped !== undefined) throw stopped
