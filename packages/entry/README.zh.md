@@ -8,20 +8,20 @@
 
 二进制 `.doc`、`.xls`、`.ppt` 输入必须是 OLE 复合文档，例如 Office 97–2003 文件。不支持改后缀的 RTF/HTML 和 `.wps`。二进制输入的 `missingFonts` 为空，因为其字体表由 LibreOffice 读取，而不是由 OOXML 检查器读取。
 
-Node API 与各平台引擎独立指定版本。0.2.5-rc1 candidate 指定 0.2.5-rc1 的 macOS 与 Windows ARM64/x64 引擎、新增的 0.2.5-rc1 Linux ARM64/x64 glibc 引擎，并使用重新编译的通用 0.2.5-rc1 WASM 引擎。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。`discoverRuntime().nativePreview` 区分原生预览与 PDF 转换能力；Linux 引擎只支持转换和渲染。没有可用的原生引擎时选择手动安装的 WASM 引擎；已安装的包损坏时拒绝。
+Node API 与各平台引擎独立指定版本。0.2.5 沿用已发布的 0.2.4 引擎：macOS 与 Windows ARM64/x64、两个 Linux glibc 引擎，以及通用 WASM 引擎。`ENGINE_VERSION` 和 `discoverRuntime().version` 表示 Node API 版本；`ENGINE_VERSIONS` 列出各平台兼容的精确引擎版本。`discoverRuntime().nativePreview` 区分原生预览与 PDF 转换能力；Linux 引擎只支持转换和渲染。没有可用的原生引擎时选择手动安装的 WASM 引擎；已安装的包损坏时拒绝。
 
 ## 安装与使用
 
-使用 Node.js 22.19.0 或更新版本。0.2.5-rc1 发布后可使用以下命令安装；未发布的候选包需先从源码构建并验证：
+使用 Node.js 22.19.0 或更新版本。0.2.5 发布后可使用以下命令安装；未发布的候选包需先从源码构建并验证：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit@0.2.5-rc1
+npm install @deepseek-ai/libreoffice-kit@0.2.5
 ```
 
 正常安装最多下载一个引擎：在 macOS、Windows（ARM64/x64）以及 glibc Linux（ARM64/x64）上安装匹配的原生引擎，在其他宿主上不安装任何引擎。WASM 引擎永远不会被自动安装。没有可用原生引擎的宿主——musl Linux、Linux ARM32、FreeBSD、Windows ia32、glibc 低于原生引擎下限的宿主，或安装时省略了原生包——需要把它加为直接依赖，版本必须与 `ENGINE_VERSIONS.wasm` 精确一致。它在任何宿主（包括 macOS 和 Windows）上都能安装，无需 `--force`：
 
 ```sh
-npm install @deepseek-ai/libreoffice-kit-wasm@0.2.5-rc1
+npm install @deepseek-ai/libreoffice-kit-wasm@0.2.4
 ```
 
 转换器优先使用已安装且兼容的原生引擎，否则选择已安装的 WASM 引擎。两者都没有时以 `unavailable` 拒绝创建；其 cause 说明为何没有可用的原生引擎，并给出上面的安装命令。已安装的包损坏时以 `unavailable` 拒绝。转换失败不会切换引擎。

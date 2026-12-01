@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/libreoffice-kit-workspace",
-  "version": "0.2.5-rc1",
+  "version": "0.2.5",
   "private": true,
   "type": "module",
   "license": "MPL-2.0",
